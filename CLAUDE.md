@@ -112,7 +112,7 @@ internal/testutil  Test helpers
 - No credentials in source code or logs
 - `subtle.ConstantTimeCompare` for secret comparison
 - Generic error messages outward, detailed logs inward
-- Run `govulncheck ./...` for dependency CVEs
+- Run `make vulncheck` for dependency CVEs
 
 ### Trust anchor — DO NOT WEAKEN
 - Lockfile signatures verify against `manifest.PlatformPublicKey`, compiled in.

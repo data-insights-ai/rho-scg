@@ -232,10 +232,16 @@ func TestParse_CostIsBounded(t *testing.T) {
 		"one word":        "FROM a\nARG A=" + strings.Repeat("x", 300_000) + "\nADD " + strings.Repeat("${A#}", 40_000) + " /\n",
 		"values left out": long + strings.Repeat("ADD ${A#x} /\n", 4000), "one line": long + "ADD" + strings.Repeat(" ${A#x}", 4000) + " /\n",
 	} {
-		if _, err := NewDockerfileParser().Parse("Dockerfile", []byte(content)); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := NewDockerfileParser().Parse("Dockerfile", []byte(content)); err == nil {
+				t.Error("accepted")
+			}
+		})
 	}
+}
+
+func TestPNPMLockParser_ReadsManyRefusesAmbiguous(t *testing.T) {
 	var lock strings.Builder
 	lock.WriteString("packages:\n")
 	for i := range 20_000 {
