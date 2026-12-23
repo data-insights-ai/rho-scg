@@ -79,6 +79,13 @@ func doInit(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, 
 		}
 	}
 
+	nameUnprovable(workflows, func(ecosystem, reference string) string {
+		if res := resolved[uniqueRef{Ecosystem: ecosystem, Reference: reference}]; res != nil {
+			return res.Hash
+		}
+		return ""
+	})
+
 	lf := buildLockfile(workflows, resolved)
 
 	// The repository the lockfile belongs to, when it can be told: the

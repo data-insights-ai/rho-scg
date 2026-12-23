@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -50,11 +52,18 @@ func (p *PNPMLockParser) Parse(path string, content []byte) (*WorkflowFile, erro
 		}
 		for key, pkg := range lf.Packages {
 			name, version, ok := splitPNPMKey(key)
-			if !ok || pkg.Resolution.Integrity == "" {
-				c.unsupported(key, reasonNotNPM)
+			integrity, _ := pkg.Resolution["integrity"].(string)
+			tarball, _ := pkg.Resolution["tarball"].(string)
+			// Any other key, such as "repo" or "directory", takes it from
+			// elsewhere, whatever the integrity says.
+			fromRegistry := !slices.ContainsFunc(slices.Collect(maps.Keys(pkg.Resolution)), func(k string) bool {
+				return k != "integrity" && k != "tarball"
+			})
+			if !ok || integrity == "" || !fromRegistry {
+				c.unsupported(strings.TrimSpace(key+" "+sourceAddress(pkg.Resolution)), reasonNotNPM)
 				continue
 			}
-			c.add(name, version, pkg.Resolution.Tarball, pkg.Resolution.Integrity, false)
+			c.add(name, version, tarball, integrity, false)
 		}
 	}
 	tools := c.tools
@@ -101,8 +110,5 @@ type pnpmLockfile struct {
 }
 
 type pnpmPkgEntry struct {
-	Resolution struct {
-		Integrity string `yaml:"integrity"`
-		Tarball   string `yaml:"tarball"`
-	} `yaml:"resolution"`
+	Resolution map[string]any `yaml:"resolution"`
 }

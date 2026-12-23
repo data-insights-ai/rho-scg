@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strings"
 
 	"github.com/data-insights-ai/rho-scg/manifest"
 	"github.com/data-insights-ai/rho-scg/parser"
@@ -69,6 +68,10 @@ func compareSelection(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []
 		}
 	}
 
+	nameUnprovable(declared, func(ecosystem, reference string) string {
+		return recorded[selectionKey{ecosystem, reference}]
+	})
+
 	var changes []selectionChange
 	if lf.Version >= 2 { // before, a baseline did not say what it left out
 		known := map[selectionKey]bool{}
@@ -126,18 +129,29 @@ func compareSelection(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []
 }
 
 // otherArtifact reports whether an npm integrity accepts a file other than the
-// one with the published digest. npm uses the strongest algorithm given and
-// takes any of its digests, so each sha512 must be the published one.
+// one with the published digest.
 func otherArtifact(integrity, published string) bool {
-	if !strings.HasPrefix(published, "sha512-") {
-		return false // a version published before npm had sha512
-	}
-	known := strings.Fields(published)
-	for _, digest := range strings.Fields(integrity) {
-		digest, _, _ = strings.Cut(digest, "?")
-		if strings.HasPrefix(digest, "sha512-") && !slices.Contains(known, digest) {
-			return true
+	known := parser.SHA512Digests(published)
+	return len(known) > 0 && slices.ContainsFunc(parser.SHA512Digests(integrity), func(digest string) bool {
+		return !slices.Contains(known, digest)
+	})
+}
+
+// nameUnprovable adds to what is not covered: npm packages from another address
+// than the registry's, of versions so old that npm published no sha512 to compare
+// the lock file's with.
+func nameUnprovable(files []*parser.WorkflowFile, published func(ecosystem, reference string) string) {
+	for _, wf := range files {
+		for _, t := range wf.Tools {
+			if t.Address == "" {
+				continue
+			}
+			if hash := published(t.Ecosystem, t.Reference); hash != "" && len(parser.SHA512Digests(hash)) == 0 {
+				wf.Unsupported = append(wf.Unsupported, parser.UnsupportedRef{
+					Ecosystem: t.Ecosystem, Raw: t.Reference + " from " + t.Address,
+					Reason: "npm published no sha512 of this version, so the file from this address cannot be compared",
+				})
+			}
 		}
 	}
-	return false
 }

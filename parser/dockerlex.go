@@ -26,13 +26,18 @@ type dockerLex struct {
 	escape rune
 	// rawQuotes and rawEscapes keep quotes and escapes in the result.
 	rawQuotes, rawEscapes bool
-	// args are the values to put in; nil keeps variables as written.
-	args map[string]string
+	// lookup finds the values to put in; nil keeps variables as written.
+	lookup func(name string) (string, bool)
+	// put counts the bytes put in for variables, which may double at each
+	// assignment.
+	put int
 	// unknown is set when a variable has no value here.
 	unknown bool
 }
 
 const lexEnd = rune(-1)
+
+const maxDockerValue = 1 << 16
 
 func (l *dockerLex) peek() rune {
 	if l.in == "" {
@@ -227,10 +232,10 @@ func (l *dockerLex) dollar() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if l.args == nil {
+	if l.lookup == nil {
 		return "${" + name + modifier + word + "}", nil
 	}
-	value, set := l.args[name]
+	value, set := l.lookup(name)
 	set = set && (value != "" || !orEmpty)
 	switch {
 	case platformArgs[name] || pattern:
@@ -244,18 +249,26 @@ func (l *dockerLex) dollar() (string, error) {
 	case !set:
 		l.unknown = true
 	}
-	return value, nil
+	return l.bounded(value), nil
+}
+
+func (l *dockerLex) bounded(value string) string {
+	if l.put += len(value); l.put > maxDockerValue {
+		l.unknown = true
+		return ""
+	}
+	return value
 }
 
 func (l *dockerLex) value(name, written string) string {
-	if l.args == nil {
+	if l.lookup == nil {
 		return written
 	}
-	value, set := l.args[name]
+	value, set := l.lookup(name)
 	if !set || platformArgs[name] {
 		l.unknown = true
 	}
-	return value
+	return l.bounded(value)
 }
 
 func (l *dockerLex) name() string {

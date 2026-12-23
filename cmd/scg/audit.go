@@ -50,9 +50,6 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 	if err != nil {
 		return out, operational("read project: %w", err)
 	}
-	for _, wf := range workflows {
-		out.NotCovered = append(out.NotCovered, wf.Unsupported...)
-	}
 	if !slices.ContainsFunc(workflows, func(wf *parser.WorkflowFile) bool { return wf.Type == "github_actions" }) {
 		out.Skipped = append(out.Skipped, "secret scoping: no workflow files under "+workflowDir)
 	}
@@ -151,6 +148,9 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 	// Print report.
 	if len(out.Selection) > 0 {
 		printSelectionChanges(os.Stdout, out.Selection)
+	}
+	for _, wf := range workflows {
+		out.NotCovered = append(out.NotCovered, wf.Unsupported...)
 	}
 	printNotCovered(os.Stdout, workflows)
 	issues := len(driftResults) + len(violations) + len(out.Selection)

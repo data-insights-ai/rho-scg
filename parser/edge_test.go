@@ -96,3 +96,35 @@ func TestDockerfileParser_ReadsAsTheBuilder(t *testing.T) {
 		}
 	}
 }
+
+// Each doubles the value before it: forty lines would ask for a terabyte.
+func TestDockerfileParser_BoundsVariables(t *testing.T) {
+	in := "ARG A=xxxxxxxxxxxxxxxx\n" + strings.Repeat("ARG A=$A$A\n", 40) + "FROM $A\n" +
+		"ENV A=xxxxxxxxxxxxxxxx\n" + strings.Repeat("ENV A=$A$A\n", 40) + "ADD $A /x\n"
+	wf, err := NewDockerfileParser().Parse("Dockerfile", []byte(in))
+	if err != nil || len(wf.Unsupported) != 2 {
+		t.Errorf("%+v, %v", wf, err)
+	}
+}
+
+func TestDockerfileParser_Add(t *testing.T) {
+	wf, err := NewDockerfileParser().Parse("Dockerfile", []byte(`ARG G=https://g.example
+FROM a:1 AS b
+ARG G
+ARG L=dir
+ENV E="$L/x" OLD=1
+ENV P https://p.example/a b
+ADD $E . "$L" /to
+ADD --checksum=sha256:aa $G/f /to
+ADD git@host.example:o/r.git github.com/o/r $UNKNOWN /to
+FROM b
+ADD $P $G /to
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://g.example/f", "git@host.example:o/r.git", "github.com/o/r", "$UNKNOWN", "https://p.example/a b", "$G"}
+	if got := rawOf(wf); !slices.Equal(got, want) {
+		t.Errorf("not covered = %q", got)
+	}
+}

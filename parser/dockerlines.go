@@ -2,7 +2,7 @@ package parser
 
 import (
 	"bytes"
-	"encoding/json/v2"
+	"encoding/json" // as the builder: a repeated key is no error
 	"errors"
 	"regexp"
 	"strings"
@@ -72,7 +72,7 @@ func dockerfileSyntax(content []byte) string {
 			}
 		}
 	}
-	var document map[string]any
+	var document map[string]any // whose keys are exact, unlike a struct's
 	if json.Unmarshal(content, &document) != nil {
 		return ""
 	}

@@ -178,9 +178,7 @@ func all[T any](list []T, ok func(T) bool) bool {
 func sourceAddress(source map[string]any) string {
 	var parts []string
 	for _, key := range slices.Sorted(maps.Keys(source)) {
-		if v, ok := source[key].(string); ok {
-			parts = append(parts, v)
-		}
+		parts = append(parts, fmt.Sprint(source[key]))
 	}
 	return strings.Join(parts, " ")
 }

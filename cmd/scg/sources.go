@@ -43,6 +43,9 @@ var unreadFiles = []string{
 // ownDirectories hold other people's or generated files, not the project's.
 var ownDirectories = []string{"node_modules", "vendor", "venv", "__pycache__"}
 
+// sourceExtensions end the names of files about Dockerfiles, not of templates.
+var sourceExtensions = []string{".dockerignore", ".go", ".js", ".ts", ".py", ".rb", ".rs", ".java", ".md", ".txt", ".html"}
+
 const reasonSubdirectory = "in a subdirectory; check it with -root and a baseline of its own"
 
 // namedAfterDockerfile reports whether only the content tells if a file is a
@@ -272,8 +275,13 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 			if err != nil {
 				return err
 			}
-			if !parser.IsDockerfile(content) {
+			isDockerfile := parser.IsDockerfile(content)
+			if !isDockerfile && slices.Contains(sourceExtensions, strings.ToLower(filepath.Ext(name))) {
 				return nil
+			}
+			if !isDockerfile {
+				reason = "no Dockerfile as it is; what is made of it is not read"
+				break
 			}
 			if inRoot {
 				paths = append(paths, path)

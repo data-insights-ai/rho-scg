@@ -35,6 +35,10 @@ type ToolRef struct {
 	// Integrity is the digest a lock file demands of the artifact, as npm
 	// writes it ("sha512-…"); empty where the file states none.
 	Integrity string
+
+	// Address is where a lock file takes an npm package from, if that is not
+	// the place the registry keeps this version.
+	Address string
 }
 
 // SecretRef represents a secret reference found in a CI/CD config file.
@@ -119,34 +123,46 @@ var (
 )
 
 // withoutCredentials takes credentials out of the URLs in a declaration: what is
-// not covered is written to scg.lock, which is committed. A query is replaced by
-// a mark that changes with it.
+// not covered is written to scg.lock, which is committed. Everything else that is
+// left out leaves a mark that changes with it: two addresses never look the same.
 func withoutCredentials(s string) string {
 	return urlPattern.ReplaceAllStringFunc(s, func(raw string) string {
 		scheme, rest, _ := strings.Cut(raw, "://")
-		authority, _, _ := strings.Cut(rest, "/")
-		_, port, hasPort := strings.Cut(authority, ":")
-		if hasPort || strings.Contains(authority, "@") || !strings.Contains(authority, ".") {
-			// There may be a password, and it may itself hold @, /, ? or #. Only
-			// an @ that begins a path element belongs to a scoped package.
-			for at := len(rest) - 1; at >= 0; at-- {
-				if rest[at] == '@' && (at == 0 || rest[at-1] != '/' || strings.Trim(port, "0123456789") != "") {
-					rest = rest[at+1:]
+		end := strings.IndexAny(rest, "/\\?#")
+		if end < 0 {
+			end = len(rest)
+		}
+		host, path := rest[:end], rest[end:]
+		host = host[strings.LastIndex(host, "@")+1:] // the user, before the host
+		marks := ""
+		// Where the host is none, or has a port, the user may have written a
+		// password with one of the characters above. An @ that begins a path
+		// element belongs to a scoped package.
+		if _, port, hasPort := strings.Cut(host, ":"); hasPort || !strings.Contains(host, ".") {
+			for at := len(path) - 1; at > 0; at-- {
+				if path[at] == '@' && (path[at-1] != '/' || strings.Trim(port, "0123456789") != "") {
+					marks = mark("before", host+path[:at])
+					host, path = path[at+1:], ""
 					break
 				}
 			}
 		}
-		rest, fragment, _ := strings.Cut(rest, "#")
-		rest, query, _ := strings.Cut(rest, "?")
-		out := scheme + "://" + rest
+		address, fragment, _ := strings.Cut(host+path, "#")
+		address, query, _ := strings.Cut(address, "?")
 		if query != "" {
-			out += fmt.Sprintf("?query-%.4x", sha256.Sum256([]byte(query)))
+			marks += mark("query", query)
 		}
 		if fragmentPattern.MatchString(fragment) {
-			out += "#" + fragment
+			marks += "#" + fragment
+		} else if fragment != "" {
+			marks += mark("fragment", fragment)
 		}
-		return out
+		return scheme + "://" + address + marks
 	})
+}
+
+func mark(what, left string) string {
+	return fmt.Sprintf("?%s-%.16x", what, sha256.Sum256([]byte(left)))
 }
 
 // Parser extracts tool and secret references from CI/CD configuration files.

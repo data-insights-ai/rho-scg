@@ -84,8 +84,10 @@ var npmVersionPattern = regexp.MustCompile(`^[0-9][0-9A-Za-z.+-]*$`)
 // be where the npm registry keeps this version.
 func (c *npmCollector) add(name, version, resolved, integrity string, bundled bool) {
 	declared := name + "@" + version
-	strong := strings.Contains(integrity, "sha512-")
-	if !npmVersionPattern.MatchString(version) || !strong && !bundled && !fromNPMRegistry(name, version, resolved) {
+	bundled = bundled && resolved == "" && integrity == ""
+	strong := len(SHA512Digests(integrity)) > 0
+	official := fromNPMRegistry(name, version, resolved)
+	if !npmVersionPattern.MatchString(version) || !strong && !bundled && !official {
 		if resolved != "" {
 			declared = name + "@" + resolved
 		}
@@ -95,10 +97,28 @@ func (c *npmCollector) add(name, version, resolved, integrity string, bundled bo
 	if !strong && !bundled {
 		c.unsupported(declared, reasonNoIntegrity)
 	}
-	if key := declared + " " + integrity; !c.seen[key] {
+	if key := declared + " " + integrity + " " + resolved; !c.seen[key] {
 		c.seen[key] = true
-		c.tools = append(c.tools, makeNPMToolRef(name, version, integrity))
+		tool := makeNPMToolRef(name, version, integrity)
+		if !official {
+			tool.Address = withoutCredentials(resolved)
+		}
+		c.tools = append(c.tools, tool)
 	}
+}
+
+// SHA512Digests returns the sha512 digests of an integrity as npm reads it: the
+// strongest algorithm counts, any of its digests will do, and what is not
+// understood is skipped.
+func SHA512Digests(integrity string) []string {
+	var digests []string
+	for _, digest := range strings.Fields(integrity) {
+		digest, _, _ = strings.Cut(digest, "?")
+		if strings.HasPrefix(digest, "sha512-") && digest != "sha512-" {
+			digests = append(digests, digest)
+		}
+	}
+	return digests
 }
 
 func (c *npmCollector) unsupported(raw, reason string) {
