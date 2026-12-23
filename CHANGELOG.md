@@ -7,14 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-24
+
 ### Added
 
 - `scg init`, `update`, `check` and `audit` show what is unusual about how a
   dependency was published: three days old or less, by a new publisher, by hand
   where earlier versions came from CI, with a new install script, without the
   registry's signature, with a file added later, or withdrawn. It is a reason to
-  look and does not change the exit code; `--json` has it under `notices`. Needs a
-  platform that sends it.
+  look and does not change the exit code; `--json` has it under `notices`.
 
 ## [0.8.0] - 2026-12-23
 
