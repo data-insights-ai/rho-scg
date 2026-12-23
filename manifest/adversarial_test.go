@@ -1,7 +1,6 @@
 package manifest
 
 import (
-	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -9,8 +8,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/data-insights-ai/rho-scg/resolver"
 )
 
 // --- Lockfile edge cases ---
@@ -88,15 +85,14 @@ func TestVerify_WrongKey(t *testing.T) {
 	_, keyA, _ := ed25519.GenerateKey(rand.Reader)
 	_, keyB, _ := ed25519.GenerateKey(rand.Reader)
 
-	signerA := NewEd25519Signer(keyA)
 	lf := &Lockfile{Version: 1, GeneratedAt: time.Now()}
-	SignLockfile(lf, signerA)
+	signLockfile(t, lf, keyA)
 
 	// Replace public key with key B — verification must fail.
 	pubB := keyB.Public().(ed25519.PublicKey)
 	lf.Signature.PublicKey = base64.StdEncoding.EncodeToString(pubB)
 
-	err := VerifyLockfile(lf, &Ed25519Verifier{})
+	err := VerifyLockfile(lf, pinning(lf))
 	if err == nil {
 		t.Fatal("expected verification to fail with wrong key")
 	}
@@ -104,13 +100,12 @@ func TestVerify_WrongKey(t *testing.T) {
 
 func TestVerify_AlgorithmConfusion(t *testing.T) {
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
-	signer := NewEd25519Signer(key)
 	lf := &Lockfile{Version: 1, GeneratedAt: time.Now()}
-	SignLockfile(lf, signer)
+	signLockfile(t, lf, key)
 
 	lf.Signature.Algorithm = "rsa"
 
-	err := VerifyLockfile(lf, &Ed25519Verifier{})
+	err := VerifyLockfile(lf, pinning(lf))
 	if err == nil {
 		t.Fatal("expected error for algorithm confusion")
 	}
@@ -120,13 +115,13 @@ func TestVerify_EmptySignature(t *testing.T) {
 	lf := &Lockfile{
 		Version: 1,
 		Signature: &Signature{
-			Algorithm: "ed25519",
+			Algorithm: AlgorithmPlatform,
 			Value:     "",
 			PublicKey: "",
 		},
 	}
 
-	err := VerifyLockfile(lf, &Ed25519Verifier{})
+	err := VerifyLockfile(lf, pinning(lf))
 	if err == nil {
 		t.Fatal("expected error for empty signature")
 	}
@@ -136,13 +131,13 @@ func TestVerify_MalformedBase64(t *testing.T) {
 	lf := &Lockfile{
 		Version: 1,
 		Signature: &Signature{
-			Algorithm: "ed25519",
+			Algorithm: AlgorithmPlatform,
 			Value:     "not-valid-base64!!!",
 			PublicKey: "also-not-valid!!!",
 		},
 	}
 
-	err := VerifyLockfile(lf, &Ed25519Verifier{})
+	err := VerifyLockfile(lf, pinning(lf))
 	if err == nil {
 		t.Fatal("expected error for malformed base64")
 	}
@@ -152,13 +147,13 @@ func TestVerify_ShortPublicKey(t *testing.T) {
 	lf := &Lockfile{
 		Version: 1,
 		Signature: &Signature{
-			Algorithm: "ed25519",
+			Algorithm: AlgorithmPlatform,
 			Value:     base64.StdEncoding.EncodeToString([]byte("fake-sig")),
 			PublicKey: base64.StdEncoding.EncodeToString([]byte("short")),
 		},
 	}
 
-	err := VerifyLockfile(lf, &Ed25519Verifier{})
+	err := VerifyLockfile(lf, pinning(lf))
 	if err == nil {
 		t.Fatal("expected error for short public key")
 	}
@@ -166,53 +161,14 @@ func TestVerify_ShortPublicKey(t *testing.T) {
 
 func TestSign_DeterministicContent(t *testing.T) {
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
-	signer := NewEd25519Signer(key)
 
 	lf1 := &Lockfile{Version: 1, GeneratedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	lf2 := &Lockfile{Version: 1, GeneratedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 
-	SignLockfile(lf1, signer)
-	SignLockfile(lf2, signer)
+	signLockfile(t, lf1, key)
+	signLockfile(t, lf2, key)
 
 	if lf1.Signature.Value != lf2.Signature.Value {
 		t.Error("expected deterministic signature for same content+key")
-	}
-}
-
-// --- Drift edge cases ---
-
-func TestDetectDrift_EmptyLockfile(t *testing.T) {
-	lf := &Lockfile{}
-	results, err := DetectDrift(context.TODO(), lf, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(results) != 0 {
-		t.Errorf("expected 0 results for empty lockfile, got %d", len(results))
-	}
-}
-
-func TestDetectDrift_EmptyHash(t *testing.T) {
-	lf := &Lockfile{
-		Pipelines: []PipelineEntry{
-			{Steps: []StepEntry{
-				{Tools: []ToolEntry{
-					{Ecosystem: "github_action", Reference: "test@v1", Hash: ""},
-				}},
-			}},
-		},
-	}
-
-	res := &fixedResolver{hash: "abc123"}
-	resolvers := map[resolver.Ecosystem]resolver.Resolver{
-		resolver.EcoGitHubAction: res,
-	}
-
-	results, err := DetectDrift(context.TODO(), lf, resolvers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(results) != 1 {
-		t.Fatalf("expected 1 drift (empty vs non-empty), got %d", len(results))
 	}
 }

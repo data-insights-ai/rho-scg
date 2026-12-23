@@ -27,7 +27,7 @@ func TestDoScope_NoViolations(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)
 
-	if err := doScope(context.Background(), quietLogger(), testdataDir(), "checkout", false); err != nil {
+	if err := doScope(context.Background(), quietLogger(), testdataDir(), "", "checkout", false); err != nil {
 		t.Fatalf("a step with no forbidden secrets present must pass: %v", err)
 	}
 }
@@ -47,7 +47,7 @@ func TestDoScope_ReportsViolation(t *testing.T) {
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)
 	t.Setenv("SCG_SCOPE_TEST_TOKEN", "leak-me")
 
-	err := doScope(context.Background(), quietLogger(), testdataDir(), "checkout", false)
+	err := doScope(context.Background(), quietLogger(), testdataDir(), "", "checkout", false)
 	if err == nil {
 		t.Fatal("a forbidden secret present in the environment must be a violation")
 	}
@@ -72,7 +72,7 @@ func TestDoScope_SanitizeRemovesTheSecret(t *testing.T) {
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)
 	t.Setenv("SCG_SANITIZE_TEST_TOKEN", "remove-me")
 
-	_ = doScope(context.Background(), quietLogger(), testdataDir(), "checkout", true)
+	_ = doScope(context.Background(), quietLogger(), testdataDir(), "", "checkout", true)
 
 	if v, ok := os.LookupEnv("SCG_SANITIZE_TEST_TOKEN"); ok {
 		t.Errorf("--sanitize left the forbidden secret in the environment (value still %q)", v)
@@ -82,13 +82,13 @@ func TestDoScope_SanitizeRemovesTheSecret(t *testing.T) {
 // A step that does not exist is a usage error the operator must see, not a
 // silent pass that looks like approval.
 func TestDoScope_UnknownStep(t *testing.T) {
-	if err := doScope(context.Background(), quietLogger(), testdataDir(), "no-such-step", false); err == nil {
+	if err := doScope(context.Background(), quietLogger(), testdataDir(), "", "no-such-step", false); err == nil {
 		t.Fatal("an unknown step name must be an error, not a silent pass")
 	}
 }
 
 func TestDoScope_MissingWorkflowDir(t *testing.T) {
-	if err := doScope(context.Background(), quietLogger(), t.TempDir()+"/absent", "x", false); err == nil {
+	if err := doScope(context.Background(), quietLogger(), t.TempDir()+"/absent", "", "x", false); err == nil {
 		t.Fatal("a missing workflow directory must be an error")
 	}
 }

@@ -90,8 +90,7 @@ func originFromGitConfig(dir string) string {
 		return ""
 	}
 	for {
-		cfg := filepath.Join(abs, ".git", "config")
-		if raw, err := os.ReadFile(cfg); err == nil {
+		if raw, err := os.ReadFile(filepath.Join(gitDir(abs), "config")); err == nil {
 			return originURL(string(raw))
 		}
 		parent := filepath.Dir(abs)
@@ -100,6 +99,33 @@ func originFromGitConfig(dir string) string {
 		}
 		abs = parent
 	}
+}
+
+// gitDir returns the directory with the repository's config. In a submodule and a
+// worktree .git is a file that names it, and a worktree's names the main one in
+// turn.
+func gitDir(dir string) string {
+	git := filepath.Join(dir, ".git")
+	raw, err := os.ReadFile(git)
+	if err != nil {
+		return git // a directory, or nothing
+	}
+	target, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir: ")
+	if !ok {
+		return git
+	}
+	target = absIn(dir, target)
+	if raw, err := os.ReadFile(filepath.Join(target, "commondir")); err == nil {
+		return absIn(target, strings.TrimSpace(string(raw)))
+	}
+	return target
+}
+
+func absIn(dir, path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(dir, path)
 }
 
 func originURL(config string) string {

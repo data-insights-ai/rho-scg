@@ -1,6 +1,9 @@
 package parser
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestDockerfileParser_Supports(t *testing.T) {
 	p := NewDockerfileParser()
@@ -131,23 +134,54 @@ func TestDockerfileParser_DigestRef(t *testing.T) {
 	}
 }
 
-func TestDockerfileParser_SkipsBuildArgs(t *testing.T) {
-	content := []byte(`ARG BASE=alpine
-FROM ${BASE}:latest
-FROM golang:1.22
-`)
+func referencesOf(wf *WorkflowFile) []string {
+	var refs []string
+	for _, t := range wf.Tools {
+		refs = append(refs, t.Reference)
+	}
+	return refs
+}
 
-	p := NewDockerfileParser()
-	wf, err := p.Parse("Dockerfile", content)
+func rawOf(wf *WorkflowFile) []string {
+	var raw []string
+	for _, u := range wf.Unsupported {
+		raw = append(raw, u.Raw)
+	}
+	return raw
+}
+
+// Every image a build pulls is recorded or named as not covered, and nothing
+// else is taken for one.
+func TestDockerfileParser_EveryImageOfTheBuild(t *testing.T) {
+	wf, err := NewDockerfileParser().Parse("Dockerfile", []byte(`# syntax=docker/dockerfile:1
+ARG BASE=alpine VERSION="3.20"
+ARG REGISTRY
+FROM --platform=linux/amd64 ${BASE}:$VERSION AS Builder
+ARG BASE=evil
+RUN --mount=type=bind,from=busybox:1.36,target=/x cat <<EOF
+FROM not/an-instruction
+EOF
+COPY --from=builder /a /b
+COPY --chown=1:1 \
+  # a comment
+  --from=nginx:1.27 /a /b
+COPY --from=0 /a /b
+FROM ${REGISTRY}/app:1
+FROM ${MISSING:-debian}:12
+from builder
+FROM scratch
+`))
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	// Build arg FROM skipped, only golang parsed.
-	if len(wf.Tools) != 1 {
-		t.Fatalf("tools = %d, want 1 (build arg skipped)", len(wf.Tools))
+	want := []string{"docker/dockerfile:1", "alpine:3.20", "busybox:1.36", "nginx:1.27", "debian:12"}
+	if got := referencesOf(wf); !slices.Equal(got, want) {
+		t.Errorf("images = %q, want %q", got, want)
 	}
-	if wf.Tools[0].Name != "golang" {
-		t.Errorf("name = %q, want golang", wf.Tools[0].Name)
+	if got := rawOf(wf); !slices.Equal(got, []string{"${REGISTRY}/app:1"}) {
+		t.Errorf("not covered = %q", got)
+	}
+	if len(wf.Steps) != len(wf.Tools) {
+		t.Errorf("%d steps for %d images", len(wf.Steps), len(wf.Tools))
 	}
 }

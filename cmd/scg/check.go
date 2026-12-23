@@ -11,6 +11,7 @@ import (
 
 	"github.com/data-insights-ai/rho-scg/internal/config"
 	"github.com/data-insights-ai/rho-scg/manifest"
+	"github.com/data-insights-ai/rho-scg/parser"
 	"github.com/data-insights-ai/rho-scg/platform"
 	"github.com/data-insights-ai/rho-scg/resolver"
 )
@@ -28,6 +29,8 @@ type checkOutcome struct {
 	// record, and the reverse. A baseline that no longer describes the
 	// project is not a baseline, however well its own entries verify.
 	Selection []selectionChange
+	// NotCovered are declared dependencies nothing is checked for.
+	NotCovered []parser.UnsupportedRef
 }
 
 func doCheck(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, lockfilePath, sarifPath string) error {
@@ -37,123 +40,105 @@ func doCheck(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir,
 
 func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, lockfilePath, sarifPath string) (checkOutcome, error) {
 	var out checkOutcome
-	// 1. Read lockfile.
-	lf, err := manifest.ReadLockfile(lockfilePath)
+	// 1. Read the lockfile and verify its signature (mandatory, no bypass).
+	lf, err := readSignedLockfile(lockfilePath)
 	if err != nil {
-		return out, fmt.Errorf("read lockfile: %w", err)
+		return out, err
 	}
 
-	// 2. Verify the signature against the pinned platform key (mandatory, no bypass).
-	//
-	// The verifier is anchored to a key compiled into this binary, not to the
-	// key carried inside the lockfile. Verifying against the embedded key only
-	// proved that whoever wrote the file also signed it — a property any
-	// attacker satisfies by generating their own keypair before opening a pull
-	// request.
-	if lf.Signature == nil {
-		return out, fmt.Errorf("lockfile is not signed — run 'scg init' to create a signed lockfile")
-	}
-	if err := manifest.VerifyLockfile(lf, manifest.NewPlatformVerifier()); err != nil {
-		return out, fmt.Errorf("signature verification failed: %w", err)
-	}
-	printSuccess(os.Stdout, "Signature verified (SCG platform key %s)",
-		manifest.PlatformKeyFingerprint())
-
-	// 3. Build resolvers for ALL ecosystems.
-	resolvers := buildResolvers()
-
-	// 4. Compare what the project declares now with what was reviewed.
+	// 2. Compare what the project declares now with what was reviewed.
 	//
 	// Drift iterates the baseline, so a dependency added after the baseline
 	// was written never reaches it. This comparison is the one that notices.
-	declared, selErr := declaredDependencies(projectRoot, workflowDir)
+	// A file that cannot be read is reported last: a drift found in the rest
+	// is worth more, but without either the check is incomplete.
+	declared, unread := readProject(resolveProjectRoot(projectRoot, workflowDir), workflowDir)
 	switch {
-	case selErr != nil:
-		printWarning(os.Stdout, "project files could not be read (%v); only the recorded entries were checked", selErr)
+	case unread != nil:
+		printWarning(os.Stdout, "project files could not be read: %v", unread)
 	case len(declared) == 0:
 		printWarning(os.Stdout, "no project files found from here; only the recorded entries were checked")
 	default:
 		out.Selection = compareSelection(declared, lf)
+		for _, wf := range declared {
+			out.NotCovered = append(out.NotCovered, wf.Unsupported...)
+		}
+		printNotCovered(os.Stdout, declared)
+		if lf.Version < 2 {
+			printWarning(os.Stdout, "%s was written by an older scg and does not say what it leaves out; run 'scg update'", lockfilePath)
+		}
 	}
 
-	// 5. Detect drift (continues on per-tool errors).
-	results, warnings, err := detectDriftWithPartialFailure(ctx, lf, resolvers, logger)
+	// 3. Detect drift (continues on per-tool errors).
+	results, warnings, err := detectDriftWithPartialFailure(ctx, lf, buildResolvers(), logger)
 	if err != nil {
 		return out, fmt.Errorf("drift detection: %w", err)
 	}
 	out.Results, out.Warnings = results, warnings
 
-	// 6. Emit SARIF before reporting, so the findings reach GitHub code
+	// 4. Emit SARIF before reporting, so the findings reach GitHub code
 	// scanning even on the paths below that return an error.
 	if sarifPath != "" {
-		if err := emitSARIF(sarifPath, lockfilePath, results, warnings); err != nil {
+		if err := emitSARIF(sarifPath, lockfilePath, results, out.Selection, warnings); err != nil {
 			return out, operational("write SARIF report: %w", err)
 		}
 	}
 
-	// 7. Report warnings (tools that couldn't be resolved).
+	// 5. Report. Findings come before what could not be checked: an incomplete
+	// check must not hide them behind "retry".
 	for _, w := range warnings {
 		printWarning(os.Stdout, "%s", w)
 	}
+	out.Total = countLockedTools(lf)
+	out.Verified = out.Total - len(warnings)
 
-	// 8. Count what was actually verified vs skipped.
-	totalTools := 0
-	for _, p := range lf.Pipelines {
-		for _, s := range p.Steps {
-			totalTools += len(s.Tools)
-		}
-	}
-	verified := totalTools - len(warnings)
-	out.Total, out.Verified = totalTools, verified
-
-	// If nothing was verified, that's a failure — not "clean".
-	if verified <= 0 && totalTools > 0 {
-		outln(os.Stderr)
-		printFailure(os.Stderr, "No tools could be verified (%d skipped). Rate limited or platform unavailable. Try again later or set SCG_API_KEY for higher limits.", len(warnings))
-		outln(os.Stderr)
-		return out, operational("verification failed: 0 of %d tools checked", totalTools)
-	}
-
-	// A baseline that no longer matches the project is reported before
-	// drift: comparing yesterday's entries says nothing about a dependency
-	// added today.
 	if len(out.Selection) > 0 {
 		printSelectionChanges(os.Stderr, out.Selection)
 	}
-
-	// Report results.
-	if len(results) == 0 {
-		outln(os.Stdout)
-		if len(warnings) > 0 {
-			// Partial verification is a failure for a security tool.
-			// All tools must be verified — no exceptions.
-			printFailure(os.Stdout, "%d of %d tools verified, %d could not be checked.", verified, totalTools, len(warnings))
-			outln(os.Stdout)
-			// Incomplete verification is an SCG problem, not a finding about
-			// the user's dependencies: nothing was detected, we simply could
-			// not look. Reporting it as a finding is what made an outage
-			// indistinguishable from an attack.
-			return out, operational("incomplete verification: %d of %d tools could not be checked", len(warnings), totalTools)
+	if len(results) > 0 {
+		outf(os.Stderr, "\n  %s\n\n", red(bold("CRITICAL DRIFT DETECTED")))
+		for _, d := range results {
+			printFailure(os.Stderr, "%s", d.Reference)
+			outf(os.Stderr, "      Locked: %s\n", dim(d.LockedHash))
+			outf(os.Stderr, "      Live:   %s\n", dim(d.LiveHash))
+			outf(os.Stderr, "      %s\n\n", d.Detail)
 		}
-		if len(out.Selection) > 0 {
-			return out, fmt.Errorf("%d dependency change(s) outside the reviewed baseline", len(out.Selection))
-		}
-		printSuccess(os.Stdout, "All %d tool entries verified, no drift detected.", totalTools)
-		outln(os.Stdout)
-		return out, nil
+		outf(os.Stderr, "  %s\n\n", red("Build HALTED. Exit code: 1"))
+		return out, fmt.Errorf("drift detected: %d tool(s) changed", len(results))
 	}
-
-	// Drift found.
-	outf(os.Stderr, "\n  %s\n\n", red(bold("CRITICAL DRIFT DETECTED")))
-	for _, d := range results {
-		printFailure(os.Stderr, "%s", d.Reference)
-		outf(os.Stderr, "      Locked: %s\n", dim(d.LockedHash))
-		outf(os.Stderr, "      Live:   %s\n", dim(d.LiveHash))
-		outf(os.Stderr, "      %s\n\n", d.Detail)
+	if len(out.Selection) > 0 {
+		return out, fmt.Errorf("%d dependency change(s) outside the reviewed baseline", len(out.Selection))
 	}
-	outf(os.Stderr, "  %s\n\n", red("Build HALTED. Exit code: 1"))
+	if len(warnings) > 0 {
+		printFailure(os.Stdout, "%d of %d tools verified, %d could not be checked.", out.Verified, out.Total, len(warnings))
+		return out, operational("incomplete verification: %d of %d tools could not be checked", len(warnings), out.Total)
+	}
+	if unread != nil {
+		return out, operational("incomplete verification: project files could not be read, so nobody knows whether they still match the baseline: %w", unread)
+	}
+	outln(os.Stdout)
+	printSuccess(os.Stdout, "All %d tool entries verified, no drift detected.", out.Total)
+	outln(os.Stdout)
+	return out, nil
+}
 
-	return out, fmt.Errorf("drift detected: %d tool(s) changed", len(results))
+// readSignedLockfile reads a lockfile and verifies its signature against the key
+// compiled into this binary, not the one the file carries: verifying against
+// that proves only that whoever wrote the file also signed it, which any
+// attacker can do with a key pair of their own.
+func readSignedLockfile(path string) (*manifest.Lockfile, error) {
+	lf, err := manifest.ReadLockfile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read lockfile: %w", err)
+	}
+	if lf.Signature == nil {
+		return nil, fmt.Errorf("lockfile %s is not signed — run 'scg init' to create a signed lockfile", path)
+	}
+	if err := manifest.VerifyLockfile(lf, manifest.NewPlatformVerifier()); err != nil {
+		return nil, fmt.Errorf("signature verification failed: %w", err)
+	}
+	printSuccess(os.Stdout, "Signature verified (SCG platform key %s)", manifest.PlatformKeyFingerprint())
+	return lf, nil
 }
 
 // buildResolvers creates platform resolvers for all supported ecosystems.
@@ -351,8 +336,8 @@ func detectDriftWithPartialFailure(
 							"ALERT: %s resolved to different digest. "+
 								"Locked: %s, Live: %s. Possible tag hijack.",
 							tool.Reference,
-							tool.Hash[:manifest.MinLen(len(tool.Hash), 16)],
-							got.resolution.Hash[:manifest.MinLen(len(got.resolution.Hash), 16)],
+							tool.Hash[:min(len(tool.Hash), 16)],
+							got.resolution.Hash[:min(len(got.resolution.Hash), 16)],
 						),
 					})
 				}
@@ -376,14 +361,14 @@ func rootCause(err error) error {
 }
 
 // emitSARIF writes the SARIF report to path.
-func emitSARIF(path, lockfilePath string, drift []manifest.DriftResult, warnings []string) error {
+func emitSARIF(path, lockfilePath string, drift []manifest.DriftResult, selection []selectionChange, warnings []string) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
 
-	if err := writeSARIF(f, lockfilePath, drift, warnings); err != nil {
+	if err := writeSARIF(f, lockfilePath, drift, selection, warnings); err != nil {
 		return err
 	}
 	return f.Close()
@@ -395,8 +380,11 @@ func printSelectionChanges(w *os.File, changes []selectionChange) {
 	outf(w, "\n  %s\n\n", red(bold("DEPENDENCIES OUTSIDE THE REVIEWED BASELINE")))
 	for _, c := range changes {
 		switch c.Kind {
-		case "added":
+		case "added", "uncovered":
 			printFailure(w, "not in the baseline: %s (%s)", c.Reference, c.Ecosystem)
+			if c.Reason != "" {
+				outf(w, "      Cannot be checked: %s\n", dim(c.Reason))
+			}
 			if c.Where != "" {
 				outf(w, "      Declared in: %s\n", dim(c.Where))
 			}

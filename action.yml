@@ -22,6 +22,10 @@ inputs:
     description: 'Workflow directory to scan'
     required: false
     default: '.github/workflows'
+  job-name:
+    description: 'Job of the step for scope mode, where several jobs have a step of that name'
+    required: false
+    default: ''
   sanitize:
     description: 'In scope mode, also clear the forbidden variables inside the scg process. This does not affect later steps, which are separate processes; gate on the exit code instead.'
     required: false
@@ -58,7 +62,7 @@ inputs:
     default: ''
   version:
     description: >-
-      SCG version to install, e.g. v0.1.32. Defaults to the version this action
+      SCG version to install, e.g. v0.7.0. Defaults to the version this action
       was released with, so the action is itself pinned rather than pulling
       whatever "latest" happens to be at the time it runs.
     required: false
@@ -66,9 +70,9 @@ inputs:
 
 outputs:
   status:
-    description: 'Result status: ok, drift_detected, violations_found, operational_failure'
+    description: 'Result status: ok, issues_found, operational_failure, usage_error'
   exit-code:
-    description: 'SCG exit code: 0=clean, 1=finding, 2=operational failure'
+    description: 'SCG exit code: 0=clean, 1=finding, 2=operational failure, 64=wrong inputs'
 
 runs:
   using: 'composite'
@@ -81,7 +85,10 @@ runs:
       # title or a matrix entry becomes a command on the runner.
       env:
         SCG_VERSION: ${{ inputs.version }}
-        SCG_DEFAULT_VERSION: ${{ github.action_ref }}
+        # The release this file belongs to. github.action_ref would be a commit
+        # hash for everybody who pins the action by one, as they should, and no
+        # release is named after a hash. The release workflow checks this line.
+        SCG_DEFAULT_VERSION: v0.7.0
       run: |
         set -euo pipefail
 
@@ -90,7 +97,7 @@ runs:
           VERSION="${SCG_DEFAULT_VERSION:-}"
         fi
         if [ -z "$VERSION" ] || [ "$VERSION" = "latest" ]; then
-          echo "::error::Refusing to install an unpinned SCG version. Set the 'version' input to a released tag (e.g. v0.1.32)."
+          echo "::error::Refusing to install an unpinned SCG version. Set the 'version' input to a released tag (e.g. v0.7.0)."
           exit 1
         fi
 
@@ -142,8 +149,12 @@ runs:
         fi
         echo "Checksum verified: ${ACTUAL}"
 
-        install -m 0755 "$TMP/$BINARY" /usr/local/bin/scg
-        scg version
+        # Self-hosted runners seldom may write to /usr/local/bin.
+        BIN="${RUNNER_TEMP:-$HOME}/scg-bin"
+        mkdir -p "$BIN"
+        install -m 0755 "$TMP/$BINARY" "$BIN/scg"
+        echo "$BIN" >> "$GITHUB_PATH"
+        "$BIN/scg" version
         echo "::endgroup::"
 
     - name: Run SCG
@@ -152,6 +163,7 @@ runs:
       env:
         SCG_MODE: ${{ inputs.mode }}
         SCG_STEP_NAME: ${{ inputs.step-name }}
+        SCG_JOB_NAME: ${{ inputs.job-name }}
         SCG_LOCKFILE: ${{ inputs.lockfile }}
         SCG_WORKFLOWS: ${{ inputs.workflows }}
         SCG_SANITIZE: ${{ inputs.sanitize }}
@@ -168,7 +180,7 @@ runs:
         ARGS=()
         case "$SCG_MODE" in
           check)
-            ARGS=(check --lockfile "$SCG_LOCKFILE")
+            ARGS=(check --lockfile "$SCG_LOCKFILE" --workflows "$SCG_WORKFLOWS")
             if [ -n "$SCG_SARIF" ]; then
               ARGS+=(--sarif "$SCG_SARIF")
             fi
@@ -176,9 +188,12 @@ runs:
           scope)
             if [ -z "$SCG_STEP_NAME" ]; then
               echo "::error::step-name is required for scope mode"
-              exit 1
+              exit 64
             fi
             ARGS=(scope --step "$SCG_STEP_NAME" --workflows "$SCG_WORKFLOWS")
+            if [ -n "$SCG_JOB_NAME" ]; then
+              ARGS+=(--job "$SCG_JOB_NAME")
+            fi
             if [ "$SCG_SANITIZE" = "true" ]; then
               ARGS+=(--sanitize)
             fi
@@ -197,7 +212,7 @@ runs:
             ;;
           *)
             echo "::error::Unknown mode: $SCG_MODE (use check, scope, init, or audit)"
-            exit 1
+            exit 64
             ;;
         esac
 
@@ -227,6 +242,10 @@ runs:
             echo "status=operational_failure" >> "$GITHUB_OUTPUT"
             echo "::warning::SCG could not complete the check (operational failure, not a finding). Nothing was detected about your dependencies."
             exit 2
+            ;;
+          64)
+            echo "status=usage_error" >> "$GITHUB_OUTPUT"
+            exit 64
             ;;
           *)
             echo "status=issues_found" >> "$GITHUB_OUTPUT"

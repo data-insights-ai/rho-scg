@@ -16,7 +16,7 @@ import (
 // stays visible after the log has rotated away.
 const (
 	sarifVersion = "2.1.0"
-	sarifSchema  = "https://raw.githubusercontent.com/oasis-tcs/sarif-spectification/master/sarif-2.1/schema/sarif-schema-2.1.0.json"
+	sarifSchema  = "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/sarif-2.1/schema/sarif-schema-2.1.0.json"
 )
 
 type sarifReport struct {
@@ -82,6 +82,7 @@ type sarifArtifact struct {
 const (
 	ruleDrift = "SCG001"
 	ruleStale = "SCG002"
+	ruleBase  = "SCG003"
 )
 
 // writeSARIF renders drift findings and unverifiable entries as a SARIF report.
@@ -89,7 +90,7 @@ const (
 // lockfilePath locates the findings. A digest is not a source location, so
 // every result is attributed to the lockfile that pins it — which is the file
 // a reviewer has to change anyway.
-func writeSARIF(w io.Writer, lockfilePath string, drift []manifest.DriftResult, warnings []string) error {
+func writeSARIF(w io.Writer, lockfilePath string, drift []manifest.DriftResult, selection []selectionChange, warnings []string) error {
 	report := sarifReport{
 		Schema:  sarifSchema,
 		Version: sarifVersion,
@@ -119,9 +120,17 @@ func writeSARIF(w io.Writer, lockfilePath string, drift []manifest.DriftResult, 
 							"the dependency either way."},
 						DefaultConfiguration: sarifRuleDefault{Level: "warning"},
 					},
+					{
+						ID:               ruleBase,
+						Name:             "DependencyOutsideBaseline",
+						ShortDescription: sarifText{Text: "The project no longer matches its reviewed baseline"},
+						FullDescription: sarifText{Text: "A dependency was added or removed without recording it in " +
+							"scg.lock. Review the change, then run scg update."},
+						DefaultConfiguration: sarifRuleDefault{Level: "error"},
+					},
 				},
 			}},
-			Results: sarifResults(lockfilePath, drift, warnings),
+			Results: sarifResults(lockfilePath, drift, selection, warnings),
 		}},
 	}
 
@@ -130,10 +139,10 @@ func writeSARIF(w io.Writer, lockfilePath string, drift []manifest.DriftResult, 
 	return enc.Encode(report)
 }
 
-func sarifResults(lockfilePath string, drift []manifest.DriftResult, warnings []string) []sarifResult {
+func sarifResults(lockfilePath string, drift []manifest.DriftResult, selection []selectionChange, warnings []string) []sarifResult {
 	// Never nil: SARIF consumers treat a missing results array as a malformed
 	// run, whereas an empty one correctly means "clean".
-	results := make([]sarifResult, 0, len(drift)+len(warnings))
+	results := make([]sarifResult, 0, len(drift)+len(selection)+len(warnings))
 
 	loc := []sarifLocation{{
 		PhysicalLocation: sarifPhysicalLocation{
@@ -148,6 +157,15 @@ func sarifResults(lockfilePath string, drift []manifest.DriftResult, warnings []
 			Message: sarifText{Text: fmt.Sprintf(
 				"%s (%s) resolves to %s but scg.lock pins %s. The tag has moved since it was locked.",
 				d.Reference, d.Ecosystem, d.LiveHash, d.LockedHash)},
+			Locations: loc,
+		})
+	}
+
+	for _, c := range selection {
+		results = append(results, sarifResult{
+			RuleID:    ruleBase,
+			Level:     "error",
+			Message:   sarifText{Text: c.String()},
 			Locations: loc,
 		})
 	}

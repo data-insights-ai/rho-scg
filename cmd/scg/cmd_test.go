@@ -392,7 +392,7 @@ func TestWriteSARIF_IsValidAndCarriesFindings(t *testing.T) {
 	}}
 	warnings := []string{"github/codeql-action@v3 — platform data is stale"}
 
-	if err := writeSARIF(&buf, "scg.lock", drift, warnings); err != nil {
+	if err := writeSARIF(&buf, "scg.lock", drift, nil, warnings); err != nil {
 		t.Fatal(err)
 	}
 
@@ -467,7 +467,7 @@ func TestWriteSARIF_IsValidAndCarriesFindings(t *testing.T) {
 // array — a missing array reads as a malformed run, not as "no findings".
 func TestWriteSARIF_CleanRunHasEmptyResultsArray(t *testing.T) {
 	var buf bytes.Buffer
-	if err := writeSARIF(&buf, "scg.lock", nil, nil); err != nil {
+	if err := writeSARIF(&buf, "scg.lock", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(buf.String(), `"results": []`) {

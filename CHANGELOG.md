@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
+A check no longer passes while something was not checked.
+
+### Changed
+
+- **Breaking:** the lockfile is version 2. It records what cannot be checked
+  (`not_covered`), and `scg check` reports what is not in it with exit 1. A
+  version 1 lockfile is still read; run `scg update` to get the record.
+- **Breaking:** wrong usage exits 64. It was 2, which means an SCG outage.
+- **Breaking:** a project file that cannot be read stops the check with exit 2
+  instead of being left out with a warning.
+- **Breaking for importers:** `manifest.DetectDrift`, `MinLen`, the local
+  signers and `scoper.MatchSecrets` are gone; nothing used them.
+- `scg check` reports drift even when other entries could not be verified.
+- The GitHub action installs the release it belongs to, also when it is pinned
+  by commit; it no longer needs to write to `/usr/local/bin`.
+
+### Added
+
+- Workflows: reusable workflows, job containers and services, the repository's
+  own actions, and every way to write a secret expression, also in the
+  environment of a job or workflow.
+- Dockerfiles: `--platform`, build arguments with a default, continued lines,
+  `COPY --from`, `RUN --mount=from`, `# syntax=`, and `Dockerfile.*`.
+- `npm-shrinkwrap.json`, aliases in npm lock files, continued lines and
+  hashes in `requirements.txt`.
+- `scg scope --job`, for steps of the same name in several jobs.
+- `--json`: `changes`, `not_covered`, `skipped` and the status
+  `baseline_outdated`.
+
+### Fixed
+
+- Large projects failed above 500 dependencies; they are now sent in parts.
+- User names and passwords in dependency URLs are not written to the lockfile.
+- A git worktree or submodule is recognised as a repository.
+- The SARIF schema address pointed to a page that does not exist.
+- `SCG_LOG_LEVEL` did nothing and is gone.
+
 ## [0.6.0] - 2026-09-22
 
 ### Changed

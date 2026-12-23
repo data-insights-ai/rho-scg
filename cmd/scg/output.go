@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/data-insights-ai/rho-scg/manifest"
+	"github.com/data-insights-ai/rho-scg/parser"
 )
 
 // JSONResult is the structured output format for --json mode.
@@ -16,7 +17,7 @@ type JSONResult struct {
 	// keep it. Consumers pin what they parse.
 	SchemaVersion int    `json:"schema_version"`
 	Command       string `json:"command"`
-	Status        string `json:"status"` // "ok", "drift_detected", "violations_found", "error"
+	Status        string `json:"status"` // "ok", "drift_detected", "baseline_outdated", "violations_found", "issues_found", "error"
 	ExitCode      int    `json:"exit_code"`
 
 	// Init fields
@@ -29,6 +30,10 @@ type JSONResult struct {
 	Summary    *JSONSummary `json:"summary,omitempty"`
 	Drift      []JSONDrift  `json:"drift,omitempty"`
 	Unverified []string     `json:"unverified,omitempty"`
+	// Changes are the differences between project and baseline, NotCovered the
+	// dependencies nothing is checked for.
+	Changes    []JSONChange     `json:"changes,omitempty"`
+	NotCovered []JSONNotCovered `json:"not_covered,omitempty"`
 
 	// Scope fields
 	Tool          string          `json:"tool,omitempty"`
@@ -38,6 +43,7 @@ type JSONResult struct {
 	// Audit fields
 	AuditDrift      []JSONDrift     `json:"audit_drift,omitempty"`
 	AuditViolations []JSONViolation `json:"audit_violations,omitempty"`
+	Skipped         []string        `json:"skipped,omitempty"`
 
 	// Error
 	Error string `json:"error,omitempty"`
@@ -48,6 +54,39 @@ func jsonDrift(results []manifest.DriftResult) []JSONDrift {
 	var out []JSONDrift
 	for _, d := range results {
 		out = append(out, JSONDrift{Ecosystem: d.Ecosystem, Reference: d.Reference, LockedHash: d.LockedHash, LiveHash: d.LiveHash, Severity: strings.ToLower(d.Severity.String()), Detail: d.Detail})
+	}
+	return out
+}
+
+// JSONChange is a dependency added to or removed from the project since the
+// baseline was recorded. Kind is "added", "removed" or "uncovered".
+type JSONChange struct {
+	Kind      string `json:"kind"`
+	Ecosystem string `json:"ecosystem,omitempty"`
+	Reference string `json:"reference"`
+	Where     string `json:"where,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+func jsonChanges(changes []selectionChange) []JSONChange {
+	var out []JSONChange
+	for _, c := range changes {
+		out = append(out, JSONChange(c))
+	}
+	return out
+}
+
+// JSONNotCovered is a declared dependency without a digest to check.
+type JSONNotCovered struct {
+	Ecosystem   string `json:"ecosystem,omitempty"`
+	Declaration string `json:"declaration"`
+	Reason      string `json:"reason"`
+}
+
+func jsonNotCovered(refs []parser.UnsupportedRef) []JSONNotCovered {
+	var out []JSONNotCovered
+	for _, u := range refs {
+		out = append(out, JSONNotCovered{Ecosystem: u.Ecosystem, Declaration: u.Raw, Reason: u.Reason})
 	}
 	return out
 }

@@ -23,9 +23,7 @@ func signedWith(t *testing.T, priv ed25519.PrivateKey, algorithm string) (*Lockf
 			}},
 		}},
 	}
-	if err := SignLockfile(lf, NewEd25519Signer(priv)); err != nil {
-		t.Fatal(err)
-	}
+	signLockfile(t, lf, priv)
 	lf.Signature.Algorithm = algorithm
 	return lf, lf.Signature
 }
@@ -42,8 +40,8 @@ func TestPlatformVerifier_RejectsAttackerKey(t *testing.T) {
 	lf, _ := signedWith(t, attackerKey, "ed25519-platform")
 
 	// The signature is cryptographically valid — it just is not ours.
-	if err := (&Ed25519Verifier{}).Verify([]byte("ignored"), lf.Signature); err == nil {
-		_ = err // the naive verifier's behaviour is asserted below instead
+	if err := VerifyLockfile(lf, pinning(lf)); err != nil {
+		t.Fatal(err)
 	}
 
 	v := NewPlatformVerifier()
@@ -61,9 +59,7 @@ func TestPlatformVerifier_RejectsTamperThenResign(t *testing.T) {
 	lf, _ := signedWith(t, attackerKey, "ed25519-platform")
 
 	lf.Pipelines[0].Steps[0].Tools[0].Hash = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	if err := SignLockfile(lf, NewEd25519Signer(attackerKey)); err != nil {
-		t.Fatal(err)
-	}
+	signLockfile(t, lf, attackerKey)
 	lf.Signature.Algorithm = "ed25519-platform"
 
 	if err := VerifyLockfile(lf, NewPlatformVerifier()); err == nil {

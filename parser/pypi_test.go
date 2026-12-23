@@ -1,6 +1,9 @@
 package parser
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestPyPIRequirementsParser_Supports(t *testing.T) {
 	p := NewPyPIRequirementsParser()
@@ -264,5 +267,33 @@ flask
 	// Bare package names without versions are skipped.
 	if len(wf.Tools) != 0 {
 		t.Errorf("tools = %d, want 0 (bare names skipped)", len(wf.Tools))
+	}
+}
+
+// pip-compile's output is read whole, and what may bring in other packages is
+// named, without the credentials it may carry.
+func TestPyPIRequirements_OptionsAndHashes(t *testing.T) {
+	wf, err := NewPyPIRequirementsParser().Parse("requirements.txt", []byte(`--index-url https://user:secret@pypi.example.com/simple
+-i https://pypi.org/simple
+-r requirements-dev.txt
+-r ../shared/base.txt
+-e git+https://token@github.com/o/r#egg=x
+Jinja2==3.1.4 \
+    --hash=sha256:aa \
+    --hash=sha256:bb
+pkg @ https://user:pw@example.com/pkg-1.0.zip
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := referencesOf(wf); !slices.Equal(got, []string{"jinja2@3.1.4"}) {
+		t.Errorf("packages = %q", got)
+	}
+	want := []string{
+		"--index-url https://pypi.example.com/simple", "-r ../shared/base.txt",
+		"-e git+https://github.com/o/r#egg=x", "pkg @ https://example.com/pkg-1.0.zip",
+	}
+	if got := rawOf(wf); !slices.Equal(got, want) {
+		t.Errorf("not covered = %q, want %q", got, want)
 	}
 }

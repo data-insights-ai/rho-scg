@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -56,12 +57,6 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 		out.Skipped = append(out.Skipped, "secret scoping: no workflow files under "+workflowDir)
 	}
 
-	uniqueTools := collectUniqueTools(workflows)
-	resolved, err := resolveTools(ctx, logger, uniqueTools, resolvers)
-	if err != nil {
-		return out, err
-	}
-
 	// Layer 1: drift against the recorded baseline. The signature is checked
 	// against the pinned platform key exactly as scg check does; an audit
 	// that trusted an unverified record would report on a file an attacker
@@ -69,23 +64,14 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 	var driftResults []manifest.DriftResult
 	var lockedEntries int
 	if _, statErr := os.Stat(lockfilePath); statErr == nil {
-		lf, err := manifest.ReadLockfile(lockfilePath)
+		lf, err := readSignedLockfile(lockfilePath)
 		if err != nil {
-			return out, fmt.Errorf("read lockfile: %w", err)
+			return out, err
 		}
-		if lf.Signature == nil {
-			return out, fmt.Errorf("lockfile %s is not signed \u2014 run 'scg init' to create a signed baseline", lockfilePath)
-		}
-		if err := manifest.VerifyLockfile(lf, manifest.NewPlatformVerifier()); err != nil {
-			return out, fmt.Errorf("signature verification failed: %w", err)
-		}
-		printSuccess(os.Stdout, "Signature verified (SCG platform key %s)",
-			manifest.PlatformKeyFingerprint())
 		lockedEntries = countLockedTools(lf)
 
-		allResolvers := buildResolvers()
 		var driftWarnings []string
-		driftResults, driftWarnings, err = detectDriftWithPartialFailure(ctx, lf, allResolvers)
+		driftResults, driftWarnings, err = detectDriftWithPartialFailure(ctx, lf, resolvers, logger)
 		if err != nil {
 			return out, fmt.Errorf("drift detection: %w", err)
 		}
@@ -107,22 +93,30 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 
 	var violations []auditViolation
 
-	seen := make(map[string]bool)
+	type use struct{ path, job, step, ref string } // steps of two jobs may share a name
+	seen := make(map[use]bool)
+	missing := make(map[string]bool)
 	for _, wf := range workflows {
 		for _, tool := range wf.Tools {
-			if seen[tool.StepName] {
+			baseRef := extractBaseRef(tool.Reference)
+			this := use{wf.Path, tool.JobName, tool.StepName, tool.Ecosystem + ":" + baseRef}
+			if seen[this] || missing[this.ref] {
 				continue
 			}
-			seen[tool.StepName] = true
+			seen[this] = true
 
-			baseRef := extractBaseRef(tool.Reference)
 			profile, err := client.FetchProfile(ctx, tool.Ecosystem, baseRef)
 			if err != nil {
 				// A tool without a profile is a tool whose secrets nobody
 				// compared. Saying so is the difference between "clean" and
 				// "not looked at".
 				logger.Info("no profile for tool", "ref", baseRef, "err", err)
-				out.Skipped = append(out.Skipped, "secret scoping: no profile for "+baseRef)
+				missing[this.ref] = true
+				reason := "secret scoping: no profile for " + baseRef
+				if !errors.Is(err, platform.ErrNotFound) {
+					reason = fmt.Sprintf("secret scoping: profile for %s not read: %v", baseRef, err)
+				}
+				out.Skipped = append(out.Skipped, reason)
 				continue
 			}
 
@@ -151,7 +145,7 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 	out.Violations = violations
 
 	// Print report.
-	printAuditReport(os.Stdout, workflows, resolved, driftResults, violations, out.Skipped, lockedEntries)
+	printAuditReport(os.Stdout, workflows, driftResults, violations, out.Skipped, lockedEntries)
 
 	// A finding is reported before incompleteness: a confirmed drift or a
 	// secret violation stays a finding even when other items were skipped.
@@ -180,7 +174,6 @@ func countLockedTools(lf *manifest.Lockfile) int {
 func printAuditReport(
 	w *os.File,
 	workflows []*parser.WorkflowFile,
-	resolved map[string]*resolver.Resolution,
 	driftResults []manifest.DriftResult,
 	violations []auditViolation,
 	skipped []string,
@@ -194,7 +187,7 @@ func printAuditReport(
 	}
 	outf(w, "  Pipelines: %d\n", len(workflows))
 	outf(w, "  Steps:     %d\n", totalSteps)
-	outf(w, "  Tools:     %d\n\n", len(resolved))
+	outf(w, "  Tools:     %d\n\n", len(collectUniqueTools(workflows)))
 
 	outf(w, "  %s\n", bold("Dependency Integrity"))
 	switch {

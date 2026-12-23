@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,11 +23,11 @@ import (
 // CLI collects a key of that organization once. The key is stored in the
 // user's config directory with owner-only permissions.
 func runLogin(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("login", flag.ContinueOnError)
+	fs := newFlags("login")
 	noBrowser := fs.Bool("no-browser", false, "print the link instead of opening the browser")
 	withPassword := fs.Bool("password", false, "sign in with an address and password instead of the browser")
 	email := fs.String("email", "", "the address to sign in with (only with --password)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	cfg := config.Load()
@@ -134,8 +133,8 @@ func login(ctx context.Context, client *http.Client, base string, noBrowser bool
 // runLogout forgets the stored key. The key itself keeps working until it
 // is revoked in the organization page; say so.
 func runLogout(args []string) error {
-	fs := flag.NewFlagSet("logout", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
+	fs := newFlags("logout")
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	return logout(os.Stdout)

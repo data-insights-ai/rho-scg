@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 )
 
@@ -54,10 +53,10 @@ func parseTimeout(raw string) (time.Duration, error) {
 	}
 	d, err := time.ParseDuration(raw)
 	if err != nil {
-		return 0, fmt.Errorf("invalid --timeout %q: %w", raw, err)
+		return 0, usage("invalid --timeout %q: %w", raw, err)
 	}
 	if d < 0 {
-		return 0, fmt.Errorf("invalid --timeout %q: must not be negative (use 0 to disable)", raw)
+		return 0, usage("invalid --timeout %q: must not be negative (use 0 to disable)", raw)
 	}
 	return d, nil
 }

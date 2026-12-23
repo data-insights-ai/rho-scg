@@ -48,7 +48,7 @@ func (p *PNPMLockParser) Parse(path string, content []byte) (*WorkflowFile, erro
 			// to compare. Reporting it keeps "not covered" from reading as
 			// "covered and clean".
 			wf.Unsupported = append(wf.Unsupported, UnsupportedRef{
-				Ecosystem: "npm", Raw: key,
+				Ecosystem: "npm", Raw: withoutUserInfo(key),
 				Reason: "not a registry dependency (directory, link or git): no integrity hash to compare",
 			})
 			continue
@@ -69,6 +69,7 @@ func (p *PNPMLockParser) Parse(path string, content []byte) (*WorkflowFile, erro
 		tools = append(tools, makeNPMToolRef(name, version))
 	}
 
+	wf.sortUnsupported()
 	if len(tools) == 0 {
 		return wf, nil
 	}

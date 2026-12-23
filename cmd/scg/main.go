@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 
+	"github.com/data-insights-ai/rho-scg/internal/config"
 	"github.com/data-insights-ai/rho-scg/platform"
 )
 
@@ -30,17 +31,17 @@ func main() {
 
 	if len(os.Args) < 2 {
 		printUsage()
-		os.Exit(1)
+		os.Exit(ExitUsage)
 	}
 
 	var err error
 	switch os.Args[1] {
 	case "init":
-		err = runInit(ctx, os.Args[2:])
+		err = runInit(ctx, "init", os.Args[2:])
 	case "check":
 		err = runCheck(ctx, os.Args[2:])
 	case "update":
-		err = runUpdate(ctx, os.Args[2:])
+		err = runInit(ctx, "update", os.Args[2:])
 	case "scope":
 		err = runScope(ctx, os.Args[2:])
 	case "audit":
@@ -66,10 +67,10 @@ func main() {
 	default:
 		fmt.Fprintf(os.Stderr, "scg: unknown command %q\n\n", os.Args[1])
 		printUsage()
-		os.Exit(1)
+		os.Exit(ExitUsage)
 	}
 
-	if err != nil {
+	if err != nil && !errors.Is(err, flag.ErrHelp) {
 		var reported *reportedError
 		if errors.As(err, &reported) {
 			// --json already wrote the result, exit code included.
@@ -99,17 +100,19 @@ func makeLogger(verbose bool) *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 }
 
-func runInit(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("init", flag.ExitOnError)
-	workflowDir := fs.String("workflows", ".github/workflows", "workflow directory to scan")
+// runInit serves init and update: both record what the project declares now.
+func runInit(ctx context.Context, command string, args []string) error {
+	cfg := config.Load()
+	fs := newFlags(command)
+	workflowDir := fs.String("workflows", cfg.WorkflowDir, "workflow directory to scan")
 	rootFlag := fs.String("root", "", "project root to scan (default: the repository root of -workflows, else the working directory)")
-	lockfile := fs.String("lockfile", "scg.lock", "output lockfile path")
+	lockfile := fs.String("lockfile", cfg.LockfilePath, "output lockfile path")
 	jsonOut := fs.Bool("json", false, "output results as JSON")
 	timeout := fs.String("timeout", "", "overall time limit, e.g. 90s or 5m (0 disables)")
 	verbose := fs.Bool("verbose", false, "show detailed resolution progress")
 	watch := fs.Bool("watch", false, "after writing, upload the lockfile so the platform watches its tools (needs a key)")
 	repoFlag := fs.String("repo", "", "repository name for --watch (default: detected)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 
@@ -135,14 +138,10 @@ func runInit(ctx context.Context, args []string) error {
 		run()
 	}
 	if *jsonOut {
-		result := &JSONResult{Command: "init", Status: "ok", ExitCode: 0}
+		result := &JSONResult{Command: command, Status: "ok", ExitCode: 0}
 		if err != nil {
 			result.Status = "error"
 			result.ExitCode = exitCodeFor(err)
-			if result.ExitCode == ExitOperational {
-				// An outage is not a finding, in JSON as on the terminal.
-				result.Status = "error"
-			}
 			result.Error = err.Error()
 		}
 		writeJSON(result)
@@ -155,15 +154,16 @@ func runInit(ctx context.Context, args []string) error {
 }
 
 func runCheck(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("check", flag.ExitOnError)
-	lockfile := fs.String("lockfile", "scg.lock", "lockfile path")
+	cfg := config.Load()
+	fs := newFlags("check")
+	lockfile := fs.String("lockfile", cfg.LockfilePath, "lockfile path")
 	rootFlag := fs.String("root", "", "project root to compare against the baseline (default: the working directory)")
-	workflowDir := fs.String("workflows", ".github/workflows", "workflow directory to scan")
+	workflowDir := fs.String("workflows", cfg.WorkflowDir, "workflow directory to scan")
 	jsonOut := fs.Bool("json", false, "output results as JSON")
 	sarif := fs.String("sarif", "", "write findings as SARIF to this path (for GitHub code scanning)")
 	timeout := fs.String("timeout", "", "overall time limit, e.g. 90s or 5m (0 disables)")
 	verbose := fs.Bool("verbose", false, "show detailed resolution progress")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 
@@ -191,12 +191,19 @@ func runCheck(ctx context.Context, args []string) error {
 		result.Summary = &JSONSummary{Total: outcome.Total, Verified: outcome.Verified, Drifted: len(outcome.Results), Unverified: len(outcome.Warnings)}
 		result.Drift = jsonDrift(outcome.Results)
 		result.Unverified = outcome.Warnings
+		result.Changes = jsonChanges(outcome.Selection)
+		result.NotCovered = jsonNotCovered(outcome.NotCovered)
 		if err != nil {
 			result.Status = "drift_detected"
+			if len(outcome.Results) == 0 {
+				result.Status = "baseline_outdated"
+				if len(outcome.Selection) == 0 {
+					result.Status = "error" // the lockfile itself
+				}
+			}
 			result.ExitCode = exitCodeFor(err)
-			if result.ExitCode == ExitOperational {
-				// An outage is not a finding, in JSON as on the terminal.
-				result.Status = "error"
+			if result.ExitCode != ExitFinding {
+				result.Status = "error" // an outage is not a finding
 			}
 			result.Error = err.Error()
 		}
@@ -209,56 +216,28 @@ func runCheck(ctx context.Context, args []string) error {
 	return err
 }
 
-func runUpdate(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("update", flag.ExitOnError)
-	workflowDir := fs.String("workflows", ".github/workflows", "workflow directory to scan")
-	rootFlag := fs.String("root", "", "project root to scan (default: the repository root of -workflows, else the working directory)")
-	lockfile := fs.String("lockfile", "scg.lock", "lockfile path")
-	timeout := fs.String("timeout", "", "overall time limit, e.g. 90s or 5m (0 disables)")
-	verbose := fs.Bool("verbose", false, "show detailed resolution progress")
-	watch := fs.Bool("watch", false, "after writing, upload the lockfile so the platform watches its tools (needs a key)")
-	repoFlag := fs.String("repo", "", "repository name for --watch (default: detected)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-
-	limit, err := parseTimeout(*timeout)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := withCommandDeadline(ctx, limit)
-	defer cancel()
-
-	logger := makeLogger(*verbose)
-	if err := classifyDeadline(ctx, doUpdate(ctx, logger, *rootFlag, *workflowDir, *lockfile), limit); err != nil {
-		return err
-	}
-	if *watch {
-		return watchAfterWrite(ctx, *lockfile, *repoFlag)
-	}
-	return nil
-}
-
 func runScope(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("scope", flag.ExitOnError)
+	cfg := config.Load()
+	fs := newFlags("scope")
 	stepName := fs.String("step", "", "step name to scope (required)")
-	workflowDir := fs.String("workflows", ".github/workflows", "workflow directory to scan")
+	jobName := fs.String("job", "", "job of the step, where several have one of that name")
+	workflowDir := fs.String("workflows", cfg.WorkflowDir, "workflow directory to scan")
 	jsonOut := fs.Bool("json", false, "output results as JSON")
 	sanitize := fs.Bool("sanitize", false, "remove forbidden secrets from environment (not just report)")
 	verbose := fs.Bool("verbose", false, "show detailed progress")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 
 	if *stepName == "" {
-		return fmt.Errorf("--step is required")
+		return usage("--step is required")
 	}
 
 	logger := makeLogger(*verbose)
 
 	var outcome scopeOutcome
 	var err error
-	run := func() { outcome, err = doScopeDetailed(ctx, logger, *workflowDir, *stepName, *sanitize) }
+	run := func() { outcome, err = doScopeDetailed(ctx, logger, *workflowDir, *jobName, *stepName, *sanitize) }
 	if *jsonOut {
 		humanToStderr(run)
 	} else {
@@ -272,9 +251,8 @@ func runScope(ctx context.Context, args []string) error {
 		if err != nil {
 			result.Status = "violations_found"
 			result.ExitCode = exitCodeFor(err)
-			if result.ExitCode == ExitOperational {
-				// An outage is not a finding, in JSON as on the terminal.
-				result.Status = "error"
+			if result.ExitCode != ExitFinding {
+				result.Status = "error" // an outage is not a finding
 			}
 			result.Error = err.Error()
 		}
@@ -288,13 +266,14 @@ func runScope(ctx context.Context, args []string) error {
 }
 
 func runAudit(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("audit", flag.ExitOnError)
-	workflowDir := fs.String("workflows", ".github/workflows", "workflow directory to scan")
-	lockfile := fs.String("lockfile", "scg.lock", "lockfile path")
+	cfg := config.Load()
+	fs := newFlags("audit")
+	workflowDir := fs.String("workflows", cfg.WorkflowDir, "workflow directory to scan")
+	lockfile := fs.String("lockfile", cfg.LockfilePath, "lockfile path")
 	jsonOut := fs.Bool("json", false, "output results as JSON")
 	timeout := fs.String("timeout", "", "overall time limit, e.g. 90s or 5m (0 disables)")
 	verbose := fs.Bool("verbose", false, "show detailed progress")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 
@@ -322,15 +301,15 @@ func runAudit(ctx context.Context, args []string) error {
 		result := &JSONResult{Command: "audit", Status: "ok", ExitCode: 0}
 		result.AuditDrift = jsonDrift(outcome.Drift)
 		result.Unverified = outcome.Unverified
+		result.Skipped = outcome.Skipped
 		for _, v := range outcome.Violations {
 			result.AuditViolations = append(result.AuditViolations, JSONViolation{Step: v.StepName, Secret: v.Secret, Pattern: v.Pattern, Reason: v.Reason})
 		}
 		if err != nil {
 			result.Status = "issues_found"
 			result.ExitCode = exitCodeFor(err)
-			if result.ExitCode == ExitOperational {
-				// An outage is not a finding, in JSON as on the terminal.
-				result.Status = "error"
+			if result.ExitCode != ExitFinding {
+				result.Status = "error" // an outage is not a finding
 			}
 			result.Error = err.Error()
 		}
@@ -344,13 +323,13 @@ func runAudit(ctx context.Context, args []string) error {
 }
 
 func runIntel(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("intel", flag.ExitOnError)
+	fs := newFlags("intel")
 	limit := fs.Int("limit", 20, "number of recent events to show")
 	jsonOut := fs.Bool("json", false, "output events as JSON")
 	watched := fs.Bool("watched", false, "events on the tools your organization watches (needs a key)")
 	private := fs.Bool("private", false, "your organization's private feed (Enterprise; needs a key)")
 	stix := fs.Bool("stix", false, "with --private: print the STIX 2.1 bundle")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	return classifyEntitlement(doIntel(ctx, intelOptions{limit: *limit, jsonOut: *jsonOut, watched: *watched, private: *private, stix: *stix}))
@@ -377,7 +356,7 @@ Commands:
   logout    Forget the key stored by login
   version   Print version information
 
-Flags (all commands):
+Flags (where they apply; scg <command> -h lists them):
   --verbose             Show detailed resolution progress
   --json                Output results as JSON (machine-readable)
   --lockfile PATH       Lockfile path (default: scg.lock)
@@ -388,6 +367,8 @@ Flags (all commands):
 Environment:
   SCG_API_KEY        SCG Platform API key (CI; overrides the key stored by login)
   SCG_CONFIG_DIR     Where login stores credentials (default: the OS config dir, scg/)
+  SCG_LOCKFILE       Default for --lockfile
+  SCG_WORKFLOW_DIR   Default for --workflows
   SCG_PLATFORM_URL   Platform URL (default: https://scg.data-insights.ai)
   SCG_PASSWORD       Password for scg login --password, so no secret reaches the
                      shell history or a process listing
@@ -404,9 +385,11 @@ Examples:
 
 Exit codes:
   0   clean — everything verified
-  1   finding — drift or a secret violation. Fail the build on this.
+  1   finding — drift, a dependency outside the baseline, a lockfile that
+      cannot be trusted, or a secret violation. Fail the build on this.
   2   operational — SCG could not complete the check (platform unreachable,
       rate limited, or its data was stale). Not a finding; retry.
+  64  usage — the command was called wrongly
 
 Learn more: https://scg.data-insights.ai
 `)

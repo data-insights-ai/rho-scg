@@ -60,11 +60,11 @@ func ReadLockfile(path string) (*Lockfile, error) {
 // validateLockfile rejects structurally implausible lockfiles early, before any
 // of their content is acted on.
 func validateLockfile(lf *Lockfile) error {
-	if lf.Version != CurrentVersion {
-		if lf.Version == 0 {
-			return fmt.Errorf("no version field — this is not an scg lockfile")
-		}
-		return fmt.Errorf("unsupported version %d (this build understands %d)",
+	if lf.Version == 0 {
+		return fmt.Errorf("no version field — this is not an scg lockfile")
+	}
+	if lf.Version < 1 || lf.Version > CurrentVersion {
+		return fmt.Errorf("unsupported version %d (this build understands up to %d)",
 			lf.Version, CurrentVersion)
 	}
 	for _, p := range lf.Pipelines {

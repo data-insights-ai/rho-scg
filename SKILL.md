@@ -29,29 +29,29 @@ SCG provides two independent defense layers for CI/CD pipelines:
 scg init [--workflows DIR] [--lockfile PATH]
   Scan CI/CD workflow files, resolve all dependency references to immutable
   digests, and write a signed lockfile (scg.lock).
-  Exit: 0 = success, 1 = error
+  Exit: 0 = success, 2 = operational
 
 scg check [--lockfile PATH]
   Validate the lockfile against live resolution. Detects tag hijacking,
   dependency confusion, and unauthorized changes.
-  Exit: 0 = clean, 1 = drift detected
+  Exit: 0 = clean, 1 = drift or a dependency outside the baseline, 2 = operational
 
 scg update [--lockfile PATH]
   Re-resolve all dependencies and update the lockfile. Use after
   intentionally updating a dependency version.
-  Exit: 0 = success, 1 = error
+  Exit: 0 = success, 2 = operational
 
-scg scope --step NAME
+scg scope --step NAME [--job JOB]
   Audit the current environment against the security profile for the
   named step's tool. Reports which forbidden secrets the step can see.
   --sanitize clears them inside the scg process only; the next command is
   a separate process and still sees them, so gate on the exit code.
-  Exit: 0 = clean, 1 = violations found
+  Exit: 0 = clean, 1 = violations found, 2 = operational
 
 scg audit [--workflows DIR]
   Full security report combining dependency integrity check and secret
   exposure analysis across all pipeline steps.
-  Exit: 0 = clean, 1 = issues found
+  Exit: 0 = clean, 1 = issues found, 2 = operational
 
 scg version
   Print version string.
@@ -65,7 +65,7 @@ SCG is designed to be consumed in multiple ways — not just as a CLI for humans
 Any tool, script, or agent can invoke `scg` as a subprocess and interpret exit codes + stdout. This is the simplest integration path. Exit code 0 = clean, 1 = finding, 2 = SCG could not complete (not a finding; retry).
 
 ### As a CI step
-GitHub Action (`data-insights-ai/rho-scg@v0.3.0`), GitLab CI template (planned), or raw `curl | sh` in any CI system.
+GitHub Action (`data-insights-ai/rho-scg@v0.7.0`), GitLab CI template (planned), or raw `curl | sh` in any CI system.
 
 ### Via the SCG Platform API
 `GET /v1/resolve/{ecosystem}/{ref}`, `GET /v1/profile/{ecosystem}/{tool}`, `POST /v1/check` (server-side batch check; the CLI verifies locally against `/v1/resolve` and does not use it). REST API with JSON responses. Requires `SCG_API_KEY`.
@@ -86,17 +86,23 @@ An agent or automation should invoke SCG when:
 
 ```json
 {
+  "schema_version": 1,
+  "command": "check",
   "status": "drift_detected",
   "exit_code": 1,
-  "findings": [
+  "summary": { "total": 14, "verified": 13, "drifted": 1, "unverified": 0 },
+  "drift": [
     {
-      "type": "critical_drift",
       "ecosystem": "github_action",
       "reference": "aquasecurity/trivy-action@v1",
-      "locked_hash": "sha256:57a97c7e...",
-      "live_hash": "sha256:ff00bad1...",
-      "detail": "Tag hijack: same tag, different commit"
+      "locked_hash": "57a97c7e...",
+      "live_hash": "ff00bad1...",
+      "severity": "critical",
+      "detail": "..."
     }
+  ],
+  "not_covered": [
+    { "declaration": "yarn.lock", "reason": "a lock file scg does not read" }
   ]
 }
 ```
@@ -119,6 +125,7 @@ holds the registry credentials server-side.
 | 0 | Clean — everything verified | Proceed normally |
 | 1 | Finding — drift or a secret violation | Report findings, halt pipeline |
 | 2 | Operational — SCG could not complete the check | Retry; do **not** report as a finding |
+| 64 | Wrong usage | Correct the command |
 
 Exit code 2 means the platform was unreachable, the request budget was spent, or
 its data was too old to trust. Nothing was detected about the dependencies, so
@@ -128,10 +135,10 @@ treating it as a detection turns an SCG outage into a false alarm.
 
 | Ecosystem | Config files | Status |
 |---|---|---|
-| GitHub Actions | `.github/workflows/*.yml` | Implemented |
-| Docker | `Dockerfile` | Implemented |
-| PyPI | `requirements.txt`, `pyproject.toml` | Implemented |
-| npm | `package.json`, `package-lock.json` | Implemented |
+| GitHub Actions | `.github/workflows/*.yml` with reusable workflows, job containers and services, and the repository's own actions they use | Implemented |
+| Docker | `Dockerfile`, `Dockerfile.*`, `*.dockerfile` | Implemented |
+| npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` | Implemented |
+| PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements.txt`, `requirements-*.txt` (only the pinned lines) | Implemented |
 | Go | `go.mod`, `go.sum` | Planned |
 | Helm | `Chart.yaml` | Planned |
 

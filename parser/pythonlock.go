@@ -58,6 +58,7 @@ func (p *PythonLockParser) Parse(path string, content []byte) (*WorkflowFile, er
 	if err != nil {
 		return nil, err
 	}
+	wf.sortUnsupported()
 	if len(tools) == 0 {
 		return wf, nil
 	}

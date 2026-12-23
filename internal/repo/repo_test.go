@@ -72,3 +72,32 @@ func TestDetectPrecedence(t *testing.T) {
 		t.Fatal("bad flag")
 	}
 }
+
+// In a submodule and in a worktree .git is a file. The submodule has a remote
+// of its own; the parent's would watch the wrong repository.
+func TestDetect_SubmoduleAndWorktree(t *testing.T) {
+	for _, k := range []string{"SCG_REPO", "GITHUB_REPOSITORY", "CI_PROJECT_URL"} {
+		t.Setenv(k, "")
+	}
+	root := t.TempDir()
+	for path, content := range map[string]string{
+		".git/config":                   "[remote \"origin\"]\n\turl = https://github.com/acme/parent.git\n",
+		".git/modules/sub/config":       "[remote \"origin\"]\n\turl = https://github.com/acme/sub.git\n",
+		"sub/.git":                      "gitdir: ../.git/modules/sub\n",
+		".git/worktrees/tree/commondir": "../..\n",
+		"tree/.git":                     "gitdir: " + root + "/.git/worktrees/tree\n",
+	} {
+		full := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for dir, want := range map[string]string{"sub": "github.com/acme/sub", "tree": "github.com/acme/parent", ".": "github.com/acme/parent"} {
+		if got, err := Detect(filepath.Join(root, dir), ""); err != nil || got != want {
+			t.Errorf("%s: %q, %v; want %q", dir, got, err, want)
+		}
+	}
+}

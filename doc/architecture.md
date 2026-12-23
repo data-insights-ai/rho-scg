@@ -50,7 +50,7 @@ The CLI doesn't run graph queries — it calls `GET /v1/resolve` and compares th
 Users interact with:
 - `scg.lock` — a human-readable JSON lockfile (committed to git)
 - CLI commands — `scg init`, `scg check`, `scg scope`
-- Exit codes — 0 (clean), 1 (drift/violations), 2 (SCG could not complete; not a finding)
+- Exit codes — 0 (clean), 1 (drift/violations), 2 (SCG could not complete; not a finding), 64 (wrong usage)
 
 ## Package Structure
 
@@ -84,7 +84,7 @@ internal/config/   Configuration from environment
    a. Resolve reference -> digest via platform /v1/resolve
    b. Record in lockfile structure
 4. Sign lockfile via platform /v1/sign (ed25519-platform)
-   Falls back to local ephemeral ed25519 if platform unreachable
+   Without the platform there is no lockfile: init fails
 5. Write scg.lock
 ```
 
@@ -93,13 +93,14 @@ internal/config/   Configuration from environment
 ```
 1. Read scg.lock
 2. Verify the platform signature against the key compiled into the CLI
-3. For each ToolEntry in lockfile:
+3. Read the project again; report what the baseline does not have, and what it no longer needs
+4. For each ToolEntry in lockfile:
    a. Re-resolve reference via platform /v1/resolve
    b. Compare live digest vs. locked digest
    c. If different: CRITICAL drift (possible tag hijack)
-4. A tool the platform cannot answer for, or whose digest is past its freshness budget, is reported unverified
-5. Report results
-6. Exit 0 (clean), 1 (drift) or 2 (nothing could be verified: an SCG failure, not a finding)
+5. A tool the platform cannot answer for, or whose digest is past its freshness budget, is reported unverified
+6. Report results
+7. Exit 0 (clean), 1 (finding, also when other entries could not be verified) or 2 (something could not be verified: an SCG failure, not a finding)
 ```
 
 ### `scg scope`
@@ -127,11 +128,11 @@ any other key is rejected.
 
 ## Supported Ecosystems
 
-| Ecosystem | Config Files | Status |
+| Ecosystem | Config files | Status |
 |---|---|---|
-| GitHub Actions | `.github/workflows/*.yml` | Implemented |
-| Docker | `Dockerfile` | Implemented |
-| PyPI | `requirements.txt`, `pyproject.toml` | Implemented |
-| npm | `package.json`, `package-lock.json` | Implemented |
+| GitHub Actions | `.github/workflows/*.yml` with reusable workflows, job containers and services, and the repository's own actions they use | Implemented |
+| Docker | `Dockerfile`, `Dockerfile.*`, `*.dockerfile` | Implemented |
+| npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` | Implemented |
+| PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements.txt`, `requirements-*.txt` (only the pinned lines) | Implemented |
 | Go | `go.mod`, `go.sum` | Planned |
 | Helm | `Chart.yaml` | Planned |

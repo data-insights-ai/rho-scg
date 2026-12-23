@@ -2,14 +2,30 @@ package parser
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
-// secretRefPattern matches ${{ secrets.NAME }} expressions.
-var secretRefPattern = regexp.MustCompile(`\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}`)
+var (
+	expressionPattern = regexp.MustCompile(`(?s)\$\{\{(.*?)\}\}`)
+	// secretUsePattern matches secrets.NAME and secrets['NAME'] anywhere in an
+	// expression, and the bare word where all of them are passed on.
+	secretUsePattern = regexp.MustCompile(`\bsecrets\b(?:\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)|\s*\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\])?`)
+)
+
+// AllSecrets is the name recorded where a step gets every secret at once, as
+// with toJSON(secrets) or secrets: inherit.
+const AllSecrets = "*"
+
+// jobStep names the entry for what a job itself uses: its container, its
+// services, the reusable workflow it calls.
+const jobStep = "(job)"
+
+const reasonExpression = "chosen by an expression when the workflow runs, so there is no fixed reference to record"
 
 // WorkflowParser parses GitHub Actions workflow YAML files.
 type WorkflowParser struct{}
@@ -31,162 +47,253 @@ func (p *WorkflowParser) Parse(path string, content []byte) (*WorkflowFile, erro
 	if err := yaml.Unmarshal(content, &wf); err != nil {
 		return nil, fmt.Errorf("parse workflow %s: %w", path, err)
 	}
+	c := &actionsCollector{result: &WorkflowFile{Path: path, Type: "github_actions"}}
 
-	result := &WorkflowFile{
-		Path: path,
-		Type: "github_actions",
+	jobs := wf.Jobs
+	for jobs.Kind == yaml.AliasNode {
+		jobs = *jobs.Alias
 	}
-
-	stepOrder := 0
-	for jobName, job := range wf.Jobs {
-		for _, step := range job.Steps {
-			stepName := step.Name
-			if stepName == "" {
-				stepName = step.ID
-			}
-			if stepName == "" {
-				stepName = fmt.Sprintf("%s-step-%d", jobName, stepOrder)
-			}
-
-			result.Steps = append(result.Steps, StepDef{
-				Name:  stepName,
-				Job:   jobName,
-				Order: stepOrder,
-			})
-
-			// Extract tool reference from "uses" field.
-			if step.Uses != "" {
-				ref := parseToolRef(step.Uses, stepName, jobName)
-				if ref != nil {
-					result.Tools = append(result.Tools, *ref)
-				}
-			}
-
-			// Extract secret references from the step's YAML representation.
-			secrets := extractSecretRefs(step, stepName, jobName)
-			result.Secrets = append(result.Secrets, secrets...)
-
-			stepOrder++
+	if jobs.Kind != 0 && jobs.Kind != yaml.MappingNode && jobs.Tag != "!!null" {
+		return nil, fmt.Errorf("parse workflow %s: jobs is not a mapping", path)
+	}
+	// Pairs of key and value, in the order of the file: a map would number the
+	// steps differently on every run.
+	for i := 0; i+1 < len(jobs.Content); i += 2 {
+		name := jobs.Content[i].Value
+		var job ghJob
+		if err := jobs.Content[i+1].Decode(&job); err != nil {
+			return nil, fmt.Errorf("parse workflow %s: job %s: %w", path, name, err)
 		}
+		c.job(name, job, secretNames(wf.Env, job.Env))
 	}
-
-	return result, nil
+	return c.result, nil
 }
 
-// parseToolRef parses a GitHub Actions "uses" value into a ToolRef.
-func parseToolRef(uses, stepName, jobName string) *ToolRef {
-	// Skip local actions (e.g. ./my-action)
-	if strings.HasPrefix(uses, "./") || strings.HasPrefix(uses, "../") {
-		return nil
+// ParseAction reads the manifest (action.yml) of an action kept in the
+// repository itself. What its steps use runs like what a workflow uses.
+func (p *WorkflowParser) ParseAction(path string, content []byte) (*WorkflowFile, error) {
+	var action struct {
+		Runs struct {
+			Image string   `yaml:"image"`
+			Steps []ghStep `yaml:"steps"`
+		} `yaml:"runs"`
 	}
+	if err := yaml.Unmarshal(content, &action); err != nil {
+		return nil, fmt.Errorf("parse action %s: %w", path, err)
+	}
+	c := &actionsCollector{result: &WorkflowFile{Path: path, Type: "github_actions"}}
+	switch image := action.Runs.Image; {
+	case strings.HasPrefix(image, "docker://"):
+		c.jobLevel("action", func() { c.uses(image, jobStep, "action") })
+	case image != "":
+		c.unsupported("docker", image, "the image of a local action, built from its own Dockerfile, which is not read")
+	}
+	c.steps("action", action.Runs.Steps, nil)
+	return c.result, nil
+}
 
-	// Handle Docker image actions (e.g. docker://alpine:3.19).
-	// NOTE: This parsing must stay consistent with resolver.parseDockerRef()
-	// in resolver/docker.go. Both split on ":" for tag and "/" for registry.
-	if strings.HasPrefix(uses, "docker://") {
-		imageRef := uses[len("docker://"):]
-		if imageRef == "" {
-			return nil
-		}
-		name := imageRef
-		version := "latest"
-		if colonIdx := strings.LastIndex(imageRef, ":"); colonIdx >= 0 {
-			potentialTag := imageRef[colonIdx+1:]
-			if !strings.Contains(potentialTag, "/") {
-				name = imageRef[:colonIdx]
-				version = potentialTag
+type actionsCollector struct {
+	result *WorkflowFile
+	order  int
+}
+
+func (c *actionsCollector) job(name string, job ghJob, inherited []string) {
+	if job.Uses != "" || job.Container.Image != "" || len(job.Services) > 0 {
+		c.jobLevel(name, func() {
+			if job.Uses != "" {
+				c.uses(job.Uses, jobStep, name)
 			}
+			c.image(job.Container.Image, name)
+			for _, service := range slices.Sorted(maps.Keys(job.Services)) {
+				c.image(job.Services[service].Image, name)
+			}
+		})
+		names := secretNames(job.With, job.Secrets, job.Container.rest, job.Env)
+		if job.Secrets == "inherit" {
+			names = []string{AllSecrets}
 		}
-		owner := ""
-		if slashIdx := strings.LastIndex(name, "/"); slashIdx >= 0 {
-			owner = name[:slashIdx]
+		for _, s := range job.Services {
+			names = append(names, s.names()...)
 		}
-		return &ToolRef{
-			Ecosystem: "docker",
-			Reference: imageRef,
-			Owner:     owner,
-			Name:      name,
-			Version:   version,
-			StepName:  stepName,
-			JobName:   jobName,
-		}
+		c.secrets(names, jobStep, name)
 	}
+	c.steps(name, job.Steps, inherited)
+}
 
-	// Parse owner/repo@version
-	atIdx := strings.LastIndex(uses, "@")
-	if atIdx < 0 {
+// jobLevel adds the entry for what a job itself uses.
+func (c *actionsCollector) jobLevel(job string, add func()) {
+	c.result.Steps = append(c.result.Steps, StepDef{Name: jobStep, Job: job, Order: c.order})
+	c.order++
+	add()
+}
+
+func (c *actionsCollector) steps(job string, steps []ghStep, inherited []string) {
+	for _, step := range steps {
+		name := step.Name
+		if name == "" {
+			name = step.ID
+		}
+		if name == "" {
+			name = fmt.Sprintf("%s-step-%d", job, c.order)
+		}
+		c.result.Steps = append(c.result.Steps, StepDef{Name: name, Job: job, Order: c.order})
+		c.order++
+		if step.Uses != "" {
+			c.uses(step.Uses, name, job)
+		}
+		// The environment of the job and the workflow reaches every step.
+		c.secrets(append(secretNames(step.With, step.Env, step.Run), inherited...), name, job)
+	}
+}
+
+// uses records what a "uses" value names.
+func (c *actionsCollector) uses(uses, step, job string) {
+	switch {
+	case strings.Contains(uses, "${{"):
+		c.unsupported("github_action", uses, reasonExpression)
+	case strings.HasPrefix(uses, "./"), strings.HasPrefix(uses, "../"):
+		c.result.Local = append(c.result.Local, uses)
+	case strings.HasPrefix(uses, "docker://"):
+		c.addImage(strings.TrimPrefix(uses, "docker://"), step, job)
+	default:
+		ref := parseActionRef(uses)
+		if ref == nil {
+			c.unsupported("github_action", uses, "no owner/repository@version could be read from it")
+			return
+		}
+		ref.StepName, ref.JobName = step, job
+		c.result.Tools = append(c.result.Tools, *ref)
+	}
+}
+
+func (c *actionsCollector) image(image, job string) {
+	if image != "" {
+		c.addImage(image, jobStep, job)
+	}
+}
+
+func (c *actionsCollector) addImage(image, step, job string) {
+	if strings.Contains(image, "${{") {
+		c.unsupported("docker", image, reasonExpression)
+		return
+	}
+	ref, ok := parseImageRef(image)
+	if !ok {
+		c.unsupported("docker", image, "not an image reference")
+		return
+	}
+	ref.StepName, ref.JobName = step, job
+	c.result.Tools = append(c.result.Tools, ref)
+}
+
+func (c *actionsCollector) unsupported(ecosystem, raw, reason string) {
+	c.result.Unsupported = append(c.result.Unsupported, UnsupportedRef{Ecosystem: ecosystem, Raw: raw, Reason: reason})
+}
+
+func (c *actionsCollector) secrets(names []string, step, job string) {
+	slices.Sort(names)
+	for _, name := range slices.Compact(names) {
+		c.result.Secrets = append(c.result.Secrets, SecretRef{Name: name, Source: "secrets", StepName: step, JobName: job})
+	}
+}
+
+// parseActionRef parses owner/repo[/path]@version, or returns nil. An action in
+// a sub-path, or a reusable workflow, comes with its whole repository.
+func parseActionRef(uses string) *ToolRef {
+	slug, version, ok := strings.Cut(uses, "@")
+	if !ok || version == "" {
 		return nil
 	}
-
-	slug := uses[:atIdx]
-	version := uses[atIdx+1:]
-
 	parts := strings.SplitN(slug, "/", 3)
-	if len(parts) < 2 {
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
 		return nil
 	}
-
-	owner := parts[0]
-	name := parts[1]
-	// Handle sub-path actions like "actions/cache/restore@v4"
-	ref := owner + "/" + name
-
 	return &ToolRef{
 		Ecosystem: "github_action",
-		Reference: ref + "@" + version,
-		Owner:     owner,
-		Name:      name,
+		Reference: parts[0] + "/" + parts[1] + "@" + version,
+		Owner:     parts[0],
+		Name:      parts[1],
 		Version:   version,
-		StepName:  stepName,
-		JobName:   jobName,
 	}
 }
 
-// extractSecretRefs finds all ${{ secrets.X }} references in a step.
-func extractSecretRefs(step ghStep, stepName, jobName string) []SecretRef {
-	// Marshal the step back to YAML to search through all fields.
-	data, err := yaml.Marshal(step)
-	if err != nil {
-		return nil
-	}
-
-	matches := secretRefPattern.FindAllSubmatch(data, -1)
-	seen := make(map[string]bool)
-	var refs []SecretRef
-
-	for _, match := range matches {
-		name := string(match[1])
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		refs = append(refs, SecretRef{
-			Name:     name,
-			Source:   "secrets",
-			StepName: stepName,
-			JobName:  jobName,
+// secretNames lists the secrets the expressions in the values name.
+func secretNames(values ...any) []string {
+	var names []string
+	for _, v := range values {
+		eachString(v, func(s string) {
+			for _, expr := range expressionPattern.FindAllStringSubmatch(s, -1) {
+				for _, m := range secretUsePattern.FindAllStringSubmatch(expr[1], -1) {
+					name := m[1] + m[2]
+					if name == "" {
+						name = AllSecrets
+					}
+					names = append(names, name)
+				}
+			}
 		})
 	}
+	return names
+}
 
-	return refs
+// eachString visits every string in a decoded YAML value.
+func eachString(v any, visit func(string)) {
+	switch v := v.(type) {
+	case string:
+		visit(v)
+	case []any:
+		for _, e := range v {
+			eachString(e, visit)
+		}
+	case map[string]any:
+		for _, e := range v {
+			eachString(e, visit)
+		}
+	}
 }
 
 // ghWorkflow is a minimal representation of a GitHub Actions workflow file.
 type ghWorkflow struct {
-	Name string           `yaml:"name"`
-	Jobs map[string]ghJob `yaml:"jobs"`
+	Env  any       `yaml:"env"`
+	Jobs yaml.Node `yaml:"jobs"`
 }
 
 type ghJob struct {
-	Name  string   `yaml:"name"`
-	Steps []ghStep `yaml:"steps"`
+	Uses      string             `yaml:"uses"`
+	With      any                `yaml:"with"`
+	Secrets   any                `yaml:"secrets"`
+	Env       any                `yaml:"env"`
+	Container ghImage            `yaml:"container"`
+	Services  map[string]ghImage `yaml:"services"`
+	Steps     []ghStep           `yaml:"steps"`
 }
 
+// ghImage is a container, written as its image or as a mapping with one.
+type ghImage struct {
+	Image string
+	rest  any
+}
+
+func (i *ghImage) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		return n.Decode(&i.Image)
+	}
+	var m map[string]any
+	if err := n.Decode(&m); err != nil {
+		return err
+	}
+	i.Image, _ = m["image"].(string)
+	i.rest = m
+	return nil
+}
+
+func (i ghImage) names() []string { return secretNames(i.rest) }
+
 type ghStep struct {
-	ID   string         `yaml:"id"`
-	Name string         `yaml:"name"`
-	Uses string         `yaml:"uses"`
-	With map[string]any `yaml:"with"`
-	Env  map[string]any `yaml:"env"`
-	Run  string         `yaml:"run"`
+	ID   string `yaml:"id"`
+	Name string `yaml:"name"`
+	Uses string `yaml:"uses"`
+	With any    `yaml:"with"`
+	Env  any    `yaml:"env"`
+	Run  string `yaml:"run"`
 }

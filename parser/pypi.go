@@ -1,9 +1,7 @@
 package parser
 
 import (
-	"bufio"
-	"bytes"
-	"fmt"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -33,23 +31,31 @@ func (p *PyPIRequirementsParser) Parse(path string, content []byte) (*WorkflowFi
 		Type: "pypi",
 	}
 
-	scanner := bufio.NewScanner(bytes.NewReader(content))
 	var tools []ToolRef
+	unsupported := func(raw, reason string) {
+		wf.Unsupported = append(wf.Unsupported, UnsupportedRef{Ecosystem: "pypi", Raw: withoutUserInfo(raw), Reason: reason})
+	}
 
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	// A backslash at the end continues the line, as pip-compile writes hashes.
+	text := strings.ReplaceAll(string(content), "\r\n", "\n")
+	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\\\n", " "), "\n") {
+		line = strings.TrimSpace(line)
 
+		// Strip comments.
+		if idx := strings.Index(line, " #"); idx >= 0 {
+			line = strings.TrimSpace(line[:idx])
+		}
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-
-		// Skip pip option lines.
-		if isPipOption(line) {
+		if strings.HasPrefix(line, "-") {
+			if raw, reason := p.option(line); reason != "" {
+				unsupported(raw, reason)
+			}
 			continue
 		}
-
-		// Strip inline comments.
-		if idx := strings.Index(line, " #"); idx >= 0 {
+		// Options of the requirement: --hash, --config-settings.
+		if idx := strings.Index(line, " --"); idx >= 0 {
 			line = strings.TrimSpace(line[:idx])
 		}
 
@@ -75,32 +81,22 @@ func (p *PyPIRequirementsParser) Parse(path string, content []byte) (*WorkflowFi
 		name, version, exact := parseVersionSpec(line)
 		switch {
 		case name == "":
-			wf.Unsupported = append(wf.Unsupported, UnsupportedRef{
-				Ecosystem: "pypi", Raw: line,
-				Reason: "no package and version could be read from this requirement",
-			})
+			unsupported(line, "no package and version could be read from this requirement")
 			continue
 		case !exact:
 			// ">=1.0" and "~=1.0" do not name the artifact pip will
 			// install; recording 1.0 as the baseline would compare a
 			// version nobody asked for. Say so instead.
-			wf.Unsupported = append(wf.Unsupported, UnsupportedRef{
-				Ecosystem: "pypi", Raw: line,
-				Reason: "version range: pin with == for a baseline entry, or record a resolved requirements file",
-			})
+			unsupported(line, "version range: pin with == for a baseline entry, or record a resolved requirements file")
 			continue
 		}
 
 		tools = append(tools, ToolRef{
 			Ecosystem: "pypi",
-			Reference: name + "@" + version,
-			Name:      name,
+			Reference: normalizePyPIName(name) + "@" + version,
+			Name:      normalizePyPIName(name),
 			Version:   version,
 		})
-	}
-
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan requirements %s: %w", path, err)
 	}
 
 	if len(tools) == 0 {
@@ -126,19 +122,30 @@ func (p *PyPIRequirementsParser) Parse(path string, content []byte) (*WorkflowFi
 	return wf, nil
 }
 
-// isPipOption returns true for lines that are pip options, not package specs.
-func isPipOption(line string) bool {
-	return strings.HasPrefix(line, "-r ") ||
-		strings.HasPrefix(line, "-e ") ||
-		strings.HasPrefix(line, "-c ") ||
-		strings.HasPrefix(line, "-f ") ||
-		strings.HasPrefix(line, "-i ") ||
-		strings.HasPrefix(line, "--")
+// option says what a pip option line leaves out of the baseline, or nothing.
+func (p *PyPIRequirementsParser) option(line string) (raw, reason string) {
+	name, value, _ := strings.Cut(strings.Replace(line, "=", " ", 1), " ")
+	value = strings.TrimSpace(value)
+	if len(name) > 2 && name[1] != '-' { // -rother.txt
+		name, value = name[:2], strings.TrimSpace(name[2:]+" "+value)
+	}
+	switch name {
+	case "-r", "--requirement":
+		if filepath.Base(value) == value && p.Supports(value) {
+			return "", "" // beside this one, and read itself
+		}
+		return line, "another requirements file, which is not read"
+	case "-e", "--editable":
+		return line, "not from a package index: an editable install cannot be verified against PyPI"
+	case "-i", "--index-url", "--extra-index-url", "-f", "--find-links":
+		if u, err := url.Parse(value); err == nil && u.Host == "pypi.org" {
+			return "", ""
+		}
+		return line, "packages may come from another index than PyPI, which they are compared with"
+	}
+	return "", ""
 }
 
-// parseVersionSpec extracts the package name and version from a version specifier line.
-// Returns (name, version, true) for pinnable specs (==, >=, ~=).
-// Returns ("", "", false) for bare names or unsupported operators.
 // parseVersionSpec splits a requirement into its package and version and
 // reports whether the version is an exact pin. Only "==" pins an artifact:
 // every other operator leaves the installer a choice, and a baseline built

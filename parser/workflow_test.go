@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -152,5 +153,73 @@ jobs:
 	}
 	if !names["AWS_SECRET_ACCESS_KEY"] {
 		t.Error("missing AWS_SECRET_ACCESS_KEY")
+	}
+}
+
+// What a job itself runs counts like what its steps do, in the file's order.
+func TestWorkflowParser_EverythingThatRuns(t *testing.T) {
+	const content = `env:
+  SHARED: ${{ secrets.SHARED }}
+jobs:
+  zeta:
+    container: node:22
+    services:
+      db: {image: "postgres:17", env: {PASS: "${{ secrets.DB }}"}}
+      cache: {image: "${{ matrix.cache }}"}
+    env:
+      JOB: ${{ secrets['JOB'] }}
+    steps:
+      - uses: ./.github/actions/build
+      - uses: actions/cache/restore@v4
+      - uses: docker://ghcr.io/o/tool@sha256:abc123
+      - uses: actions/checkout
+      - run: echo "${{ github.ref == 'x' && secrets.TOKEN || '' }}"
+      - env: {ALL: "${{ toJSON(secrets) }}"}
+        run: "true"
+  alpha:
+    uses: org/repo/.github/workflows/release.yml@v1
+    secrets: inherit
+`
+	wf, err := NewWorkflowParser().Parse(".github/workflows/ci.yml", []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"node:22", "postgres:17", "actions/cache@v4", "ghcr.io/o/tool@sha256:abc123", "org/repo@v1"}
+	if got := referencesOf(wf); !slices.Equal(got, want) {
+		t.Errorf("tools = %q, want %q", got, want)
+	}
+	if got := rawOf(wf); !slices.Equal(got, []string{"${{ matrix.cache }}", "actions/checkout"}) {
+		t.Errorf("not covered = %q", got)
+	}
+	if !slices.Equal(wf.Local, []string{"./.github/actions/build"}) {
+		t.Errorf("local = %q", wf.Local)
+	}
+	secrets := map[string][]string{}
+	for _, s := range wf.Secrets {
+		secrets[s.StepName] = append(secrets[s.StepName], s.JobName+":"+s.Name)
+	}
+	for step, want := range map[string][]string{
+		"zeta-step-5": {"zeta:JOB", "zeta:SHARED", "zeta:TOKEN"},
+		"zeta-step-6": {"zeta:*", "zeta:JOB", "zeta:SHARED"},
+		"(job)":       {"zeta:DB", "zeta:JOB", "alpha:*"},
+	} {
+		if !slices.Equal(secrets[step], want) {
+			t.Errorf("secrets of %s = %q, want %q", step, secrets[step], want)
+		}
+	}
+}
+
+func TestWorkflowParser_ParseAction(t *testing.T) {
+	wf, err := NewWorkflowParser().ParseAction("action.yml", []byte("runs:\n  using: composite\n  steps:\n    - uses: actions/setup-node@v4\n    - uses: ./other\n"))
+	if err != nil || !slices.Equal(referencesOf(wf), []string{"actions/setup-node@v4"}) || len(wf.Local) != 1 {
+		t.Fatalf("composite: %+v, %v", wf, err)
+	}
+	wf, err = NewWorkflowParser().ParseAction("action.yml", []byte("runs: {using: docker, image: 'docker://alpine:3.20'}"))
+	if err != nil || !slices.Equal(referencesOf(wf), []string{"alpine:3.20"}) {
+		t.Fatalf("docker: %+v, %v", wf, err)
+	}
+	wf, err = NewWorkflowParser().ParseAction("action.yml", []byte("runs: {using: docker, image: Dockerfile}"))
+	if err != nil || len(wf.Unsupported) != 1 {
+		t.Fatalf("own Dockerfile: %+v, %v", wf, err)
 	}
 }

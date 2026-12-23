@@ -19,31 +19,6 @@ func TestCompileSecretPatterns_RejectsInvalidPattern(t *testing.T) {
 	}
 }
 
-func TestMatchSecrets_MatchesCompiledPatterns(t *testing.T) {
-	pats, err := CompileSecretPatterns([]string{`^AWS_`, `_TOKEN$`})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	got := MatchSecrets([]string{"AWS_SECRET_ACCESS_KEY", "NPM_TOKEN", "HOME"}, pats)
-	if len(got) != 2 {
-		t.Fatalf("matched %v, want AWS_SECRET_ACCESS_KEY and NPM_TOKEN", got)
-	}
-}
-
-// A secret must be reported once even when several patterns match it,
-// otherwise the same violation is counted repeatedly.
-func TestMatchSecrets_NoDuplicates(t *testing.T) {
-	pats, err := CompileSecretPatterns([]string{`^AWS_`, `_KEY$`, `SECRET`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := MatchSecrets([]string{"AWS_SECRET_KEY"}, pats)
-	if len(got) != 1 {
-		t.Errorf("got %v, want exactly one entry", got)
-	}
-}
-
 // Substring matching flagged ordinary variables as secrets. At that false
 // positive rate an audit becomes noise people learn to skip.
 func TestLooksLikeSecret_NoFalsePositives(t *testing.T) {

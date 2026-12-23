@@ -4,14 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/data-insights-ai/rho-scg/internal/config"
 	"github.com/data-insights-ai/rho-scg/internal/repo"
-	"github.com/data-insights-ai/rho-scg/manifest"
 	"github.com/data-insights-ai/rho-scg/platform"
 )
 
@@ -19,11 +17,11 @@ import (
 // drift, attributed to this repository. Re-running replaces the
 // repository's watch set; a tool that left the lockfile stops being watched.
 func runWatch(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("watch", flag.ExitOnError)
-	lockfile := fs.String("lockfile", "scg.lock", "lockfile path")
+	fs := newFlags("watch")
+	lockfile := fs.String("lockfile", config.Load().LockfilePath, "lockfile path")
 	repoFlag := fs.String("repo", "", "repository name (default: detected from CI variables or .git/config)")
 	jsonOut := fs.Bool("json", false, "output the result as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	cfg := config.Load()
@@ -47,15 +45,9 @@ func doWatch(ctx context.Context, client *platform.Client, lockfilePath, repoFla
 	if !client.IsConfigured() {
 		return nil, operational("scg watch needs a key: run 'scg login' or set SCG_API_KEY")
 	}
-	lf, err := manifest.ReadLockfile(lockfilePath)
+	lf, err := readSignedLockfile(lockfilePath)
 	if err != nil {
-		return nil, fmt.Errorf("read lockfile: %w", err)
-	}
-	if lf.Signature == nil {
-		return nil, fmt.Errorf("lockfile is not signed — run 'scg init' first")
-	}
-	if err := manifest.VerifyLockfile(lf, manifest.NewPlatformVerifier()); err != nil {
-		return nil, fmt.Errorf("signature verification failed: %w", err)
+		return nil, err
 	}
 	name, err := repo.Detect(filepath.Dir(lockfilePath), repoFlag)
 	if err != nil {
@@ -70,10 +62,10 @@ func doWatch(ctx context.Context, client *platform.Client, lockfilePath, repoFla
 
 // runUnwatch stops watching a repository, or everything.
 func runUnwatch(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("unwatch", flag.ExitOnError)
+	fs := newFlags("unwatch")
 	repoFlag := fs.String("repo", "", "repository to stop watching (default: detected)")
 	all := fs.Bool("all", false, "stop watching every repository")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	cfg := config.Load()
@@ -112,10 +104,10 @@ func runUnwatch(ctx context.Context, args []string) error {
 
 // runWatches lists what the organization watches.
 func runWatches(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("watches", flag.ExitOnError)
+	fs := newFlags("watches")
 	repoFlag := fs.String("repo", "", "show the tools of one repository")
 	jsonOut := fs.Bool("json", false, "output as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	cfg := config.Load()

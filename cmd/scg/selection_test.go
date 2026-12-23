@@ -89,7 +89,7 @@ func TestDeclaredDependencies(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "requirements.txt"), []byte("httpx==0.28.1\nboto3>=1.34.0\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	declared, err := declaredDependencies(root, filepath.Join(root, ".github", "workflows"))
+	declared, err := readProject(root, filepath.Join(root, ".github", "workflows"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestDeclaredDependencies(t *testing.T) {
 		t.Fatalf("refs = %v, want only the pinned requirement", refs)
 	}
 
-	empty, err := declaredDependencies(t.TempDir(), filepath.Join(t.TempDir(), ".github", "workflows"))
+	empty, err := readProject(t.TempDir(), filepath.Join(t.TempDir(), ".github", "workflows"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestDoCheck_ReportsDependencyOutsideTheBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	declared, err := declaredDependencies(root, workflows)
+	declared, err := readProject(root, workflows)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestDoCheck_ReportsDependencyOutsideTheBaseline(t *testing.T) {
 	if err := os.WriteFile(reqs, []byte("httpx==0.28.1\nclick==8.1.8\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	declared, err = declaredDependencies(root, workflows)
+	declared, err = readProject(root, workflows)
 	if err != nil {
 		t.Fatal(err)
 	}

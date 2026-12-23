@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"flag"
 	"fmt"
+
+	"github.com/data-insights-ai/rho-scg/platform"
 )
 
 // Exit codes. A CI gate has to distinguish "your supply chain changed" from
@@ -36,7 +40,33 @@ func operational(format string, args ...any) error {
 	return &OperationalError{Err: fmt.Errorf(format, args...)}
 }
 
-// exitCodeFor maps an error to the process exit code.
+// usageError marks a command invoked wrongly.
+type usageError struct{ err error }
+
+func (e *usageError) Error() string { return e.err.Error() }
+func (e *usageError) Unwrap() error { return e.err }
+
+func usage(format string, args ...any) error {
+	return &usageError{err: fmt.Errorf(format, args...)}
+}
+
+// newFlags returns a flag set whose Parse errors parseFlags reports: with
+// ExitOnError the flag package leaves with 2, which here means an outage.
+func newFlags(name string) *flag.FlagSet { return flag.NewFlagSet(name, flag.ContinueOnError) }
+
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	err := fs.Parse(args)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		return err
+	case err != nil:
+		return &usageError{err: err}
+	case fs.NArg() > 0:
+		return usage("unexpected argument %q", fs.Arg(0))
+	}
+	return nil
+}
+
 // reportedError says a command already wrote its result (--json) and
 // what exit code it decided on; main exits with it and prints nothing
 // more. Returning it instead of calling os.Exit inside the command keeps
@@ -49,6 +79,7 @@ type reportedError struct {
 func (e *reportedError) Error() string { return e.err.Error() }
 func (e *reportedError) Unwrap() error { return e.err }
 
+// exitCodeFor maps an error to the process exit code.
 func exitCodeFor(err error) int {
 	if err == nil {
 		return ExitClean
@@ -60,6 +91,17 @@ func exitCodeFor(err error) int {
 	var opErr *OperationalError
 	if errors.As(err, &opErr) {
 		return ExitOperational
+	}
+	var useErr *usageError
+	if errors.As(err, &useErr) {
+		return ExitUsage
+	}
+	// The platform not answering says nothing about a dependency, whichever
+	// command asked.
+	for _, outage := range []error{platform.ErrUnavailable, platform.ErrRateLimited, platform.ErrUnauthorized, platform.ErrNotConfigured, context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, outage) {
+			return ExitOperational
+		}
 	}
 	return ExitFinding
 }

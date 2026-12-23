@@ -48,24 +48,27 @@ SCG is a platform-only CLI. All resolution and profile queries go through the SC
 
 ```
 cmd/scg/           CLI entry point (stdlib flag, no frameworks)
-  exit.go          Exit-code taxonomy (0 clean / 1 finding / 2 operational)
+  exit.go          Exit-code taxonomy (0 clean / 1 finding / 2 operational / 64 usage)
+  sources.go       Which project files are read; init and check use the same function
   sarif.go         SARIF 2.1.0 report for GitHub code scanning
 resolver/
   resolver.go      Resolver interface, Resolution, Ecosystem, FreshnessReporter
 parser/
-  parser.go        Parser interface, ToolRef, SecretRef, WorkflowFile
+  parser.go        Parser interface, ToolRef, SecretRef, WorkflowFile, UnsupportedRef
   workflow.go      GitHub Actions YAML parser
-  dockerfile.go    Dockerfile FROM directive parser
-  npm.go           package-lock.json parser (v1/v2/v3)
+  dockerfile.go    Dockerfile parser: FROM, COPY --from, RUN --mount, # syntax
+  npm.go           package-lock.json, npm-shrinkwrap.json (v1/v2/v3)
+  pnpm.go          pnpm-lock.yaml
   pypi.go          requirements.txt parser
+  pythonlock.go    poetry.lock, uv.lock, Pipfile.lock
 manifest/
   manifest.go      Lockfile data model (JSON)
   lock.go          ReadLockfile / WriteLockfile
-  sign.go          Signer/Verifier interfaces, ed25519 implementation
+  sign.go          CanonicalJSON, Verifier, VerifyLockfile
   trust.go         PlatformVerifier — pinned platform key, the trust anchor
-  drift.go         DetectDrift — compare locked vs live
+  drift.go         DriftResult and severities
 scoper/
-  env.go           ScanEnv(), LooksLikeSecret(), MatchSecrets()
+  env.go           ScanEnv(), LooksLikeSecret()
 platform/
   client.go        Platform API client
   types.go         API request/response types
@@ -76,11 +79,9 @@ internal/testutil  Test helpers
 
 ## Key Rules
 
-### Versioning — NEVER increase minor or major version
-- Only use patch versions (e.g., v0.1.26 → v0.1.27)
-- NEVER bump minor (v0.1.x → v0.2.x) or major version without explicit user approval
-- The user decides when a minor or major version bump is warranted
-- Ask before tagging if unsure
+### Versioning
+- Semver. In 0.x a breaking change needs a new minor; a patch never breaks.
+- The version is in `action.yml` (`SCG_DEFAULT_VERSION`) too; the release fails when it differs from the tag.
 
 ### Business Model — THE MOST IMPORTANT RULE
 - The platform (scg.data-insights.ai) is the ONLY resolver. Always. No exceptions.
@@ -94,7 +95,7 @@ internal/testutil  Test helpers
 - The user does NOT need a GitHub token, a Docker Hub account, or any registry credentials.
 - ALL resolution goes through the platform. That is the product. That is the business.
 - Never add code that bypasses the platform. Never add "local resolution" as a fallback.
-- Rate tiers: 20/hr anonymous, 100/hr free account, 5000/hr Pro, 50000/hr Enterprise.
+- Rate tiers: 25/hr anonymous, 100/hr free account, 5000/hr Pro, 50000/hr Enterprise.
 
 ### Code Style
 - Files under 500 lines
@@ -125,6 +126,9 @@ internal/testutil  Test helpers
 - Drift (exit 1) and "SCG could not check" (exit 2) are different outcomes.
   Since there is no fallback, conflating them turns a platform outage into a
   false attack report in every customer's pipeline at once.
+- What cannot be checked is named (`Unsupported`, `not_covered`), never skipped.
+  A parser that meets a dependency it cannot pin reports it; a green check that
+  left something out is the failure this product exists to prevent.
 - Stale platform data is NOT verified data. A digest that matches a lockfile
   built from the same unrefreshed record proves nothing.
 - Secret patterns that fail to compile are a hard error, never a skip.

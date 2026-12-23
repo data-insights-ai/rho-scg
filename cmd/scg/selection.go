@@ -11,7 +11,8 @@ import (
 // selectionChange is one difference between what the project declares now
 // and what the reviewed baseline recorded.
 type selectionChange struct {
-	// Kind is "added" or "removed".
+	// Kind is "added", "removed", or "uncovered" for an added dependency
+	// that cannot be recorded with a digest.
 	Kind string
 	// Ecosystem and Reference are the identity, together. A reference alone
 	// is not an identity: the same name can come from two ecosystems, and a
@@ -20,6 +21,8 @@ type selectionChange struct {
 	Reference string
 	// Where names the file that declares it, for an addition.
 	Where string
+	// Reason says why an uncovered one is.
+	Reason string
 }
 
 func (c selectionChange) String() string {
@@ -64,6 +67,22 @@ func compareSelection(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []
 	}
 
 	var changes []selectionChange
+	if lf.Version >= 2 { // before, a baseline did not say what it left out
+		known := map[selectionKey]bool{}
+		for _, p := range lf.Pipelines {
+			for _, n := range p.NotCovered {
+				known[selectionKey{n.Ecosystem, n.Declaration}] = true
+			}
+		}
+		for _, wf := range declared {
+			for _, u := range wf.Unsupported {
+				if key := (selectionKey{u.Ecosystem, u.Raw}); !known[key] {
+					known[key] = true
+					changes = append(changes, selectionChange{Kind: "uncovered", Ecosystem: u.Ecosystem, Reference: u.Raw, Where: wf.Path, Reason: u.Reason})
+				}
+			}
+		}
+	}
 	for key, where := range current {
 		if _, ok := recorded[key]; !ok {
 			changes = append(changes, selectionChange{
@@ -88,39 +107,4 @@ func compareSelection(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []
 		return changes[i].Reference < changes[j].Reference
 	})
 	return changes
-}
-
-// declaredDependencies parses the project's supported files the way
-// scg init does, so the comparison sees the same set init would record.
-// It returns nothing at all when the project cannot be read from here,
-// which the caller reports as an unchecked item rather than as removals.
-func declaredDependencies(projectRoot, workflowDir string) ([]*parser.WorkflowFile, error) {
-	root := resolveProjectRoot(projectRoot, workflowDir)
-
-	paths, err := discoverWorkflows(workflowDir)
-	if err != nil {
-		return nil, err
-	}
-	var declared []*parser.WorkflowFile
-	if len(paths) > 0 {
-		declared, err = parseWorkflows(parser.NewWorkflowParser(), paths)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if projectFiles := discoverLockfiles(root); len(projectFiles) > 0 {
-		extra, err := parseWithMultiParser([]parser.Parser{
-			parser.NewNPMPackageParser(),
-			parser.NewPNPMLockParser(),
-			parser.NewPythonLockParser(),
-			parser.NewPyPIRequirementsParser(),
-			parser.NewDockerfileParser(),
-		}, projectFiles)
-		if err != nil {
-			return nil, err
-		}
-		declared = append(declared, extra...)
-	}
-	return declared, nil
 }

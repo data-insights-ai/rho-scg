@@ -2,7 +2,9 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -379,5 +381,61 @@ func TestClient_PaymentRequired(t *testing.T) {
 	}
 	if _, err := NewClient(srv.URL, "").UploadLockfile(context.Background(), []byte("{}"), "x"); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("upload without key: %v", err)
+	}
+}
+
+func TestResolveBatch_SplitsWhatThePlatformRefuses(t *testing.T) {
+	var sizes []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Refs []BatchRef }
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req); err != nil || len(req.Refs) > 500 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		sizes = append(sizes, len(req.Refs))
+		var out struct {
+			Results []BatchItem `json:"results"`
+		}
+		for _, ref := range req.Refs {
+			out.Results = append(out.Results, BatchItem{ResolveResponse: ResolveResponse{Ecosystem: ref.Ecosystem, Reference: ref.Reference, Hash: "h"}})
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	defer srv.Close()
+	var refs []BatchRef
+	for i := range 1100 {
+		refs = append(refs, BatchRef{Ecosystem: "npm", Reference: fmt.Sprintf("p%d@1.0.0", i)})
+	}
+	for i := range 100 { // few, but long
+		refs = append(refs, BatchRef{Ecosystem: "docker", Reference: fmt.Sprintf("%d%s", i, strings.Repeat("x", 4000))})
+	}
+	items, err := NewClient(srv.URL, "").ResolveBatch(t.Context(), refs)
+	if err != nil || len(items) != len(refs) {
+		t.Fatalf("%d of %d answered in %v, %v", len(items), len(refs), sizes, err)
+	}
+}
+
+// An hour's wait would hold a CI job for nothing.
+func TestDo_LongRetryAfterFailsAtOnce(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Retry-After", "3000")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	start := time.Now()
+	_, err := NewClient(srv.URL, "").Resolve(t.Context(), "npm", "a@1")
+	if !errors.Is(err, ErrRateLimited) || calls != 1 || time.Since(start) > 5*time.Second {
+		t.Fatalf("%v after %d calls and %s", err, calls, time.Since(start))
+	}
+}
+
+func TestIntelEvent_BothTimestamps(t *testing.T) {
+	for _, raw := range []string{`{"id":"e","timestamp":"2026-01-02T03:04:05Z"}`, `{"id":"e","timestamp_ms":1767323045000}`} {
+		var e IntelEvent
+		if err := json.Unmarshal([]byte(raw), &e); err != nil || e.ID != "e" || e.Timestamp.Unix() != 1767323045 {
+			t.Errorf("%s: %+v, %v", raw, e, err)
+		}
 	}
 }

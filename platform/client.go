@@ -45,7 +45,10 @@ const (
 
 	defaultMaxRetries   = 3
 	defaultRetryBackoff = 500 * time.Millisecond
-	defaultTimeout      = 30 * time.Second
+	// maxRetryAfter is how long a request waits because the platform says so.
+	maxRetryAfter = 30 * time.Second
+
+	defaultTimeout = 30 * time.Second
 )
 
 // Version is stamped into the User-Agent so the platform can attribute traffic
@@ -141,26 +144,39 @@ func (c *Client) ResolveBatch(ctx context.Context, refs []BatchRef) ([]BatchItem
 	if len(refs) == 0 {
 		return nil, nil
 	}
-	body, err := json.Marshal(map[string]any{"refs": refs})
-	if err != nil {
-		return nil, err
-	}
-	var out struct {
-		Results []BatchItem `json:"results"`
-	}
-	if err := c.post(ctx, "/v1/resolve/batch", body, &out); err != nil {
-		return nil, err
-	}
-	for i := range out.Results {
-		item := out.Results[i]
-		if item.Error != "" || item.Hash == "" {
-			continue
+	var items []BatchItem
+	for len(refs) > 0 {
+		n, bytes := 0, 0
+		for n < len(refs) && n < maxBatchRefs && bytes < maxBatchBytes {
+			bytes += len(refs[n].Ecosystem) + len(refs[n].Reference) + 40
+			n++
 		}
-		resp := item.ResolveResponse
-		c.setCache("resolve:"+item.Ecosystem+":"+item.Reference, &resp)
+		body, err := json.Marshal(map[string]any{"refs": refs[:n]})
+		if err != nil {
+			return items, err
+		}
+		refs = refs[n:]
+		var out struct {
+			Results []BatchItem `json:"results"`
+		}
+		if err := c.post(ctx, "/v1/resolve/batch", body, &out); err != nil {
+			return items, err
+		}
+		for _, item := range out.Results {
+			if item.Error == "" && item.Hash != "" {
+				c.setCache("resolve:"+item.Ecosystem+":"+item.Reference, &item.ResolveResponse)
+			}
+		}
+		items = append(items, out.Results...)
 	}
-	return out.Results, nil
+	return items, nil
 }
+
+// What the platform takes in one batch: 500 references, 256 KB.
+const (
+	maxBatchRefs  = 500
+	maxBatchBytes = 200 << 10
+)
 
 // FetchProfile fetches a curated security profile from the platform.
 func (c *Client) FetchProfile(ctx context.Context, ecosystem, reference string) (*ProfileResponse, error) {
@@ -235,7 +251,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, dst a
 		}
 		if attempt > 0 {
 			wait := backoff << (attempt - 1)
-			if hinted := retryAfterHint(lastErr); hinted >= 0 {
+			if hinted := retryAfterHint(lastErr); hinted > maxRetryAfter {
+				return lastErr // an hourly budget is spent; say so now
+			} else if hinted >= 0 {
 				wait = hinted
 			}
 			select {

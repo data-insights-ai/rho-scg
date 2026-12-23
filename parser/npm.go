@@ -3,6 +3,7 @@ package parser
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,7 +19,8 @@ func NewNPMPackageParser() *NPMPackageParser {
 
 // Supports reports whether this parser handles the given file path.
 func (p *NPMPackageParser) Supports(path string) bool {
-	return filepath.Base(path) == "package-lock.json"
+	base := filepath.Base(path)
+	return base == "package-lock.json" || base == "npm-shrinkwrap.json"
 }
 
 // Parse extracts npm package references from a package-lock.json file.
@@ -33,13 +35,14 @@ func (p *NPMPackageParser) Parse(path string, content []byte) (*WorkflowFile, er
 		Type: "npm",
 	}
 
-	var tools []ToolRef
-
+	c := &npmCollector{wf: wf, seen: map[string]bool{}}
 	if len(lf.Packages) > 0 {
-		tools = parseNPMV2Packages(lf.Packages)
-	} else if len(lf.Dependencies) > 0 {
-		tools = parseNPMV1Dependencies(lf.Dependencies)
+		c.packages(lf.Packages)
+	} else {
+		c.dependencies(lf.Dependencies)
 	}
+	wf.sortUnsupported()
+	tools := c.tools
 
 	if len(tools) == 0 {
 		return wf, nil
@@ -64,50 +67,73 @@ func (p *NPMPackageParser) Parse(path string, content []byte) (*WorkflowFile, er
 	return wf, nil
 }
 
-// parseNPMV2Packages extracts packages from the v2/v3 "packages" map.
-func parseNPMV2Packages(packages map[string]npmPkgEntry) []ToolRef {
-	var tools []ToolRef
-	for key, pkg := range packages {
-		if key == "" {
-			continue // skip root project entry
-		}
-		if pkg.Version == "" {
-			continue
-		}
+type npmCollector struct {
+	wf    *WorkflowFile
+	seen  map[string]bool
+	tools []ToolRef
+}
 
-		name := extractNPMPackageName(key)
-		if name == "" {
-			continue
-		}
+const reasonNotNPM = "not from an npm registry (git, file or URL): there is no published version to compare with"
 
-		tools = append(tools, makeNPMToolRef(name, pkg.Version))
+func (c *npmCollector) add(name, version string) {
+	if ref := name + "@" + version; !c.seen[ref] {
+		c.seen[ref] = true
+		c.tools = append(c.tools, makeNPMToolRef(name, version))
 	}
-	return tools
 }
 
-// parseNPMV1Dependencies extracts packages from the v1 "dependencies" map (recursive).
-func parseNPMV1Dependencies(deps map[string]npmDepEntry) []ToolRef {
-	seen := make(map[string]bool)
-	var tools []ToolRef
-	collectV1Deps(deps, seen, &tools)
-	return tools
+func (c *npmCollector) unsupported(raw string) {
+	c.wf.Unsupported = append(c.wf.Unsupported, UnsupportedRef{Ecosystem: "npm", Raw: withoutUserInfo(raw), Reason: reasonNotNPM})
 }
 
-func collectV1Deps(deps map[string]npmDepEntry, seen map[string]bool, tools *[]ToolRef) {
+// packages reads the "packages" map of lockfile version 2 and 3.
+func (c *npmCollector) packages(packages map[string]npmPkgEntry) {
+	for key, pkg := range packages {
+		name := extractNPMPackageName(key)
+		if name == "" || pkg.Link {
+			continue // the project itself or one of its workspaces
+		}
+		if pkg.Name != "" {
+			name = pkg.Name // installed under an alias
+		}
+		switch {
+		case !fromNPMRegistry(name, pkg.Resolved):
+			c.unsupported(name + "@" + pkg.Resolved)
+		case pkg.Version == "":
+			c.unsupported(name)
+		default:
+			c.add(name, pkg.Version)
+		}
+	}
+}
+
+// fromNPMRegistry reports whether a tarball lies where npm registries, and the
+// mirrors of the public one, keep the named package. An empty address is one
+// npm left out (omit-lockfile-registry-resolved).
+func fromNPMRegistry(name, resolved string) bool {
+	if resolved == "" {
+		return true
+	}
+	u, err := url.Parse(resolved)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") &&
+		strings.Contains(u.Path, "/"+name+"/-/")
+}
+
+// dependencies reads the nested "dependencies" map of lockfile version 1.
+func (c *npmCollector) dependencies(deps map[string]npmDepEntry) {
 	for name, dep := range deps {
-		if dep.Version == "" {
-			continue
+		version := dep.Version
+		if alias, ok := strings.CutPrefix(version, "npm:"); ok {
+			if at := strings.LastIndex(alias, "@"); at > 0 {
+				name, version = alias[:at], alias[at+1:]
+			}
 		}
-		ref := name + "@" + dep.Version
-		if seen[ref] {
-			continue
+		if version == "" || strings.ContainsAny(version, ":/") {
+			c.unsupported(name + "@" + version)
+		} else {
+			c.add(name, version)
 		}
-		seen[ref] = true
-		*tools = append(*tools, makeNPMToolRef(name, dep.Version))
-
-		if len(dep.Dependencies) > 0 {
-			collectV1Deps(dep.Dependencies, seen, tools)
-		}
+		c.dependencies(dep.Dependencies)
 	}
 }
 
@@ -147,13 +173,14 @@ type npmLockfile struct {
 
 // npmPkgEntry is a v2/v3 package entry.
 type npmPkgEntry struct {
-	Version string `json:"version"`
-	Dev     bool   `json:"dev"`
+	Name     string `json:"name"`
+	Version  string `json:"version"`
+	Resolved string `json:"resolved"`
+	Link     bool   `json:"link"`
 }
 
 // npmDepEntry is a v1 dependency entry (may contain nested dependencies).
 type npmDepEntry struct {
 	Version      string                 `json:"version"`
-	Dev          bool                   `json:"dev"`
 	Dependencies map[string]npmDepEntry `json:"dependencies"`
 }

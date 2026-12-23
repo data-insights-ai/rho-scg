@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -194,22 +195,19 @@ func TestParseAndCollect(t *testing.T) {
 	// aquasecurity/trivy-action@v1, docker/build-push-action@v5
 	if len(tools) != 4 {
 		t.Errorf("expected 4 unique tools, got %d", len(tools))
-		for ref := range tools {
-			t.Logf("  tool: %s", ref)
+		for _, ref := range tools {
+			t.Logf("  tool: %v", ref)
 		}
 	}
 
 	// Verify checkout appears once despite being in two steps.
-	if _, ok := tools["actions/checkout@v4"]; !ok {
+	if !slices.Contains(tools, uniqueRef{"github_action", "actions/checkout@v4"}) {
 		t.Error("expected actions/checkout@v4 in tools")
 	}
 }
 
 func TestResolveTools(t *testing.T) {
-	tools := map[string]*parser.ToolRef{
-		"actions/checkout@v4": {Reference: "actions/checkout@v4", Ecosystem: "github_action"},
-		"actions/setup-go@v5": {Reference: "actions/setup-go@v5", Ecosystem: "github_action"},
-	}
+	tools := []uniqueRef{{"github_action", "actions/checkout@v4"}, {"github_action", "actions/setup-go@v5"}}
 
 	mock := newMockResolver()
 	resolvers := map[resolver.Ecosystem]resolver.Resolver{
@@ -227,7 +225,7 @@ func TestResolveTools(t *testing.T) {
 		t.Fatalf("expected 2 resolutions, got %d", len(resolved))
 	}
 
-	r := resolved["actions/checkout@v4"]
+	r := resolved[tools[0]]
 	if r.Hash != "b4ffde65f46336ab88eb53be808477a3936bae11" {
 		t.Errorf("unexpected hash: %s", r.Hash)
 	}
@@ -344,7 +342,7 @@ func TestDoInit_EndToEnd(t *testing.T) {
 	}
 
 	// Verify signature is valid.
-	err = manifest.VerifyLockfile(lf, &manifest.Ed25519Verifier{})
+	err = manifest.VerifyLockfile(lf, manifest.NewPlatformVerifier())
 	if err != nil {
 		t.Errorf("signature verification failed: %v", err)
 	}

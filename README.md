@@ -41,12 +41,12 @@ jobs:
       - uses: actions/checkout@v4
 
       # Verify all dependencies before anything runs
-      - uses: data-insights-ai/rho-scg@v0.3.0
+      - uses: data-insights-ai/rho-scg@v0.7.0
         with:
           mode: check
 
       # Scope secrets before each sensitive step
-      - uses: data-insights-ai/rho-scg@v0.3.0
+      - uses: data-insights-ai/rho-scg@v0.7.0
         with:
           mode: scope
           step-name: trivy-scan
@@ -324,8 +324,9 @@ The SCG Platform at `scg.data-insights.ai` continuously crawls and pre-computes 
 `--json` on `init`, `check`, `scope`, `audit` and `watches` prints a structured
 result with the same exit code the terminal run would have. `check` and
 `audit` include the findings: `summary` (total, verified, drifted, unverified),
-`drift[]` (ecosystem, reference, both hashes, severity, detail) and
-`unverified[]`; `scope` includes `violations[]`, the tool and where its profile
+`drift[]` (ecosystem, reference, both hashes, severity, detail),
+`unverified[]`, `changes[]` (what differs from the baseline) and
+`not_covered[]` (what cannot be checked, with the reason); `scope` includes `violations[]`, the tool and where its profile
 came from (`seed` for a hand-written profile, `derived` for one read from the action's own manifest, plus `+override` when your organization's override applied).
 
 `init --watch` and `update --watch` upload the lockfile right after writing it.
@@ -333,6 +334,12 @@ The repository name comes from `--repo`, `SCG_REPO`, `GITHUB_REPOSITORY`,
 `CI_PROJECT_URL` or the git remote, in that order. Watching more repositories
 than the plan allows, or reading the private feed on a plan without it, exits
 2 with the plan that would allow it; that is never reported as a finding.
+
+What SCG cannot check is named, never skipped in silence: an unpinned
+requirement, an image built from a build argument without a default, a
+dependency from a git URL, a lock file it has no parser for (`yarn.lock`,
+`go.sum`). `scg init` records these in the baseline and `scg check` lists
+them; one that is not in the baseline is a change like any other, exit 1.
 
 ## Configuration
 
@@ -346,7 +353,6 @@ Zero-config by default. Optional environment variables:
 | `SCG_PLATFORM_URL` | `https://scg.data-insights.ai` | Platform API endpoint |
 | `SCG_LOCKFILE` | `scg.lock` | Lockfile path |
 | `SCG_WORKFLOW_DIR` | `.github/workflows` | Workflow directory |
-| `SCG_LOG_LEVEL` | `info` | debug, info, warn, error |
 
 `GITHUB_TOKEN` is not read by the CLI. All resolution goes through the platform,
 which holds the registry credentials server-side; you need no GitHub token,
@@ -357,19 +363,20 @@ Docker Hub account or registry credentials of any kind.
 | Code | Meaning |
 |---|---|
 | 0 | Clean — everything verified |
-| 1 | Finding — drift detected, or a secret violation |
-| 2 | Operational — SCG could not complete the check (platform unreachable, budget spent, or its data too old to trust) |
+| 1 | Finding — drift, a dependency the baseline does not have, a secret violation, or no valid baseline to compare with |
+| 2 | Operational — SCG could not complete the check (platform unreachable, budget spent, or its data too old to trust) or could not read a project file |
+| 64 | Wrong usage — an unknown flag, command or step |
 
 Fail your build on 1. Retry on 2: it says nothing about your dependencies, only
 about SCG's availability.
 
 ## Supported Ecosystems
 
-| Ecosystem | Config Files | Status |
+| Ecosystem | Config files | Status |
 |---|---|---|
-| GitHub Actions | `.github/workflows/*.yml` | Implemented |
-| Docker | `Dockerfile`, `*.dockerfile` | Implemented |
-| npm | `package-lock.json`, `pnpm-lock.yaml` | Implemented |
+| GitHub Actions | `.github/workflows/*.yml` with reusable workflows, job containers and services, and the repository's own actions they use | Implemented |
+| Docker | `Dockerfile`, `Dockerfile.*`, `*.dockerfile` | Implemented |
+| npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` | Implemented |
 | PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements.txt`, `requirements-*.txt` (only the pinned lines) | Implemented |
 | Go | `go.mod`, `go.sum` | Planned |
 | Helm | `Chart.yaml` | Planned |

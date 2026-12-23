@@ -34,7 +34,7 @@ func TestDoCheck_Clean(t *testing.T) {
 	}
 
 	// Verify signature.
-	if err := manifest.VerifyLockfile(lf, &manifest.Ed25519Verifier{}); err != nil {
+	if err := manifest.VerifyLockfile(lf, manifest.NewPlatformVerifier()); err != nil {
 		t.Fatalf("signature verification failed: %v", err)
 	}
 
@@ -42,7 +42,7 @@ func TestDoCheck_Clean(t *testing.T) {
 	resolvers := map[resolver.Ecosystem]resolver.Resolver{
 		resolver.EcoGitHubAction: mock,
 	}
-	results, err := manifest.DetectDrift(ctx, lf, resolvers)
+	results, _, err := detectDriftWithPartialFailure(ctx, lf, resolvers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestDoCheck_DriftDetected(t *testing.T) {
 	resolvers := map[resolver.Ecosystem]resolver.Resolver{
 		resolver.EcoGitHubAction: mock,
 	}
-	results, driftErr := manifest.DetectDrift(ctx, lf, resolvers)
+	results, _, driftErr := detectDriftWithPartialFailure(ctx, lf, resolvers)
 	if driftErr != nil {
 		t.Fatal(driftErr)
 	}
@@ -169,7 +169,7 @@ func TestDoCheck_DriftDetected_MultipleTools(t *testing.T) {
 	resolvers := map[resolver.Ecosystem]resolver.Resolver{
 		resolver.EcoGitHubAction: mock,
 	}
-	results, err := manifest.DetectDrift(ctx, lf, resolvers)
+	results, _, err := detectDriftWithPartialFailure(ctx, lf, resolvers)
 	if err != nil {
 		t.Fatal(err)
 	}

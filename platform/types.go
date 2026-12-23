@@ -1,6 +1,9 @@
 package platform
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // ResolveResponse is the platform's response for a resolution request.
 type ResolveResponse struct {
@@ -80,6 +83,22 @@ type IntelEvent struct {
 	Summary   string         `json:"summary"`
 	Details   map[string]any `json:"details,omitempty"`
 	Timestamp time.Time      `json:"timestamp"`
+}
+
+// UnmarshalJSON also reads timestamp_ms, as the feed of watched tools writes it.
+func (e *IntelEvent) UnmarshalJSON(data []byte) error {
+	type plain IntelEvent
+	v := struct {
+		*plain
+		TimestampMs int64 `json:"timestamp_ms"`
+	}{plain: (*plain)(e)}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	if e.Timestamp.IsZero() && v.TimestampMs > 0 {
+		e.Timestamp = time.UnixMilli(v.TimestampMs)
+	}
+	return nil
 }
 
 // LockfileResponse is the platform's answer to a lockfile upload.

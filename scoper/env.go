@@ -130,18 +130,3 @@ func CompileSecretPatterns(patterns []string) ([]*regexp.Regexp, error) {
 	}
 	return compiled, nil
 }
-
-// MatchSecrets returns the secret names matching any of the compiled patterns.
-// Each name is reported at most once, however many patterns it matches.
-func MatchSecrets(secrets []string, patterns []*regexp.Regexp) []string {
-	var matched []string
-	for _, s := range secrets {
-		for _, re := range patterns {
-			if re.MatchString(s) {
-				matched = append(matched, s)
-				break
-			}
-		}
-	}
-	return matched
-}

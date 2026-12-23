@@ -11,7 +11,7 @@ The `scg.lock` file records the immutable content digests of all CI/CD dependenc
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "generated_at": "2026-03-28T10:00:00Z",
   "pipelines": [
     {
@@ -57,7 +57,7 @@ The `scg.lock` file records the immutable content digests of all CI/CD dependenc
     }
   ],
   "signature": {
-    "algorithm": "ed25519",
+    "algorithm": "ed25519-platform",
     "value": "base64-encoded-signature",
     "public_key": "base64-encoded-public-key"
   }
@@ -70,7 +70,7 @@ The `scg.lock` file records the immutable content digests of all CI/CD dependenc
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `version` | integer | Yes | Lockfile format version (currently `1`) |
+| `version` | integer | Yes | Lockfile format version, `2`; `scg check` also reads `1`, which has no `not_covered` |
 | `generated_at` | string (RFC 3339) | Yes | When this lockfile was created/updated |
 | `pipelines` | array | Yes | All scanned CI/CD pipelines |
 | `signature` | object | No | Cryptographic signature |
@@ -83,6 +83,15 @@ The `scg.lock` file records the immutable content digests of all CI/CD dependenc
 | `type` | string | Yes | CI system: `github_actions`, `gitlab_ci`, etc. |
 | `repo` | string | No | Repository identifier |
 | `steps` | array | Yes | Steps with resolved dependencies |
+| `not_covered` | array | No | Declared dependencies without a digest to check |
+
+### Not-Covered Entry
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `ecosystem` | string | No | As in a tool entry; absent for a lock file SCG does not read |
+| `declaration` | string | Yes | The dependency as the file states it |
+| `reason` | string | Yes | Why there is nothing to compare |
 
 ### Step Entry
 

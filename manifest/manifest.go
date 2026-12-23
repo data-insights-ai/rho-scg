@@ -31,6 +31,23 @@ type PipelineEntry struct {
 
 	// Steps contains all steps with their resolved dependencies.
 	Steps []StepEntry `json:"steps"`
+
+	// NotCovered are the dependencies this file declares that have no entry
+	// above, because nothing fixed could be recorded for them. They are part
+	// of what was reviewed: one that appears later is a change. Since version 2.
+	NotCovered []NotCoveredEntry `json:"not_covered,omitempty"`
+}
+
+// NotCoveredEntry is a dependency without a digest in the baseline.
+type NotCoveredEntry struct {
+	// Ecosystem identifies the dependency ecosystem, where known.
+	Ecosystem string `json:"ecosystem,omitempty"`
+
+	// Declaration is what the file says, without credentials.
+	Declaration string `json:"declaration"`
+
+	// Reason says why it is not covered.
+	Reason string `json:"reason"`
 }
 
 // StepEntry represents a step with its resolved tool digests and secret references.
@@ -96,5 +113,6 @@ type Signature struct {
 	Subject string `json:"subject,omitempty"`
 }
 
-// CurrentVersion is the current lockfile format version.
-const CurrentVersion = 1
+// CurrentVersion is the lockfile format version written. Version 1, still read,
+// did not record what it left out.
+const CurrentVersion = 2

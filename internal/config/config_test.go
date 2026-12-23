@@ -7,8 +7,7 @@ import (
 // Configuration is where a deployment's security posture is actually decided,
 // so the defaults have to be asserted rather than assumed.
 func TestLoad_Defaults(t *testing.T) {
-	for _, k := range []string{"SCG_API_KEY", "SCG_PLATFORM_URL", "SCG_LOG_LEVEL",
-		"SCG_LOCKFILE", "SCG_WORKFLOW_DIR", "SCG_DATA_DIR"} {
+	for _, k := range []string{"SCG_API_KEY", "SCG_PLATFORM_URL", "SCG_LOCKFILE", "SCG_WORKFLOW_DIR"} {
 		t.Setenv(k, "")
 	}
 
@@ -22,9 +21,6 @@ func TestLoad_Defaults(t *testing.T) {
 	}
 	if cfg.WorkflowDir != ".github/workflows" {
 		t.Errorf("WorkflowDir = %q, want .github/workflows", cfg.WorkflowDir)
-	}
-	if cfg.LogLevel != "info" {
-		t.Errorf("LogLevel = %q, want info", cfg.LogLevel)
 	}
 	if cfg.PlatformAPIKey != "" {
 		t.Error("PlatformAPIKey must default to empty — anonymous access is the default tier")
@@ -43,20 +39,16 @@ func TestLoad_DefaultPlatformURLIsHTTPS(t *testing.T) {
 func TestLoad_EnvironmentOverrides(t *testing.T) {
 	t.Setenv("SCG_API_KEY", "scg_live_example")
 	t.Setenv("SCG_PLATFORM_URL", "https://staging.example.com")
-	t.Setenv("SCG_LOG_LEVEL", "debug")
 	t.Setenv("SCG_LOCKFILE", "custom.lock")
 	t.Setenv("SCG_WORKFLOW_DIR", "ci/")
-	t.Setenv("SCG_DATA_DIR", "/var/scg")
 
 	cfg := Load()
 
 	tests := map[string][2]string{
 		"PlatformAPIKey":  {cfg.PlatformAPIKey, "scg_live_example"},
 		"PlatformBaseURL": {cfg.PlatformBaseURL, "https://staging.example.com"},
-		"LogLevel":        {cfg.LogLevel, "debug"},
 		"LockfilePath":    {cfg.LockfilePath, "custom.lock"},
 		"WorkflowDir":     {cfg.WorkflowDir, "ci/"},
-		"DataDir":         {cfg.DataDir, "/var/scg"},
 	}
 	for field, v := range tests {
 		if v[0] != v[1] {

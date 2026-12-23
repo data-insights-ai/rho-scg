@@ -1,6 +1,12 @@
 // Package parser extracts tool and secret references from CI/CD configuration files.
 package parser
 
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
+
 // ToolRef represents a tool reference found in a CI/CD config file.
 type ToolRef struct {
 	// Ecosystem identifies the dependency ecosystem (e.g. "github_action").
@@ -82,7 +88,22 @@ type WorkflowFile struct {
 	// Unsupported are declarations this parser recognized but did not
 	// record. Callers report them; they are not findings and not coverage.
 	Unsupported []UnsupportedRef
+
+	// Local are the actions and workflows of the repository itself this file
+	// uses, as written ("./.github/actions/build").
+	Local []string
 }
+
+// sortUnsupported gives entries read from a map a fixed order.
+func (wf *WorkflowFile) sortUnsupported() {
+	slices.SortFunc(wf.Unsupported, func(a, b UnsupportedRef) int { return strings.Compare(a.Raw, b.Raw) })
+}
+
+var userInfoPattern = regexp.MustCompile(`://[^/@\s]+@`)
+
+// withoutUserInfo takes credentials out of the URLs in a declaration: what is
+// not covered is written to scg.lock, which is committed.
+func withoutUserInfo(s string) string { return userInfoPattern.ReplaceAllString(s, "://") }
 
 // Parser extracts tool and secret references from CI/CD configuration files.
 type Parser interface {

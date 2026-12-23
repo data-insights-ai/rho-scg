@@ -1,6 +1,9 @@
 package parser
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestNPMPackageParser_Supports(t *testing.T) {
 	p := NewNPMPackageParser()
@@ -255,5 +258,32 @@ func TestNPMPackageParser_Parse_DevDependencies(t *testing.T) {
 	// Dev dependencies are included — SCG tracks all deps for integrity.
 	if len(wf.Tools) != 2 {
 		t.Fatalf("tools = %d, want 2 (including dev)", len(wf.Tools))
+	}
+}
+
+func TestNPMPackageParser_WhatIsNotFromTheRegistry(t *testing.T) {
+	v3 := `{"lockfileVersion":3,"packages":{"":{"name":"app"},
+		"packages/own":{"version":"1.0.0"},
+		"node_modules/own":{"resolved":"packages/own","link":true},
+		"node_modules/a":{"version":"1.0.0","resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"},
+		"node_modules/x/node_modules/a":{"version":"1.0.0"},
+		"node_modules/alias":{"name":"@s/real","version":"2.0.0","resolved":"https://mirror.example/npm/@s/real/-/real-2.0.0.tgz"},
+		"node_modules/evil":{"version":"1.0.0","resolved":"https://evil.example/a.tgz"},
+		"node_modules/g":{"version":"1.0.0","resolved":"git+ssh://git@github.com/o/g.git#abc"}}}`
+	v1 := `{"lockfileVersion":1,"dependencies":{
+		"a":{"version":"1.0.0","dependencies":{"alias":{"version":"npm:@s/real@2.0.0"}}},
+		"evil":{"version":"https://evil.example/a.tgz"},
+		"g":{"version":"git+ssh://git@github.com/o/g.git#abc"}}}`
+	for _, content := range []string{v3, v1} {
+		wf, err := NewNPMPackageParser().Parse("package-lock.json", []byte(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := referencesOf(wf); !slices.Equal(got, []string{"@s/real@2.0.0", "a@1.0.0"}) {
+			t.Errorf("packages = %q", got)
+		}
+		if got := rawOf(wf); !slices.Equal(got, []string{"evil@https://evil.example/a.tgz", "g@git+ssh://github.com/o/g.git#abc"}) {
+			t.Errorf("not covered = %q", got)
+		}
 	}
 }

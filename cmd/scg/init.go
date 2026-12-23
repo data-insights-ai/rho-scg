@@ -1,15 +1,16 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,40 +48,9 @@ func newPlatformSigner() *platformSigner {
 func doInit(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, lockfilePath string, resolvers map[resolver.Ecosystem]resolver.Resolver, signer LockfileSigner) error {
 	root := resolveProjectRoot(projectRoot, workflowDir)
 
-	// Workflows are one supported input, not a precondition. A local npm,
-	// Python or container project has no .github directory and must still
-	// produce a baseline.
-	paths, err := discoverWorkflows(workflowDir)
+	workflows, err := readProject(root, workflowDir)
 	if err != nil {
 		return err
-	}
-	var workflows []*parser.WorkflowFile
-	if len(paths) > 0 {
-		logger.Info("discovered workflows", "count", len(paths))
-		workflows, err = parseWorkflows(parser.NewWorkflowParser(), paths)
-		if err != nil {
-			return err
-		}
-	}
-
-	// Supported project files in the project root: package-lock.json,
-	// pnpm-lock.yaml, poetry.lock, uv.lock, Pipfile.lock, requirements*.txt,
-	// Dockerfile.
-	lockfilePaths := discoverLockfiles(root)
-	if len(lockfilePaths) > 0 {
-		logger.Info("discovered project files", "count", len(lockfilePaths))
-		parsers := []parser.Parser{
-			parser.NewNPMPackageParser(),
-			parser.NewPNPMLockParser(),
-			parser.NewPythonLockParser(),
-			parser.NewPyPIRequirementsParser(),
-			parser.NewDockerfileParser(),
-		}
-		extra, err := parseWithMultiParser(parsers, lockfilePaths)
-		if err != nil {
-			return err
-		}
-		workflows = append(workflows, extra...)
 	}
 
 	uniqueTools := collectUniqueTools(workflows)
@@ -90,21 +60,11 @@ func doInit(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, 
 	// with no supported input is told so instead of being handed one.
 	if len(uniqueTools) == 0 {
 		return fmt.Errorf("no supported dependencies found in %q\n"+
-			"scg reads .github/workflows/*.yml, package-lock.json, pnpm-lock.yaml, "+
+			"scg reads .github/workflows/*.yml, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, "+
 			"poetry.lock, uv.lock, Pipfile.lock, requirements*.txt and Dockerfile. "+
 			"Run from your project root, or pass "+
 			"-root; an empty lockfile would claim a protection it does not give", root)
 	}
-
-	// Ask for the whole set in one request per ecosystem before resolving.
-	// Each answer is cached, so the per-reference pass below is served from
-	// it: a 40-dependency project cost 41 requests against an hourly
-	// allowance and now costs two.
-	refs := make([]uniqueRef, 0, len(uniqueTools))
-	for _, tool := range uniqueTools {
-		refs = append(refs, uniqueRef{Ecosystem: tool.Ecosystem, Reference: tool.Reference})
-	}
-	prefetch(ctx, refs, resolvers, logger)
 
 	resolved, err := resolveTools(ctx, logger, uniqueTools, resolvers)
 	if err != nil {
@@ -175,131 +135,49 @@ func signViaPlat(ctx context.Context, client *platform.Client, lf *manifest.Lock
 	return nil
 }
 
-// discoverWorkflows finds all .yml/.yaml files in the given directory.
-// resolveProjectRoot decides which directory holds the project. An explicit
-// root wins. Otherwise the conventional .github/workflows layout names its
-// own repository root, and anything else falls back to the working
-// directory, which is where a local run starts.
-func resolveProjectRoot(projectRoot, workflowDir string) string {
-	if projectRoot != "" {
-		return projectRoot
-	}
-	clean := filepath.Clean(workflowDir)
-	if filepath.Base(clean) == "workflows" && filepath.Base(filepath.Dir(clean)) == ".github" {
-		return filepath.Dir(filepath.Dir(clean))
-	}
-	return "."
-}
-
-// discoverWorkflows lists the workflow files under dir. A directory that is
-// not there, and a directory without workflow files, are both "no
-// workflows": CI configuration is optional input. A path that exists but is
-// not a directory is a misconfiguration and is still reported, as are
-// permission and I/O errors.
-func discoverWorkflows(dir string) ([]string, error) {
-	info, err := os.Stat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("workflow directory %q: %w", dir, err)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("workflow directory %q is not a directory", dir)
-	}
-
-	var paths []string
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, fmt.Errorf("read workflow directory: %w", err)
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasSuffix(name, ".yml") && !strings.HasSuffix(name, ".yaml") {
-			continue
-		}
-		full := filepath.Join(dir, name)
-		// Skip anything that is not a regular file here, so a named pipe or
-		// device node never reaches os.Open at all.
-		if !isRegularFile(full) {
-			continue
-		}
-		paths = append(paths, full)
-	}
-
-	if len(paths) == 0 {
-		return nil, nil
-	}
-
-	sort.Strings(paths)
-	return paths, nil
-}
-
-// parseWorkflows parses all workflow files.
-func parseWorkflows(p parser.Parser, paths []string) ([]*parser.WorkflowFile, error) {
-	var workflows []*parser.WorkflowFile
-	for _, path := range paths {
-		content, err := readSourceFile(path)
-		if err != nil {
-			return nil, err
-		}
-		wf, err := p.Parse(path, content)
-		if err != nil {
-			return nil, err
-		}
-		workflows = append(workflows, wf)
-	}
-	return workflows, nil
-}
-
-// collectUniqueTools extracts unique tool references across all workflows.
-func collectUniqueTools(workflows []*parser.WorkflowFile) map[string]*parser.ToolRef {
-	tools := make(map[string]*parser.ToolRef)
+// collectUniqueTools lists each dependency once. Ecosystem and reference together
+// are its identity: two registries can hold the same name and version.
+func collectUniqueTools(workflows []*parser.WorkflowFile) []uniqueRef {
+	seen := map[uniqueRef]bool{}
+	var tools []uniqueRef
 	for _, wf := range workflows {
-		for i := range wf.Tools {
-			ref := &wf.Tools[i]
-			if _, exists := tools[ref.Reference]; !exists {
-				tools[ref.Reference] = ref
+		for _, t := range wf.Tools {
+			if u := (uniqueRef{Ecosystem: t.Ecosystem, Reference: t.Reference}); !seen[u] {
+				seen[u] = true
+				tools = append(tools, u)
 			}
 		}
 	}
+	slices.SortFunc(tools, compareRefs)
 	return tools
 }
 
-// resolveTools resolves each unique tool reference via the platform.
-func resolveTools(ctx context.Context, logger *slog.Logger, tools map[string]*parser.ToolRef, resolvers map[resolver.Ecosystem]resolver.Resolver) (map[string]*resolver.Resolution, error) {
-	resolved := make(map[string]*resolver.Resolution, len(tools))
+func compareRefs(a, b uniqueRef) int {
+	return cmp.Or(cmp.Compare(a.Ecosystem, b.Ecosystem), cmp.Compare(a.Reference, b.Reference))
+}
 
-	refs := make([]string, 0, len(tools))
-	for ref := range tools {
-		refs = append(refs, ref)
-	}
-	sort.Strings(refs)
-
-	for _, ref := range refs {
-		tool := tools[ref]
-		eco := resolver.Ecosystem(tool.Ecosystem)
-		res, ok := resolvers[eco]
-		if !ok {
-			return nil, fmt.Errorf("no resolver for ecosystem %q (tool %s)", eco, ref)
+// resolveTools resolves every dependency via the platform, or says of all of
+// them that failed why. A digest the platform has not confirmed lately is no
+// baseline: check would refuse to compare with it.
+func resolveTools(ctx context.Context, logger *slog.Logger, tools []uniqueRef, resolvers map[resolver.Ecosystem]resolver.Resolver) (map[uniqueRef]*resolver.Resolution, error) {
+	resolved := make(map[uniqueRef]*resolver.Resolution, len(tools))
+	results := resolveUnique(ctx, tools, resolvers, logger)
+	var errs []error
+	for _, u := range tools {
+		switch got := results[u]; {
+		case got.err != nil:
+			errs = append(errs, fmt.Errorf("resolve %s: %w", u.Reference, got.err))
+		case got.stale:
+			errs = append(errs, operational("resolve %s: the platform last confirmed it %s ago and could not do so now", u.Reference, got.staleAge.Round(time.Minute)))
+		default:
+			resolved[u] = got.resolution
 		}
-		logger.Info("resolving", "ref", ref, "ecosystem", string(eco))
-		r, err := res.Resolve(ctx, ref)
-		if err != nil {
-			return nil, fmt.Errorf("resolve %s: %w", ref, err)
-		}
-		logger.Info("resolved", "ref", ref, "hash", r.Hash[:minHashLen(len(r.Hash))])
-		resolved[ref] = r
 	}
-
-	return resolved, nil
+	return resolved, errors.Join(errs...)
 }
 
 // buildLockfile constructs a Lockfile from parsed workflows and resolved digests.
-func buildLockfile(workflows []*parser.WorkflowFile, resolved map[string]*resolver.Resolution) *manifest.Lockfile {
+func buildLockfile(workflows []*parser.WorkflowFile, resolved map[uniqueRef]*resolver.Resolution) *manifest.Lockfile {
 	lf := &manifest.Lockfile{
 		Version:     manifest.CurrentVersion,
 		GeneratedAt: time.Now().UTC(),
@@ -324,7 +202,7 @@ func buildLockfile(workflows []*parser.WorkflowFile, resolved map[string]*resolv
 
 		toolsByStep := make(map[string][]manifest.ToolEntry)
 		for _, t := range wf.Tools {
-			if res, ok := resolved[t.Reference]; ok {
+			if res, ok := resolved[uniqueRef{Ecosystem: t.Ecosystem, Reference: t.Reference}]; ok {
 				key := stepKey(t.JobName, t.StepName)
 				toolsByStep[key] = append(toolsByStep[key], manifest.ToolEntry{
 					Ecosystem: t.Ecosystem,
@@ -348,83 +226,13 @@ func buildLockfile(workflows []*parser.WorkflowFile, resolved map[string]*resolv
 			pe.Steps = append(pe.Steps, se)
 		}
 
+		for _, u := range wf.Unsupported {
+			pe.NotCovered = append(pe.NotCovered, manifest.NotCoveredEntry{Ecosystem: u.Ecosystem, Declaration: u.Raw, Reason: u.Reason})
+		}
 		lf.Pipelines = append(lf.Pipelines, pe)
 	}
 
 	return lf
-}
-
-// discoverLockfiles finds ecosystem lockfiles in the repo root directory.
-// Returns a sorted list of paths. Empty slice if none found (not an error).
-func discoverLockfiles(repoRoot string) []string {
-	info, err := os.Stat(repoRoot)
-	if err != nil || !info.IsDir() {
-		return nil
-	}
-
-	entries, err := os.ReadDir(repoRoot)
-	if err != nil {
-		return nil
-	}
-
-	var paths []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		lower := strings.ToLower(name)
-		isLockfile := name == "package-lock.json" || name == "pnpm-lock.yaml" ||
-			name == "poetry.lock" || name == "uv.lock" || name == "Pipfile.lock" ||
-			name == "requirements.txt" ||
-			(strings.HasPrefix(name, "requirements-") && strings.HasSuffix(name, ".txt")) ||
-			lower == "dockerfile" ||
-			strings.HasSuffix(lower, ".dockerfile") ||
-			strings.HasPrefix(lower, "dockerfile.")
-		if !isLockfile {
-			continue
-		}
-		// e.IsDir() is false for a named pipe or device node, so the type has
-		// to be checked explicitly: reading either one hangs or exhausts
-		// memory, and a contributor chooses what lands in the repository root.
-		full := filepath.Join(repoRoot, name)
-		if !isRegularFile(full) {
-			continue
-		}
-		paths = append(paths, full)
-	}
-
-	sort.Strings(paths)
-	return paths
-}
-
-// parseWithMultiParser routes each file to the first parser that supports it.
-func parseWithMultiParser(parsers []parser.Parser, paths []string) ([]*parser.WorkflowFile, error) {
-	var results []*parser.WorkflowFile
-	for _, path := range paths {
-		content, err := readSourceFile(path)
-		if err != nil {
-			return nil, err
-		}
-
-		var matched parser.Parser
-		for _, p := range parsers {
-			if p.Supports(path) {
-				matched = p
-				break
-			}
-		}
-		if matched == nil {
-			continue // no parser supports this file
-		}
-
-		wf, err := matched.Parse(path, content)
-		if err != nil {
-			return nil, fmt.Errorf("parse %s: %w", path, err)
-		}
-		results = append(results, wf)
-	}
-	return results, nil
 }
 
 // extractBaseRef strips @version from a reference.
@@ -435,36 +243,36 @@ func extractBaseRef(reference string) string {
 	return reference
 }
 
-func printInitSummary(w io.Writer, workflows []*parser.WorkflowFile, resolved map[string]*resolver.Resolution, lockfilePath string) {
+func printInitSummary(w io.Writer, workflows []*parser.WorkflowFile, resolved map[uniqueRef]*resolver.Resolution, lockfilePath string) {
 	outf(w, "\n  Resolving digests:\n")
-	refs := make([]string, 0, len(resolved))
-	for ref := range resolved {
-		refs = append(refs, ref)
-	}
-	sort.Strings(refs)
-	for _, ref := range refs {
-		res := resolved[ref]
-		printSuccess(w, "%-40s %s", ref, dim(res.Algorithm+":"+res.Hash[:minHashLen(len(res.Hash))]))
+	for _, u := range slices.SortedFunc(maps.Keys(resolved), compareRefs) {
+		res := resolved[u]
+		printSuccess(w, "%-40s %s", u.Reference, dim(res.Algorithm+":"+res.Hash[:min(len(res.Hash), 16)]))
 	}
 
 	outf(w, "\n  Written: %s (%d entries, signed)\n", bold(lockfilePath), len(resolved))
 
 	// What the baseline does not cover is part of the baseline's meaning.
-	var unsupported []parser.UnsupportedRef
-	for _, wf := range workflows {
-		unsupported = append(unsupported, wf.Unsupported...)
-	}
-	if len(unsupported) > 0 {
-		outf(w, "\n  Not recorded (%d):\n", len(unsupported))
-		for _, u := range unsupported {
-			printWarning(w, "%-40s %s", u.Raw, dim(u.Reason))
-		}
-		outf(w, "\n  These dependencies are not in the baseline and are not checked.\n")
-	}
+	printNotCovered(w, workflows)
 	if note := pythonCoverageNote(workflows); note != "" {
 		outf(w, "%s", note)
 	}
 	outln(w)
+}
+
+// printNotCovered lists the dependencies nothing is checked for.
+func printNotCovered(w io.Writer, workflows []*parser.WorkflowFile) {
+	var unsupported []parser.UnsupportedRef
+	for _, wf := range workflows {
+		unsupported = append(unsupported, wf.Unsupported...)
+	}
+	if len(unsupported) == 0 {
+		return
+	}
+	outf(w, "\n  Not covered (%d), so never checked:\n", len(unsupported))
+	for _, u := range unsupported {
+		printWarning(w, "%-40s %s", u.Raw, dim(u.Reason))
+	}
 }
 
 // pythonCoverageNote warns a project whose only Python input is a
@@ -495,11 +303,4 @@ func pythonCoverageNote(workflows []*parser.WorkflowFile) string {
 		"  larger number and are not checked. Produce a lock file and rerun scg init:\n"+
 		"    uv lock            (or)    pip-compile requirements.in\n"+
 		"    poetry lock        (or)    pipenv lock\n", requirements)
-}
-
-func minHashLen(l int) int {
-	if l < 16 {
-		return l
-	}
-	return 16
 }

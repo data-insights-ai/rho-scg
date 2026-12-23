@@ -16,8 +16,8 @@ import (
 // doScope audits a step's secret access against its tool's security profile.
 // Fetches the profile from the platform, scans local env, matches forbidden patterns.
 // If sanitize is true, actually removes forbidden secrets from the environment.
-func doScope(ctx context.Context, logger *slog.Logger, workflowDir, stepName string, sanitize bool) error {
-	_, err := doScopeDetailed(ctx, logger, workflowDir, stepName, sanitize)
+func doScope(ctx context.Context, logger *slog.Logger, workflowDir, jobName, stepName string, sanitize bool) error {
+	_, err := doScopeDetailed(ctx, logger, workflowDir, jobName, stepName, sanitize)
 	return err
 }
 
@@ -28,7 +28,7 @@ type scopeOutcome struct {
 	Violations []scopeViolation
 }
 
-func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, stepName string, sanitize bool) (scopeOutcome, error) {
+func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, jobName, stepName string, sanitize bool) (scopeOutcome, error) {
 	var out scopeOutcome
 	// 1. Discover and parse workflows to find the step and its tool.
 	paths, err := discoverWorkflows(workflowDir)
@@ -42,18 +42,9 @@ func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, step
 		return out, err
 	}
 
-	var stepTool *parser.ToolRef
-	for _, wf := range workflows {
-		for _, t := range wf.Tools {
-			if t.StepName == stepName {
-				ref := t
-				stepTool = &ref
-				break
-			}
-		}
-	}
-	if stepTool == nil {
-		return out, fmt.Errorf("step %q not found or has no tool reference", stepName)
+	stepTool, err := findStep(workflows, jobName, stepName)
+	if err != nil {
+		return out, err
 	}
 
 	// 2. Fetch security profile from the platform.
@@ -63,7 +54,7 @@ func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, step
 	baseRef := extractBaseRef(stepTool.Reference)
 	profile, err := client.FetchProfile(ctx, stepTool.Ecosystem, baseRef)
 	if err != nil {
-		return out, fmt.Errorf("fetch profile for %s: %w", baseRef, err)
+		return out, operational("fetch profile for %s: %w", baseRef, err)
 	}
 
 	// 3. Scan environment for secrets.
@@ -121,6 +112,28 @@ func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, step
 	}
 
 	return out, nil
+}
+
+// findStep returns the tool of the named step. Two jobs may each have a step of
+// that name: checking either of two different tools would be a guess.
+func findStep(workflows []*parser.WorkflowFile, jobName, stepName string) (*parser.ToolRef, error) {
+	var found *parser.ToolRef
+	for _, wf := range workflows {
+		for i, t := range wf.Tools {
+			if t.StepName != stepName || jobName != "" && t.JobName != jobName {
+				continue
+			}
+			if found != nil && found.Reference != t.Reference {
+				return nil, usage("step %q uses %s in job %q and %s in job %q; name the job with --job",
+					stepName, found.Reference, found.JobName, t.Reference, t.JobName)
+			}
+			found = &wf.Tools[i]
+		}
+	}
+	if found == nil {
+		return nil, usage("step %q not found or has no tool reference", stepName)
+	}
+	return found, nil
 }
 
 type scopeViolation struct {
