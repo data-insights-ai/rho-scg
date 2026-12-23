@@ -32,6 +32,8 @@ type dockerLex struct {
 	escape rune
 	// rawQuotes and rawEscapes keep quotes and escapes in the result.
 	rawQuotes, rawEscapes bool
+	// read counts the bytes of values looked at for a modifier.
+	read int
 	// lookup finds the values to put in; nil keeps variables as written.
 	lookup func(name string) (string, bool)
 	// open says that a variable without a value here may still have one, from
@@ -206,7 +208,7 @@ func (l *dockerLex) quoted(preserve bool) (string, error) {
 
 // dollar reads a variable: $name, ${name} or ${name} with a modifier.
 func (l *dockerLex) dollar() (string, error) {
-	if l.put > maxExpanded {
+	if l.put+l.read > maxExpanded {
 		return "", errDockerCost // refused by Parse
 	}
 	l.next()
@@ -261,6 +263,7 @@ func (l *dockerLex) dollar() (string, error) {
 		return "${" + name + modifier + word + "}", nil
 	}
 	value, set := l.lookup(name)
+	l.read += len(value)
 	if !set && l.open {
 		l.unknown = true
 	}

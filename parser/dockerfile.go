@@ -319,7 +319,7 @@ func (d *dockerfile) expand(s string, inStage bool) (string, bool) {
 		lex.lookup, lex.open = d.stage.lookup, true
 	}
 	out, _, err := lex.process(lexEnd, false, false)
-	d.expanded += len(s) + lex.put
+	d.expanded += len(s) + lex.put + lex.read
 	return out, err == nil && !lex.unknown
 }
 
