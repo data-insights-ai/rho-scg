@@ -56,11 +56,39 @@ var ownDirectories = []string{
 	"__pycache__", ".cache", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".pnpm-store", ".terraform",
 }
 
-// isWorktree reports whether a directory is another checkout of the repository.
-// Git never commits a ".git", so nobody can hide a directory with one.
+// isWorktree reports whether a directory is a linked worktree: its ".git" names
+// a directory of git's whose "gitdir" file names that ".git" again. A submodule,
+// whatever its name, has no such file.
 func isWorktree(dir string) bool {
-	link, err := os.ReadFile(filepath.Join(dir, ".git")) // #nosec G304 -- a directory of the project
-	return err == nil && strings.Contains(filepath.ToSlash(string(link)), "/worktrees/")
+	link := filepath.Join(dir, ".git")
+	content, err := os.ReadFile(link) // #nosec G304 -- a directory of the project
+	if err != nil {
+		return false
+	}
+	target, ok := strings.CutPrefix(strings.TrimSpace(string(content)), "gitdir: ")
+	if !ok {
+		return false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(dir, target)
+	}
+	if filepath.Base(filepath.Dir(target)) != "worktrees" {
+		return false
+	}
+	back, err := os.ReadFile(filepath.Join(target, "gitdir")) // #nosec G304 -- git's own directory
+	if err != nil {
+		return false
+	}
+	backLink := strings.TrimSpace(string(back))
+	if !filepath.IsAbs(backLink) {
+		backLink = filepath.Join(target, backLink)
+	}
+	here, err := os.Stat(link)
+	if err != nil {
+		return false
+	}
+	there, err := os.Stat(backLink)
+	return err == nil && os.SameFile(here, there)
 }
 
 // sourceExtensions end the names of files about Dockerfiles, not of templates.
@@ -71,7 +99,8 @@ const reasonSubdirectory = "in a subdirectory; check it with -root and a baselin
 // namedAfterDockerfile reports whether only the content tells if a file is a
 // Dockerfile: "Dockerfile.prod" is one, "dockerfile.go" seldom.
 func namedAfterDockerfile(name string) bool {
-	return parser.NewDockerfileParser().Supports(name) && !strings.EqualFold(name, "Dockerfile") && !strings.EqualFold(name, "Containerfile")
+	_, ok := parserFor(name).(*parser.DockerfileParser)
+	return ok && !strings.EqualFold(name, "Dockerfile") && !strings.EqualFold(name, "Containerfile")
 }
 
 // maxDirectoryEntries bounds the search below the root.

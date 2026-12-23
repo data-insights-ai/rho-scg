@@ -1,12 +1,14 @@
 package parser
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -214,20 +216,59 @@ func pypiFile(address, name, version string) bool {
 	}
 	for _, extension := range []string{".tar.gz", ".zip", ".tar.bz2", ".tgz", ".tar.xz"} {
 		if sdist, ok := strings.CutSuffix(file, extension); ok {
-			rest, ok := strings.CutPrefix(normalizePyPIName(sdist), name+"-")
-			return ok && sameVersion(rest, version)
+			dash := strings.LastIndex(sdist, "-")
+			return dash > 0 && normalizePyPIName(sdist[:dash]) == name && sameVersion(sdist[dash+1:], version)
 		}
 	}
 	return false
 }
 
-var versionWords = strings.NewReplacer("alpha", "a", "beta", "b", "preview", "rc", "pre", "rc", "c", "rc", "rc", "rc",
-	".", "", "-", "", "_", "", "+", "")
+// versionPattern is PEP 440's, appendix B: epoch, release, pre, post, dev and
+// local version.
+var versionPattern = regexp.MustCompile(`^v?(?:(\d+)!)?(\d+(?:\.\d+)*)` +
+	`(?:[-_.]?(alpha|a|beta|b|preview|pre|c|rc)[-_.]?(\d*))?` +
+	`(?:-(\d+)|[-_.]?(post|rev|r)[-_.]?(\d*))?` +
+	`(?:[-_.]?(dev)[-_.]?(\d*))?` +
+	`(?:\+([a-z0-9]+(?:[-_.][a-z0-9]+)*))?$`)
 
-// sameVersion compares the spelling of a file name with that of the lock file:
-// "1.0.0-beta1" is "1.0.0b1".
+var preReleases = map[string]string{"alpha": "a", "a": "a", "beta": "b", "b": "b", "preview": "rc", "pre": "rc", "c": "rc", "rc": "rc"}
+
+// canonicalVersion is the one spelling PEP 440 gives a version: "1.0.0-beta1"
+// and "1.0b1" are the same, "1.11.0" and "11.1.0" are not.
+func canonicalVersion(version string) (string, bool) {
+	m := versionPattern.FindStringSubmatch(strings.ToLower(strings.TrimSpace(version)))
+	if m == nil {
+		return "", false
+	}
+	number := func(s string) string { return cmp.Or(strings.TrimLeft(s, "0"), "0") }
+	release := strings.Split(m[2], ".")
+	for i := range release {
+		release[i] = number(release[i])
+	}
+	for len(release) > 1 && release[len(release)-1] == "0" {
+		release = release[:len(release)-1]
+	}
+	out := number(m[1]) + "!" + strings.Join(release, ".")
+	if m[3] != "" {
+		out += preReleases[m[3]] + number(m[4])
+	}
+	if m[5] != "" || m[6] != "" {
+		out += ".post" + number(m[5]+m[7])
+	}
+	if m[8] != "" {
+		out += ".dev" + number(m[9])
+	}
+	if m[10] != "" {
+		out += "+" + strings.NewReplacer("-", ".", "_", ".").Replace(m[10])
+	}
+	return out, true
+}
+
+// sameVersion compares the version of a file name with that of the lock file.
 func sameVersion(a, b string) bool {
-	return versionWords.Replace(strings.ToLower(a)) == versionWords.Replace(strings.ToLower(b))
+	first, ok := canonicalVersion(a)
+	second, known := canonicalVersion(b)
+	return ok && known && first == second
 }
 
 // sourceAddress names where a package comes from, for the reader and so that

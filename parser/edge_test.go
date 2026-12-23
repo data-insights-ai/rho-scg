@@ -201,7 +201,17 @@ func TestPyPIFile(t *testing.T) {
 			t.Errorf("%s: %v", address, got)
 		}
 	}
-	if !sameVersion("1.0.0-beta1", "1.0.0b1") || sameVersion("1.0", "1.1") {
+	for _, same := range [][2]string{{"1.0.0-beta1", "1.0.0b1"}, {"1.0", "1.0.0"}, {"2024.01.05", "2024.1.5"}, {"v1.0-1", "1.0.post1"}, {"1.0+cu_118", "1.0+cu.118"}, {"1.0rc", "1.0c0"}} {
+		if !sameVersion(same[0], same[1]) {
+			t.Errorf("%s and %s are the same version", same[0], same[1])
+		}
+	}
+	for _, other := range [][2]string{{"1.0", "1.1"}, {"1.11.0", "11.1.0"}, {"1.1", "11"}, {"1.0a1", "1.0.post1"}, {"1!1.0", "11.0"}, {"1.0.dev1", "1.0"}, {"x", "x"}} {
+		if sameVersion(other[0], other[1]) {
+			t.Errorf("%s and %s are different versions", other[0], other[1])
+		}
+	}
+	if !pypiFile("https://files.pythonhosted.org/a/zope_interface-5.0.0.tar.gz", "zope-interface", "5.0") {
 		t.Error("versions")
 	}
 }
