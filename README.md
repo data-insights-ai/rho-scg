@@ -325,7 +325,8 @@ The SCG Platform at `scg.data-insights.ai` continuously crawls and pre-computes 
 result with the same exit code the terminal run would have. `check` and
 `audit` include the findings: `summary` (total, verified, drifted, unverified),
 `drift[]` (ecosystem, reference, both hashes, severity, detail),
-`unverified[]`, `changes[]` (what differs from the baseline) and
+`unverified[]`, `notices[]` (unusual about how a dependency was published; does
+not fail the run), `changes[]` (what differs from the baseline) and
 `not_covered[]` (what cannot be checked, with the reason); `scope` includes `violations[]`, the tool and where its profile
 came from (`seed` for a hand-written profile, `derived` for one read from the action's own manifest, plus `+override` when your organization's override applied).
 
