@@ -38,6 +38,9 @@ func (p *PNPMLockParser) Supports(path string) bool {
 
 // Parse extracts npm package references from a pnpm-lock.yaml file.
 func (p *PNPMLockParser) Parse(path string, content []byte) (*WorkflowFile, error) {
+	if err := checkYAML(content); err != nil {
+		return nil, fmt.Errorf("parse pnpm lockfile %s: %w", path, err)
+	}
 	wf := &WorkflowFile{Path: path, Type: "npm"}
 	c := &npmCollector{wf: wf, seen: map[string]bool{}}
 	// pnpm may write a document for its own configuration before the project's.

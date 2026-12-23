@@ -1,7 +1,10 @@
 package parser
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 
 	"gopkg.in/yaml.v3"
@@ -12,14 +15,34 @@ import (
 // could otherwise keep a server busy for minutes.
 const (
 	maxYAMLNodes = 100_000
-	maxYAMLKeys  = 5_000
+	maxYAMLKeys  = 1_000
 	// maxAliasedText is how many bytes of text aliases may add to a file.
 	maxAliasedText = 1 << 20
 )
 
+// tagDirective finds a %TAG at the start of a line, with every line break YAML
+// knows. The parser writes its prefix out in each value that uses it, before
+// anything can be counted: 200 KB became 1.6 GB.
+var tagDirective = regexp.MustCompile("(?:^|[\n\r\u0085\u2028\u2029])\ufeff?%TAG")
+
+// checkYAML refuses what is expensive to parse at all. UTF-16 is refused since
+// nothing could be found in it.
+func checkYAML(content []byte) error {
+	if bytes.HasPrefix(content, []byte("\xff\xfe")) || bytes.HasPrefix(content, []byte("\xfe\xff")) {
+		return errors.New("not UTF-8")
+	}
+	if tagDirective.Match(content) {
+		return errors.New("%TAG directives are not read")
+	}
+	return nil
+}
+
 // decodeYAML decodes the first document into out, unless it is made to be
 // expensive.
 func decodeYAML(content []byte, out any) error {
+	if err := checkYAML(content); err != nil {
+		return err
+	}
 	var document yaml.Node
 	if err := yaml.Unmarshal(content, &document); err != nil {
 		return err

@@ -1,11 +1,13 @@
 package parser
 
 import (
+	"encoding/binary"
 	"fmt"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 // What a small file may cost: the platform parses files anybody uploads.
@@ -263,9 +265,9 @@ func TestParse_CostIsBounded(t *testing.T) {
 func TestParseWorkflow_RepeatedKeysAreCheap(t *testing.T) {
 	const step = "      - uses: a/b@v1\n        with: "
 	for name, content := range map[string]string{
-		"text":     "jobs:\n  b:\n    steps:\n" + step + "{" + strings.Repeat("a: 1, ", 4900) + "}\n",
-		"mappings": "jobs:\n  b:\n    steps:\n" + step + "{" + strings.Repeat("? {a: 1} : 1, ", 4900) + "}\n",
-		"merges":   "x: &e {A: b}\njobs:\n  b:\n    steps:\n" + step + "{" + strings.Repeat("<<: *e, ", 4900) + "}\n",
+		"text":     "jobs:\n  b:\n    steps:\n" + step + "{" + strings.Repeat("a: 1, ", 900) + "}\n",
+		"mappings": "jobs:\n  b:\n    steps:\n" + step + "{" + strings.Repeat("? {a: 1} : 1, ", 900) + "}\n",
+		"merges":   "x: &e {A: b}\njobs:\n  b:\n    steps:\n" + step + "{" + strings.Repeat("<<: *e, ", 900) + "}\n",
 		"aliased":  "x: &w {" + strings.Repeat("a: 1, ", 90) + "}\njobs:\n  b:\n    steps:\n" + strings.Repeat(step+"*w\n", 500),
 	} {
 		var before, after runtime.MemStats
@@ -278,6 +280,37 @@ func TestParseWorkflow_RepeatedKeysAreCheap(t *testing.T) {
 		if used := (after.TotalAlloc - before.TotalAlloc) >> 20; used > 50 {
 			t.Errorf("%s: %d MB", name, used)
 		}
+	}
+}
+
+// The parser writes the prefix of a %TAG into each value that uses it.
+func TestYAML_TagDirectivesAreRefused(t *testing.T) {
+	directive := "%TAG !a! tag:" + strings.Repeat("x", 40_000)
+	const jobs = "\n---\njobs: {}\n"
+	wide := []byte("\xff\xfe")
+	for _, unit := range utf16.Encode([]rune(directive + jobs)) {
+		wide = binary.LittleEndian.AppendUint16(wide, unit)
+	}
+	for name, content := range map[string][]byte{
+		"at the start":        []byte(directive + jobs),
+		"after a mark":        []byte("\ufeff" + directive + jobs),
+		"after a comment":     []byte("# x\n" + directive + jobs),
+		"carriage return":     []byte("# x\r" + directive + jobs),
+		"next line":           []byte("# x\u0085" + directive + jobs),
+		"line separator":      []byte("# x\u2028" + directive + jobs),
+		"paragraph separator": []byte("# x\u2029" + directive + jobs),
+		"UTF-16":              wide,
+	} {
+		if _, err := NewWorkflowParser().Parse(".github/workflows/a.yml", content); err == nil {
+			t.Errorf("%s: a workflow was accepted", name)
+		}
+		if _, err := NewPNPMLockParser().Parse("pnpm-lock.yaml", content); err == nil {
+			t.Errorf("%s: a lock file was accepted", name)
+		}
+	}
+	windows := "jobs:\n  b:\n    steps:\n    - run: |\n        echo %TAG%\n        %TAG%\n"
+	if _, err := NewWorkflowParser().Parse(".github/workflows/a.yml", []byte(windows)); err != nil {
+		t.Errorf("a script that uses %%TAG%%: %v", err)
 	}
 }
 

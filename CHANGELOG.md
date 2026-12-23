@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A workflow or action manifest with a repeated key is refused before it is
   decoded; 28 KB of them used 2.7 GB of memory.
+- YAML with a `%TAG` directive or in UTF-16 is refused, and a workflow with more
+  than 1,000 keys in one mapping (it was 5,000).
 - A workflow or action manifest whose aliases repeat more than 1 MB of text is
   refused, and so is one of more than 100,000 values with its aliases (it was
   500,000) or with a job name longer than 200 characters; a small file could use
