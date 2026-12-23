@@ -245,6 +245,8 @@ func TestParse_CostIsBounded(t *testing.T) {
 		"x: &x {a@1.0.0: {resolution: {integrity: sha512-A}}}\npackages:\n  <<: *x\n",
 		"packages: {}\npackages: {a@1.0.0: {}}\n",
 		"packages: [a]\n",
+		"packages: !!null {a@1.0.0: {resolution: {integrity: sha512-A}}}\n",
+		"!!null {packages: {a@1.0.0: {resolution: {integrity: sha512-A}}}}\n",
 	} {
 		if _, err := NewPNPMLockParser().Parse("pnpm-lock.yaml", []byte(bad)); err == nil {
 			t.Errorf("accepted: %s", bad)

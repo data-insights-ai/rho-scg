@@ -56,10 +56,10 @@ func yamlMapping(node *yaml.Node) (map[string]*yaml.Node, error) {
 	if node != nil && node.Alias != nil {
 		node = node.Alias
 	}
-	if node == nil || node.Tag == "!!null" {
+	if node == nil || node.Kind == yaml.ScalarNode && node.Tag == "!!null" {
 		return nil, nil
 	}
-	if node.Kind != yaml.MappingNode {
+	if node.Kind != yaml.MappingNode || node.Tag != "!!map" {
 		return nil, fmt.Errorf("line %d: not a mapping", node.Line)
 	}
 	values := make(map[string]*yaml.Node, len(node.Content)/2)
