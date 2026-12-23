@@ -46,7 +46,7 @@ func (p *WorkflowParser) Supports(path string) bool {
 }
 
 // maxJobName is generous: GitHub allows 100 characters.
-const maxJobName = 1000
+const maxJobName = 200
 
 // Parse extracts tool and secret references from a GitHub Actions workflow file.
 func (p *WorkflowParser) Parse(path string, content []byte) (*WorkflowFile, error) {
