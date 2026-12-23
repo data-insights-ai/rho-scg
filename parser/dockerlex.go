@@ -28,14 +28,20 @@ type dockerLex struct {
 	rawQuotes, rawEscapes bool
 	// lookup finds the values to put in; nil keeps variables as written.
 	lookup func(name string) (string, bool)
+	// open says that a variable without a value here may still have one, from
+	// the image a stage is built on.
+	open bool
 	// put counts the bytes put in for variables, which may double at each
 	// assignment.
 	put int
-	// unknown is set when a variable has no value here.
+	// unknown is set when the result depends on a value that is not known.
 	unknown bool
 }
 
 const lexEnd = rune(-1)
+
+// unknownValue marks a value of which only the rest is known.
+const unknownValue = "\x00"
 
 const maxDockerValue = 1 << 16
 
@@ -236,13 +242,16 @@ func (l *dockerLex) dollar() (string, error) {
 		return "${" + name + modifier + word + "}", nil
 	}
 	value, set := l.lookup(name)
+	if !set && l.open || strings.Contains(value, unknownValue) {
+		l.unknown = true
+	}
 	set = set && (value != "" || !orEmpty)
 	switch {
 	case platformArgs[name] || pattern:
 		l.unknown = true
 	case kind == "-" && !set:
 		return word, nil
-	case kind == "+" && set:
+	case kind == "+" && (set || l.unknown):
 		return word, nil
 	case kind == "+":
 		return "", nil
@@ -256,6 +265,10 @@ func (l *dockerLex) bounded(value string) string {
 	if l.put += len(value); l.put > maxDockerValue {
 		l.unknown = true
 		return ""
+	}
+	if strings.Contains(value, unknownValue) {
+		l.unknown = true
+		return strings.ReplaceAll(value, unknownValue, "")
 	}
 	return value
 }

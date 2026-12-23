@@ -7,6 +7,7 @@ import (
 	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -62,7 +63,7 @@ func (p *DockerfileParser) Parse(path string, content []byte) (*WorkflowFile, er
 		args:   map[string]string{},
 		stages: map[string]*dockerStage{},
 	}
-	d.stage = &dockerStage{}
+	d.stage = newDockerStage(nil)
 	if syntax := dockerfileSyntax(content); syntax != "" {
 		d.image(syntax, syntax, "syntax")
 	}
@@ -87,21 +88,30 @@ type dockerfile struct {
 	count  int
 }
 
-// dockerStage holds the variables of a stage. An ARG is not passed on to the
-// stages built on it, an ENV is, and it wins over an ARG.
+// dockerStage holds the variables of a stage: the last ARG or ENV wins, and a
+// stage built on this one starts with them.
 type dockerStage struct {
 	base      *dockerStage
-	args, env map[string]string
+	variables map[string]string
+	// onbuild is where ONBUILD instructions run: after this stage, in the one
+	// built on it.
+	onbuild *dockerStage
+}
+
+func newDockerStage(base *dockerStage) *dockerStage {
+	if base != nil && base.onbuild != nil {
+		base = base.onbuild
+	}
+	return &dockerStage{base: base, variables: map[string]string{}}
 }
 
 func (s *dockerStage) lookup(name string) (string, bool) {
-	for at := s; at != nil; at = at.base {
-		if value, ok := at.env[name]; ok {
+	for ; s != nil; s = s.base {
+		if value, ok := s.variables[name]; ok {
 			return value, true
 		}
 	}
-	value, ok := s.args[name]
-	return value, ok
+	return "", false
 }
 
 func (d *dockerfile) instruction(line string) {
@@ -112,11 +122,17 @@ func (d *dockerfile) instruction(line string) {
 	flags, rest := dockerFlags(args, d.escape)
 	switch name {
 	case "ONBUILD": // runs in the build that starts from this image
+		stage := d.stage
+		if stage.onbuild == nil {
+			stage.onbuild = newDockerStage(stage)
+		}
+		d.stage = stage.onbuild
 		d.instruction(args)
+		d.stage = stage
 	case "ARG":
 		d.arg(rest)
 	case "ENV":
-		d.env(rest)
+		d.env(rest, slices.Contains(flags, "--unset"))
 	case "FROM":
 		d.from(rest)
 	case "COPY":
@@ -144,12 +160,12 @@ func (d *dockerfile) add(rest string) {
 		words = dockerWords(rest, d.escape)
 	}
 	for _, word := range words {
-		source, known := d.expand(word, d.stage.lookup)
+		source, known := d.expand(word, true)
 		switch {
 		case remoteSourcePattern.MatchString(source):
 			d.wf.unsupported("docker", source, "downloaded during the build; there is no recorded digest to compare with")
 		case !known:
-			d.wf.unsupported("docker", word, "depends on a variable without a value here, which may be an address")
+			d.wf.unsupported("docker", strings.TrimSpace(word+" "+source), "depends on a variable without a value here, which may be an address")
 		}
 	}
 }
@@ -173,41 +189,45 @@ func (d *dockerfile) mount(options string) {
 }
 
 func (d *dockerfile) arg(rest string) {
-	args, lookup := d.args, d.global
-	if d.count > 0 {
-		args, lookup = d.stage.args, d.stage.lookup
-	}
 	for _, word := range dockerWords(rest, d.escape) {
-		name, value, ok := strings.Cut(word, "=")
+		name, written, ok := strings.Cut(word, "=")
+		var value string
 		if ok {
-			value, ok = d.expand(value, lookup)
-		} else {
-			value, ok = d.args[name] // the one declared before the first FROM
+			value = d.value(written, d.count > 0)
+		} else if value, ok = d.args[name]; !ok { // declared before the first FROM
+			continue
 		}
-		if ok {
-			args[name] = value
+		if d.count > 0 {
+			d.stage.variables[name] = value
 		} else {
-			delete(args, name)
+			d.args[name] = value
 		}
 	}
 }
 
 // env reads "name=value …" or the old "name value".
-func (d *dockerfile) env(rest string) {
+func (d *dockerfile) env(rest string, unset bool) {
 	words := dockerWords(rest, d.escape)
-	if len(words) > 0 && !strings.Contains(words[0], "=") {
+	if len(words) > 0 && !unset && !strings.Contains(words[0], "=") {
 		words = []string{words[0] + "=" + strings.TrimSpace(strings.TrimPrefix(rest, words[0]))}
 	}
 	set := map[string]string{} // seen by the next instruction only
 	for _, word := range words {
-		name, value, _ := strings.Cut(word, "=")
-		value, known := d.expand(value, d.stage.lookup)
-		if !known {
-			value = "${" + name + "}://" // may be an address
+		name, written, _ := strings.Cut(word, "=")
+		if set[name] = unknownValue; !unset {
+			set[name] = d.value(written, true)
 		}
-		set[name] = value
 	}
-	maps.Copy(d.stage.env, set)
+	maps.Copy(d.stage.variables, set)
+}
+
+// value expands what is assigned to a variable.
+func (d *dockerfile) value(written string, inStage bool) string {
+	value, known := d.expand(written, inStage)
+	if !known {
+		return unknownValue + value
+	}
+	return value
 }
 
 func (d *dockerfile) global(name string) (string, bool) {
@@ -219,6 +239,7 @@ func (d *dockerfile) from(rest string) {
 	fields := dockerfileSpace.Split(strings.TrimSpace(rest), -1)
 	stage, alias := fmt.Sprintf("stage-%d", d.count), ""
 	d.count++
+	d.stage = newDockerStage(nil)
 	if len(fields) == 3 && strings.EqualFold(fields[1], "AS") {
 		alias = strings.ToLower(fields[2])
 		stage = fields[2]
@@ -226,9 +247,9 @@ func (d *dockerfile) from(rest string) {
 		d.wf.unsupported("docker", "FROM "+rest, "no image could be read from it")
 		return
 	}
-	image, ok := d.expand(fields[0], d.global)
+	image, ok := d.expand(fields[0], false)
 	base := d.stages[strings.ToLower(image)]
-	d.stage = &dockerStage{base: base, args: map[string]string{}, env: map[string]string{}}
+	d.stage = newDockerStage(base)
 	switch {
 	case !ok:
 		d.wf.unsupported("docker", fields[0], "depends on a build argument without a default, so there is no fixed image to record")
@@ -261,9 +282,13 @@ func (d *dockerfile) image(image, written, step string) {
 }
 
 // expand resolves quotes and escapes and puts in the values of variables: what a
-// build without --build-arg uses.
-func (d *dockerfile) expand(s string, lookup func(string) (string, bool)) (string, bool) {
-	lex := dockerLex{in: s, escape: d.escape, lookup: lookup}
+// build without --build-arg uses. FROM sees only the arguments before the first
+// one. If not all is known, the result is the rest.
+func (d *dockerfile) expand(s string, inStage bool) (string, bool) {
+	lex := dockerLex{in: s, escape: d.escape, lookup: d.global}
+	if inStage {
+		lex.lookup, lex.open = d.stage.lookup, true
+	}
 	out, _, err := lex.process(lexEnd, false, false)
 	return out, err == nil && !lex.unknown
 }

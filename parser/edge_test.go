@@ -123,8 +123,38 @@ ADD $P $G /to
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"https://g.example/f", "git@host.example:o/r.git", "github.com/o/r", "$UNKNOWN", "https://p.example/a b", "$G"}
+	want := []string{"https://g.example/f", "git@host.example:o/r.git", "github.com/o/r", "$UNKNOWN", "https://p.example/a b", "https://g.example"}
 	if got := rawOf(wf); !slices.Equal(got, want) {
 		t.Errorf("not covered = %q", got)
+	}
+}
+
+// What a change brings in must show, whichever way the variable gets its value.
+func TestDockerfileParser_AddVariables(t *testing.T) {
+	for in, want := range map[string]string{
+		"ENV A=x\nONBUILD ENV A=y\nADD $A /to":                   "",
+		"ENV A=https://e.example/x\nONBUILD ENV A=y\nADD $A /to": "https://e.example/x",
+		"ONBUILD ENV A=https://e.example/x\nONBUILD ADD $A /to":  "https://e.example/x",
+		"ONBUILD ENV A=https://e.example/x\nFROM s\nADD $A /to":  "https://e.example/x",
+		"ENV A=x\nARG A=https://e.example/x\nADD $A /to":         "https://e.example/x",
+		"ADD ${BASE:+https://e.example/x} /to":                   "https://e.example/x",
+		"ADD ${BASE:-https://e.example/x} /to":                   "https://e.example/x",
+		"ADD ${BASE:-x} /to":                                     "${BASE:-x} x",
+		"ENV A=$BASE/x\nADD $A /to":                              "$A /x",
+		"ENV A=$BASE/y\nENV B=$A\nADD $B /to":                    "$B /y",
+		"ENV A=x\nENV --unset A\nADD $A /to":                     "$A",
+		"ARG A\nADD $A /to":                                      "$A",
+	} {
+		wf, err := NewDockerfileParser().Parse("Dockerfile", []byte("FROM a:1 AS s\n"+in+"\n"))
+		if got := strings.Join(rawOf(wf), ", "); err != nil || got != want {
+			t.Errorf("%q: %q, %v; want %q", in, got, err, want)
+		}
+	}
+	wf, err := NewDockerfileParser().Parse("Dockerfile", []byte("ARG V=a:$T\nFROM ${V:-b:1}\n"))
+	if err != nil || len(wf.Tools) != 0 || len(wf.Unsupported) != 1 {
+		t.Errorf("an unknown argument is not an unset one: %+v, %v", wf, err)
+	}
+	if _, err := NewDockerfileParser().Parse("Dockerfile", []byte("ENV A=b\nARG A\nONBUILD ENV A=b\nFROM a b c d\nENV A=b\n")); err != nil {
+		t.Error(err)
 	}
 }
