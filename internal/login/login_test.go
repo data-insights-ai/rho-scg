@@ -132,3 +132,16 @@ func TestHTTPError_Message(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestLogin_OpensOnlyWebPages(t *testing.T) {
+	for _, address := range []string{"file:///Applications/Calculator.app", "ssh://host", "http://scg.example.test/account", "https:account", "-a", ""} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"device_code": "dev-1", "user_code": "ABCD-1234", "verification_url": address})
+		}))
+		err := Device(t.Context(), srv.Client(), srv.URL, true, &bytes.Buffer{})
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), "no web page") {
+			t.Errorf("%q: %v", address, err)
+		}
+	}
+}

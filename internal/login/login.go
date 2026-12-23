@@ -27,7 +27,7 @@ func Secure(base string) bool {
 	}
 	switch u.Scheme {
 	case "https":
-		return true
+		return u.Host != ""
 	case "http":
 		host := u.Hostname()
 		return host == "localhost" || host == "127.0.0.1" || host == "::1"
@@ -35,9 +35,8 @@ func Secure(base string) bool {
 	return false
 }
 
-// login runs the device flow against base and stores the key it yields.
+// Device runs the device flow against base and stores the key it yields.
 func Device(ctx context.Context, client *http.Client, base string, noBrowser bool, out io.Writer) error {
-
 	var start struct {
 		DeviceCode      string `json:"device_code"`
 		UserCode        string `json:"user_code"`
@@ -47,6 +46,10 @@ func Device(ctx context.Context, client *http.Client, base string, noBrowser boo
 	}
 	if err := postJSON(ctx, client, base+"/v1/device", "", nil, &start); err != nil {
 		return fmt.Errorf("could not start the sign-in: %w", err)
+	}
+	// The opener of the system starts whatever program an address belongs to.
+	if !Secure(start.VerificationURL) {
+		return errors.New("could not start the sign-in: the platform named no web page to open")
 	}
 	if start.Interval < 1 {
 		start.Interval = 5
@@ -98,6 +101,7 @@ func Device(ctx context.Context, client *http.Client, base string, noBrowser boo
 	}
 }
 
+// Logout removes the stored key.
 func Logout(out io.Writer) error {
 	creds, _ := config.LoadCredentials()
 	path, err := config.RemoveCredentials()
