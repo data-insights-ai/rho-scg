@@ -3,7 +3,7 @@ PKG := ./...
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -ldflags "-X main.version=$(VERSION)"
 
-.PHONY: build test test-race check fmt fmt-check vet cover cover-gate lint clean
+.PHONY: build test test-race check fmt fmt-check vet cover cover-gate lint vulncheck clean
 
 build:
 	go build $(LDFLAGS) -o $(BINARY) ./cmd/scg/
@@ -53,3 +53,7 @@ cover-gate:
 
 lint:
 	golangci-lint run --timeout 5m
+
+# Tools are pinned in tools/go.mod, apart from what the CLI itself needs.
+vulncheck:
+	go tool -modfile=tools/go.mod govulncheck $(PKG)
