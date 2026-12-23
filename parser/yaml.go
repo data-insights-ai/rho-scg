@@ -11,7 +11,7 @@ import (
 // used, and the keys of a mapping are compared with each other, so a small file
 // could otherwise keep a server busy for minutes.
 const (
-	maxYAMLNodes = 500_000
+	maxYAMLNodes = 100_000
 	maxYAMLKeys  = 5_000
 	// maxAliasedText is how many bytes of text aliases may add to a file.
 	maxAliasedText = 1 << 20

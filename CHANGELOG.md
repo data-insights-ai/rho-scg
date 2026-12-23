@@ -12,8 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A workflow or action manifest whose aliases repeat more than 1 MB of text is
-  refused, and so is a workflow with a job name longer than 200 characters; a
-  small file could use hundreds of megabytes of memory.
+  refused, and so is one of more than 100,000 values with its aliases (it was
+  500,000) or with a job name longer than 200 characters; a small file could use
+  hundreds of megabytes of memory.
 
 ## [0.7.0] - 2026-12-23
 
