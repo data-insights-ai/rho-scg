@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "generated_at": "2026-09-21T06:45:21.385149Z",
+  "version": 2,
+  "generated_at": "2026-12-23T18:17:25.270621Z",
   "pipelines": [
     {
       "path": ".github/workflows/ci.yml",
@@ -9,42 +9,8 @@
       "steps": [
         {
           "name": "checkout",
-          "job": "security",
-          "order": 0,
-          "tools": [
-            {
-              "ecosystem": "github_action",
-              "reference": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-              "hash": "11d5960a326750d5838078e36cf38b85af677262",
-              "algorithm": "sha1",
-              "source": "platform:api.github.com"
-            }
-          ]
-        },
-        {
-          "name": "trivy-scan",
-          "job": "security",
-          "order": 1,
-          "tools": [
-            {
-              "ecosystem": "github_action",
-              "reference": "aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1",
-              "hash": "57a97c7e7821a5776cebc9bb87c984fa69cba8f1",
-              "algorithm": "sha1",
-              "source": "platform:api.github.com"
-            }
-          ],
-          "secrets": [
-            {
-              "name": "GITHUB_TOKEN",
-              "source": "secrets"
-            }
-          ]
-        },
-        {
-          "name": "checkout",
           "job": "test",
-          "order": 2,
+          "order": 0,
           "tools": [
             {
               "ecosystem": "github_action",
@@ -58,7 +24,7 @@
         {
           "name": "setup-go",
           "job": "test",
-          "order": 3,
+          "order": 1,
           "tools": [
             {
               "ecosystem": "github_action",
@@ -70,27 +36,27 @@
           ]
         },
         {
-          "name": "build",
+          "name": "use go.mod's toolchain",
           "job": "test",
-          "order": 4,
+          "order": 2,
           "tools": null
         },
         {
-          "name": "test",
+          "name": "build",
           "job": "test",
-          "order": 5,
+          "order": 3,
           "tools": null
         },
         {
           "name": "test-race",
           "job": "test",
-          "order": 6,
+          "order": 4,
           "tools": null
         },
         {
           "name": "lint",
           "job": "test",
-          "order": 7,
+          "order": 5,
           "tools": [
             {
               "ecosystem": "github_action",
@@ -104,19 +70,19 @@
         {
           "name": "govulncheck",
           "job": "test",
-          "order": 8,
+          "order": 6,
           "tools": null
         },
         {
           "name": "coverage gate",
           "job": "test",
-          "order": 9,
+          "order": 7,
           "tools": null
         },
         {
           "name": "checkout",
           "job": "dogfood",
-          "order": 10,
+          "order": 8,
           "tools": [
             {
               "ecosystem": "github_action",
@@ -130,7 +96,7 @@
         {
           "name": "setup-go",
           "job": "dogfood",
-          "order": 11,
+          "order": 9,
           "tools": [
             {
               "ecosystem": "github_action",
@@ -144,13 +110,13 @@
         {
           "name": "build",
           "job": "dogfood",
-          "order": 12,
+          "order": 10,
           "tools": null
         },
         {
           "name": "verify our own lockfile",
           "job": "dogfood",
-          "order": 13,
+          "order": 11,
           "tools": null,
           "secrets": [
             {
@@ -158,18 +124,11 @@
               "source": "secrets"
             }
           ]
-        }
-      ]
-    },
-    {
-      "path": ".github/workflows/dogfood.yml",
-      "type": "github_actions",
-      "repo": "github.com/data-insights-ai/rho-scg",
-      "steps": [
+        },
         {
           "name": "checkout",
-          "job": "check",
-          "order": 0,
+          "job": "security",
+          "order": 12,
           "tools": [
             {
               "ecosystem": "github_action",
@@ -181,33 +140,21 @@
           ]
         },
         {
-          "name": "setup-go",
-          "job": "check",
-          "order": 1,
+          "name": "trivy-scan",
+          "job": "security",
+          "order": 13,
           "tools": [
             {
               "ecosystem": "github_action",
-              "reference": "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
-              "hash": "40f1582b2485089dde7abd97c1529aa768e1baff",
+              "reference": "aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1",
+              "hash": "57a97c7e7821a5776cebc9bb87c984fa69cba8f1",
               "algorithm": "sha1",
               "source": "platform:api.github.com"
             }
-          ]
-        },
-        {
-          "name": "build",
-          "job": "check",
-          "order": 2,
-          "tools": null
-        },
-        {
-          "name": "verify our own lockfile",
-          "job": "check",
-          "order": 3,
-          "tools": null,
+          ],
           "secrets": [
             {
-              "name": "SCG_API_KEY",
+              "name": "GITHUB_TOKEN",
               "source": "secrets"
             }
           ]
@@ -248,27 +195,33 @@
           ]
         },
         {
-          "name": "test",
+          "name": "the action installs this release",
           "job": "release",
           "order": 2,
           "tools": null
         },
         {
-          "name": "cross-compile",
+          "name": "test",
           "job": "release",
           "order": 3,
           "tools": null
         },
         {
-          "name": "checksums",
+          "name": "cross-compile",
           "job": "release",
           "order": 4,
           "tools": null
         },
         {
-          "name": "install cosign",
+          "name": "checksums",
           "job": "release",
           "order": 5,
+          "tools": null
+        },
+        {
+          "name": "install cosign",
+          "job": "release",
+          "order": 6,
           "tools": [
             {
               "ecosystem": "github_action",
@@ -282,13 +235,13 @@
         {
           "name": "sign checksums",
           "job": "release",
-          "order": 6,
+          "order": 7,
           "tools": null
         },
         {
           "name": "attest build provenance",
           "job": "release",
-          "order": 7,
+          "order": 8,
           "tools": [
             {
               "ecosystem": "github_action",
@@ -302,7 +255,7 @@
         {
           "name": "github release",
           "job": "release",
-          "order": 8,
+          "order": 9,
           "tools": [
             {
               "ecosystem": "github_action",
@@ -314,11 +267,59 @@
           ]
         }
       ]
+    },
+    {
+      "path": "go.sum",
+      "type": "unsupported",
+      "repo": "github.com/data-insights-ai/rho-scg",
+      "steps": null,
+      "not_covered": [
+        {
+          "declaration": "go.sum",
+          "reason": "a format scg does not read"
+        }
+      ]
+    },
+    {
+      "path": "internal/testutil/testdata_multi/package-lock.json",
+      "type": "unsupported",
+      "repo": "github.com/data-insights-ai/rho-scg",
+      "steps": null,
+      "not_covered": [
+        {
+          "declaration": "internal/testutil/testdata_multi/package-lock.json",
+          "reason": "in a subdirectory; check it with -root and a baseline of its own"
+        }
+      ]
+    },
+    {
+      "path": "internal/testutil/testdata_multi/requirements.txt",
+      "type": "unsupported",
+      "repo": "github.com/data-insights-ai/rho-scg",
+      "steps": null,
+      "not_covered": [
+        {
+          "declaration": "internal/testutil/testdata_multi/requirements.txt",
+          "reason": "in a subdirectory; check it with -root and a baseline of its own"
+        }
+      ]
+    },
+    {
+      "path": "tools/go.sum",
+      "type": "unsupported",
+      "repo": "github.com/data-insights-ai/rho-scg",
+      "steps": null,
+      "not_covered": [
+        {
+          "declaration": "tools/go.sum",
+          "reason": "a format scg does not read"
+        }
+      ]
     }
   ],
   "signature": {
     "algorithm": "ed25519-platform",
-    "value": "+/7VSaKaaAmMVOOPWebcYj3y36FDkfFjLGa9Ga2RE7bBBYmocodqdaouksrZs4/uCmNMZVGHsFZmDuP2TgaXBg==",
+    "value": "FWan35ylDOoHKVPNfVQ+q1ZU4p7XpBZxeZlqh5ygM0rEJl5eWAcgJBqG7GnIcd/ocQwDQ+Ep6iGl7ZHO0R/DBA==",
     "public_key": "Z+U1HXD+1LrnVdYXDR/MhuYaEApwtN5+wYkn6VeosWU="
   }
 }
