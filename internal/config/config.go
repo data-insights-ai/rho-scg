@@ -11,7 +11,7 @@ var Version = "dev"
 
 // SCGConfig holds all SCG configuration values.
 type SCGConfig struct {
-	// PlatformAPIKey for higher rate limits (optional, 20/hr without).
+	// PlatformAPIKey for higher rate limits (optional, 15/hr without).
 	PlatformAPIKey string
 
 	// PlatformBaseURL is the SCG platform API endpoint.

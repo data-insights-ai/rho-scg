@@ -50,7 +50,7 @@ jobs:
   # product actually works end to end.
   #
   # Runs on pushes to main rather than on every pull request: the
-  # anonymous tier is 20 requests an hour per IP, and GitHub-hosted runners
+  # anonymous tier is 15 dependencies an hour per IP, and GitHub-hosted runners
   # share address space, so a busy PR queue would rate-limit itself. Forks
   # have no API key and are skipped rather than failing.
   dogfood:

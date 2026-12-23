@@ -7,16 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
 ### Changed
 
 - **Breaking for importers:** the new package `api` holds the ecosystem names and
-  the types the platform sends; `resolver.Ecosystem` and its constants moved
-  there, and `EcoGo` is `go_module`, the name the platform uses.
+  the types the platform sends, every field named; `resolver.Ecosystem` and its
+  constants moved there, and `EcoGo` is `go_module`, the name the platform uses.
 - **Breaking for importers:** `platform` and `scoper` are internal now, and
   `manifest.DriftResult` and `Severity` are gone.
+- `scg watches --json` has `created_at` for each watch.
 
 ### Fixed
 
+- `scg watch` says when tools could not be registered.
 - `scg login` opens only web pages, whatever address the platform answers with.
 
 ## [0.7.1] - 2026-12-23

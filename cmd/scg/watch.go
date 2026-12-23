@@ -37,6 +37,7 @@ func runWatch(ctx context.Context, args []string) error {
 	}
 	report.Success(os.Stdout, "Watching %d tools for %s (%d added, %d removed); %d repositories watched.",
 		res.ToolsWatched, res.Repo, res.Added, res.Removed, res.ReposWatched)
+	warnFailed(res)
 	report.Println(os.Stdout, "  Drift on any of them goes to your organization's webhook and intel feed.")
 	return nil
 }
@@ -164,5 +165,13 @@ func watchAfterWrite(ctx context.Context, lockfilePath, repoFlag string) error {
 		return classifyEntitlement(err)
 	}
 	report.Success(os.Stdout, "Watching %d tools for %s.", res.ToolsWatched, res.Repo)
+	warnFailed(res)
 	return nil
+}
+
+// warnFailed says when some of the tools get no alerts.
+func warnFailed(res *api.LockfileResponse) {
+	if res.Failed > 0 {
+		report.Warning(os.Stdout, "%d tools could not be registered and get no alerts; run scg watch again.", res.Failed)
+	}
 }

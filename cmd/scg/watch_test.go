@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/data-insights-ai/rho-scg/api"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
 	"github.com/data-insights-ai/rho-scg/internal/testutil"
 	"github.com/data-insights-ai/rho-scg/manifest"
@@ -139,6 +140,15 @@ func signedLockfile(t *testing.T, dir string) string {
 
 // The watch commands run end to end against a fake platform, keyed from
 // the environment as in CI, and without a key they exit 2.
+func TestWatchSaysWhatGetsNoAlerts(t *testing.T) {
+	for failed, want := range map[int]bool{0: false, 2: true} {
+		out := captureStdout(t, func() { warnFailed(&api.LockfileResponse{Failed: failed}) })
+		if got := strings.Contains(out, "2 tools could not be registered"); got != want {
+			t.Errorf("%d failed: printed %q", failed, out)
+		}
+	}
+}
+
 func TestWatchCommands(t *testing.T) {
 	srv, paths := fakePlatform(t, "scg_ci")
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)

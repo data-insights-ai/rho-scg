@@ -107,14 +107,14 @@ func (e *IntelEvent) UnmarshalJSON(data []byte) error {
 // LockfileResponse is the platform's answer to a lockfile upload.
 type LockfileResponse struct {
 	OK           bool   `json:"ok"`
-	Repo         string `json:"repo,omitempty"`
+	Repo         string `json:"repo"`
 	ToolsWatched int    `json:"tools_watched"`
 	Added        int    `json:"added"`
 	Removed      int    `json:"removed"`
-	ReposWatched int    `json:"repos_watched,omitempty"`
+	ReposWatched int    `json:"repos_watched"`
 	// Failed counts tools that could not be registered: they never get an alert,
 	// so whoever uploads has to know.
-	Failed int `json:"failed,omitempty"`
+	Failed int `json:"failed"`
 }
 
 // WatchesResponse lists what an organization watches.
