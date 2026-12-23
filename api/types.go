@@ -17,7 +17,10 @@ type ResolveResponse struct {
 	// its registry — not when the digest was first recorded. Without it the
 	// CLI cannot tell a digest confirmed a minute ago from one confirmed six
 	// months ago, and "no drift detected" means nothing.
-	ResolvedAt time.Time `json:"resolved_at"`
+	ResolvedAt time.Time `json:"resolved_at,omitzero"`
+
+	// FirstSeenAt is when this digest first appeared for the reference.
+	FirstSeenAt time.Time `json:"first_seen_at,omitzero"`
 
 	// Stale reports that the platform's own confirmation is older than the
 	// freshness budget for this ecosystem. A stale answer is not a verified
@@ -25,7 +28,7 @@ type ResolveResponse struct {
 	Stale bool `json:"stale"`
 
 	// AgeSeconds is the age of the last confirmation.
-	AgeSeconds int64 `json:"age_seconds"`
+	AgeSeconds int64 `json:"age_seconds,omitempty"`
 
 	// FreshnessBudgetSeconds is the budget Stale was computed against.
 	FreshnessBudgetSeconds int64 `json:"freshness_budget_seconds"`
@@ -48,8 +51,8 @@ type BatchItem struct {
 type ProfileResponse struct {
 	Tool             string          `json:"tool"`
 	RiskTier         int             `json:"risk_tier"`
-	RequiredSecrets  []string        `json:"required_secrets"`
-	ForbiddenSecrets []ForbiddenSpec `json:"forbidden_patterns"`
+	RequiredSecrets  []string        `json:"required_secrets,omitempty"`
+	ForbiddenSecrets []ForbiddenSpec `json:"forbidden_patterns,omitempty"`
 	// Source says what answered: "seed", "seed+override" or "override";
 	// Organization is set when the caller's own override applied.
 	Source       string `json:"source,omitempty"`
@@ -104,12 +107,14 @@ func (e *IntelEvent) UnmarshalJSON(data []byte) error {
 // LockfileResponse is the platform's answer to a lockfile upload.
 type LockfileResponse struct {
 	OK           bool   `json:"ok"`
-	Repo         string `json:"repo"`
+	Repo         string `json:"repo,omitempty"`
 	ToolsWatched int    `json:"tools_watched"`
 	Added        int    `json:"added"`
 	Removed      int    `json:"removed"`
-	ReposWatched int    `json:"repos_watched"`
-	Failed       int    `json:"failed"`
+	ReposWatched int    `json:"repos_watched,omitempty"`
+	// Failed counts tools that could not be registered: they never get an alert,
+	// so whoever uploads has to know.
+	Failed int `json:"failed,omitempty"`
 }
 
 // WatchesResponse lists what an organization watches.
@@ -130,10 +135,11 @@ type RepoSummary struct {
 
 // WatchEntry is one watched tool.
 type WatchEntry struct {
-	Repo      string `json:"repo"`
-	Ecosystem string `json:"ecosystem"`
-	Reference string `json:"reference"`
-	Source    string `json:"source"`
+	Repo      string    `json:"repo"`
+	Ecosystem string    `json:"ecosystem"`
+	Reference string    `json:"reference"`
+	Source    string    `json:"source"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // OrgIntelEvent is an event of the organization's private feed.
