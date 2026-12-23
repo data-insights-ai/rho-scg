@@ -149,7 +149,7 @@ internal/testutil  Test helpers
 - Coverage gate: `make cover-gate` (75% total; raise it, never lower it)
 - `make ci` runs fmt, vet, lint, build and race tests. `golangci-lint` must stay clean.
 
-## Current State (v0.7.0)
+## Current State (v0.7.1)
 
 - Commands: `init`, `check`, `update`, `scope`, `audit`, `watch`, `unwatch`, `watches`, `intel`, `login`, `logout`
 - The platform client reports the build in its User-Agent (`platform.Version` is set from `main.version`)
