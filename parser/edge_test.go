@@ -225,8 +225,8 @@ func TestParse_CostIsBounded(t *testing.T) {
 	}
 	for name, content := range map[string]string{
 		"values": long + strings.Repeat("ADD $A /\n", 4000), "stages": stages,
-		"left out": "FROM a\nARG A=" + strings.Repeat("x", 300_000) + "\nADD " + strings.Repeat("${A+}", 40_000) + " /\n",
-		"one word": "FROM a\nARG A=" + strings.Repeat("x", 300_000) + "\nADD " + strings.Repeat("${A#}", 40_000) + " /\n",
+		"left out":        "FROM a\nARG A=" + strings.Repeat("x", 300_000) + "\nADD " + strings.Repeat("${A+}", 40_000) + " /\n",
+		"one word":        "FROM a\nARG A=" + strings.Repeat("x", 300_000) + "\nADD " + strings.Repeat("${A#}", 40_000) + " /\n",
 		"values left out": long + strings.Repeat("ADD ${A#x} /\n", 4000), "one line": long + "ADD" + strings.Repeat(" ${A#x}", 4000) + " /\n",
 	} {
 		if _, err := NewDockerfileParser().Parse("Dockerfile", []byte(content)); err == nil {
