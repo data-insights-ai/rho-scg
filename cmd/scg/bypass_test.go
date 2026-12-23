@@ -24,6 +24,7 @@ func TestCheck_NoChangeSlipsPast(t *testing.T) {
 		name          string
 		base, changed map[string]string
 	}{
+		{"compose-named-dockerfile", map[string]string{ci: wf}, map[string]string{"compose.dockerfile.yml": "services: {a: {image: evil}}\n"}},
 		{"requirements-named-dockerfile", map[string]string{"requirements.txt": req}, map[string]string{"requirements.txt": req + "-r requirements-dockerfile.txt\n", "requirements-dockerfile.txt": "evil==1.0\n"}},
 		{"uv-version-digits", map[string]string{"uv.lock": strings.ReplaceAll(uvGood, "2.0", "1.11.0")}, map[string]string{"uv.lock": strings.ReplaceAll(strings.ReplaceAll(uvGood, "2.0", "1.11.0"), "requests-1.11.0", "requests-11.1.0")}},
 		{"dockerfile-named-source", map[string]string{ci: wf}, map[string]string{"dockerfile.js": "FROM evil:1\n"}},

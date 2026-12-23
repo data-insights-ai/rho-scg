@@ -54,17 +54,17 @@ func (p *PNPMLockParser) Parse(path string, content []byte) (*WorkflowFile, erro
 		if err != nil {
 			return nil, fmt.Errorf("parse pnpm lockfile %s: %w", path, err)
 		}
-		for key, pkg := range packages {
+		for key, resolution := range packages {
 			name, version, ok := splitPNPMKey(key)
-			integrity, _ := pkg.Resolution["integrity"].(string)
-			tarball, _ := pkg.Resolution["tarball"].(string)
+			integrity, _ := resolution["integrity"].(string)
+			tarball, _ := resolution["tarball"].(string)
 			// Any other key, such as "repo" or "directory", takes it from
 			// elsewhere, whatever the integrity says.
-			fromRegistry := !slices.ContainsFunc(slices.Collect(maps.Keys(pkg.Resolution)), func(k string) bool {
+			fromRegistry := !slices.ContainsFunc(slices.Collect(maps.Keys(resolution)), func(k string) bool {
 				return k != "integrity" && k != "tarball"
 			})
 			if !ok || integrity == "" || !fromRegistry {
-				c.unsupported(strings.TrimSpace(key+" "+sourceAddress(pkg.Resolution)), reasonNotNPM)
+				c.unsupported(strings.TrimSpace(key+" "+sourceAddress(resolution)), reasonNotNPM)
 				continue
 			}
 			c.add(name, version, tarball, integrity, false)
@@ -108,9 +108,9 @@ func splitPNPMKey(key string) (name, version string, ok bool) {
 	return name, version, true
 }
 
-// pnpmPackages reads the "packages" of a document. The yaml package would compare
+// pnpmPackages reads the resolutions under "packages" of a document. The yaml package would compare
 // each of their keys with all others, which takes minutes for a large project.
-func pnpmPackages(document *yaml.Node) (map[string]pnpmPkgEntry, error) {
+func pnpmPackages(document *yaml.Node) (map[string]map[string]any, error) {
 	if document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
 		return nil, nil
 	}
@@ -122,21 +122,41 @@ func pnpmPackages(document *yaml.Node) (map[string]pnpmPkgEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("packages: %w", err)
 	}
-	budget := 10 * maxYAMLNodes
-	packages := make(map[string]pnpmPkgEntry, len(nodes))
+	packages := make(map[string]map[string]any, len(nodes))
 	for key, node := range nodes {
-		if err := boundYAML(node, &budget, 0); err != nil {
+		entry, err := yamlMapping(node)
+		if err != nil {
 			return nil, err
 		}
-		var entry pnpmPkgEntry
-		if err := node.Decode(&entry); err != nil {
+		values, err := yamlMapping(entry["resolution"])
+		if err != nil {
 			return nil, err
 		}
-		packages[key] = entry
+		resolution := make(map[string]any, len(values))
+		for name, value := range values {
+			if resolution[name], err = yamlValue(value); err != nil {
+				return nil, err
+			}
+		}
+		packages[key] = resolution
 	}
 	return packages, nil
 }
 
-type pnpmPkgEntry struct {
-	Resolution map[string]any `yaml:"resolution"`
+// yamlText is a value that is no text, as the file writes it.
+type yamlText string
+
+// yamlValue returns text as a string and anything else as yamlText.
+func yamlValue(node *yaml.Node) (any, error) {
+	if node.Alias != nil {
+		node = node.Alias
+	}
+	if node.Kind == yaml.ScalarNode {
+		if node.ShortTag() == "!!str" {
+			return node.Value, nil
+		}
+		return yamlText(node.Value), nil
+	}
+	written, err := yaml.Marshal(node)
+	return yamlText(strings.Join(strings.Fields(string(written)), " ")), err
 }

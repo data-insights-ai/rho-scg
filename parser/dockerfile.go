@@ -80,7 +80,7 @@ func (p *DockerfileParser) Parse(path string, content []byte) (*WorkflowFile, er
 // below, and a long value can be used on every line.
 const (
 	maxDockerStages = 200
-	maxExpanded     = 1 << 20
+	maxExpanded     = 2 << 20
 )
 
 type dockerfile struct {
@@ -91,7 +91,8 @@ type dockerfile struct {
 	stages map[string]*dockerStage
 	stage  *dockerStage // the current one
 	count  int
-	// expanded counts the bytes variables became.
+	// expanded counts the bytes read and put in for variables, also those that a
+	// modifier then left out.
 	expanded int
 }
 
@@ -310,12 +311,15 @@ func (d *dockerfile) image(image, written, step string) {
 // build without --build-arg uses. FROM sees only the arguments before the first
 // one. If not all is known, the result is the rest.
 func (d *dockerfile) expand(s string, inStage bool) (string, bool) {
+	if d.expanded > maxExpanded {
+		return "", false // refused by Parse
+	}
 	lex := dockerLex{in: s, escape: d.escape, lookup: d.global}
 	if inStage {
 		lex.lookup, lex.open = d.stage.lookup, true
 	}
 	out, _, err := lex.process(lexEnd, false, false)
-	d.expanded += len(out)
+	d.expanded += len(s) + min(lex.put, maxDockerValue)
 	return out, err == nil && !lex.unknown
 }
 

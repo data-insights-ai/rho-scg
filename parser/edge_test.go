@@ -223,7 +223,10 @@ func TestParse_CostIsBounded(t *testing.T) {
 	for i := range maxDockerStages {
 		stages += fmt.Sprintf("FROM s%d AS s%d\n", i, i+1)
 	}
-	for name, content := range map[string]string{"values": long + strings.Repeat("ADD $A /\n", 4000), "stages": stages} {
+	for name, content := range map[string]string{
+		"values": long + strings.Repeat("ADD $A /\n", 4000), "stages": stages,
+		"values left out": long + strings.Repeat("ADD ${A#x} /\n", 4000), "one line": long + "ADD" + strings.Repeat(" ${A#x}", 4000) + " /\n",
+	} {
 		if _, err := NewDockerfileParser().Parse("Dockerfile", []byte(content)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}

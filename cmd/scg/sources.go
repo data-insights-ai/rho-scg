@@ -341,7 +341,7 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 				return err
 			}
 			isDockerfile := parser.IsDockerfile(content)
-			if !isDockerfile && slices.Contains(sourceExtensions, strings.ToLower(filepath.Ext(name))) {
+			if !isDockerfile && !unread && slices.Contains(sourceExtensions, strings.ToLower(filepath.Ext(name))) {
 				return nil
 			}
 			if !isDockerfile {
