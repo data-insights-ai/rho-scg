@@ -4,18 +4,8 @@ package resolver
 import (
 	"context"
 	"time"
-)
 
-// Ecosystem identifies a dependency ecosystem.
-type Ecosystem string
-
-const (
-	EcoGitHubAction Ecosystem = "github_action"
-	EcoDocker       Ecosystem = "docker"
-	EcoPyPI         Ecosystem = "pypi"
-	EcoNPM          Ecosystem = "npm"
-	EcoGo           Ecosystem = "go"
-	EcoHelm         Ecosystem = "helm"
+	"github.com/data-insights-ai/rho-scg/api"
 )
 
 // Resolution holds the result of resolving a reference to a digest.
@@ -46,7 +36,7 @@ type Resolver interface {
 	Resolve(ctx context.Context, reference string) (*Resolution, error)
 
 	// Ecosystem returns which ecosystem this resolver handles.
-	Ecosystem() Ecosystem
+	Ecosystem() api.Ecosystem
 }
 
 // FreshnessReporter is implemented by resolvers that can say how current their

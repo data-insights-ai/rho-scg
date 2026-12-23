@@ -16,7 +16,11 @@ import (
 	"os"
 	"os/signal"
 
+	"github.com/data-insights-ai/rho-scg/internal/audit"
+	"github.com/data-insights-ai/rho-scg/internal/baseline"
 	"github.com/data-insights-ai/rho-scg/internal/config"
+	"github.com/data-insights-ai/rho-scg/internal/fault"
+	"github.com/data-insights-ai/rho-scg/internal/report"
 )
 
 var version = "dev"
@@ -123,13 +127,13 @@ func runInit(ctx context.Context, command string, args []string) error {
 	logger := makeLogger(*verbose)
 	resolvers := buildResolvers()
 
-	return finish(*jsonOut, &JSONResult{Command: command}, func() error {
-		err := classifyDeadline(ctx, doInit(ctx, logger, *rootFlag, *workflowDir, *lockfile, resolvers, newPlatformSigner()), limit)
+	return finish(*jsonOut, &report.Document{Command: command}, func() error {
+		err := classifyDeadline(ctx, doInit(ctx, logger, *rootFlag, *workflowDir, *lockfile, resolvers, baseline.PlatformSigner{Client: newClient()}), limit)
 		if err == nil && *watch {
 			err = watchAfterWrite(ctx, *lockfile, *repoFlag)
 		}
 		return err
-	}, func(*JSONResult) string { return "error" })
+	}, func(*report.Document) string { return "error" })
 }
 
 func runCheck(ctx context.Context, args []string) error {
@@ -156,15 +160,15 @@ func runCheck(ctx context.Context, args []string) error {
 	logger := makeLogger(*verbose)
 
 	var outcome checkOutcome
-	return finish(*jsonOut, &JSONResult{Command: "check"}, func() (err error) {
+	return finish(*jsonOut, &report.Document{Command: "check"}, func() (err error) {
 		outcome, err = doCheckDetailed(ctx, logger, *rootFlag, *workflowDir, *lockfile, *sarif)
 		return classifyDeadline(ctx, err, limit)
-	}, func(result *JSONResult) string {
-		result.Summary = &JSONSummary{Total: outcome.Total, Verified: outcome.Verified, Drifted: len(outcome.Results), Unverified: len(outcome.Warnings)}
-		result.Drift = jsonDrift(outcome.Results)
+	}, func(result *report.Document) string {
+		result.Summary = &report.Summary{Total: outcome.Total, Verified: outcome.Verified, Drifted: len(outcome.Results), Unverified: len(outcome.Warnings)}
+		result.Drift = report.DriftEntries(outcome.Results)
 		result.Unverified = outcome.Warnings
-		result.Changes = jsonChanges(outcome.Selection)
-		result.NotCovered = jsonNotCovered(outcome.NotCovered)
+		result.Changes = report.ChangeEntries(outcome.Selection)
+		result.NotCovered = report.GapEntries(outcome.NotCovered)
 		switch {
 		case len(outcome.Results) > 0:
 			return "drift_detected"
@@ -189,19 +193,19 @@ func runScope(ctx context.Context, args []string) error {
 	}
 
 	if *stepName == "" {
-		return usage("--step is required")
+		return fault.Usagef("--step is required")
 	}
 
 	logger := makeLogger(*verbose)
 
 	var outcome scopeOutcome
-	return finish(*jsonOut, &JSONResult{Command: "scope"}, func() (err error) {
+	return finish(*jsonOut, &report.Document{Command: "scope"}, func() (err error) {
 		outcome, err = doScopeDetailed(ctx, logger, *workflowDir, *jobName, *stepName, *sanitize)
 		return err
-	}, func(result *JSONResult) string {
+	}, func(result *report.Document) string {
 		result.Tool, result.ProfileSource = outcome.Tool, outcome.Source
 		for _, v := range outcome.Violations {
-			result.Violations = append(result.Violations, JSONViolation{Step: *stepName, Secret: v.Secret, Pattern: v.Pattern, Reason: v.Reason, Tool: outcome.Tool})
+			result.Violations = append(result.Violations, report.SecretViolation{Step: *stepName, Secret: v.Secret, Pattern: v.Pattern, Reason: v.Reason, Tool: outcome.Tool})
 		}
 		return "violations_found"
 	})
@@ -229,18 +233,18 @@ func runAudit(ctx context.Context, args []string) error {
 	logger := makeLogger(*verbose)
 	resolvers := buildResolvers()
 
-	var outcome auditOutcome
-	return finish(*jsonOut, &JSONResult{Command: "audit"}, func() (err error) {
+	var outcome audit.Outcome
+	return finish(*jsonOut, &report.Document{Command: "audit"}, func() (err error) {
 		outcome, err = doAuditDetailed(ctx, logger, *workflowDir, *lockfile, resolvers)
 		return classifyDeadline(ctx, err, limit)
-	}, func(result *JSONResult) string {
-		result.AuditDrift = jsonDrift(outcome.Drift)
+	}, func(result *report.Document) string {
+		result.AuditDrift = report.DriftEntries(outcome.Drift)
 		result.Unverified = outcome.Unverified
 		result.Skipped = outcome.Skipped
-		result.Changes = jsonChanges(outcome.Selection)
-		result.NotCovered = jsonNotCovered(outcome.NotCovered)
+		result.Changes = report.ChangeEntries(outcome.Selection)
+		result.NotCovered = report.GapEntries(outcome.NotCovered)
 		for _, v := range outcome.Violations {
-			result.AuditViolations = append(result.AuditViolations, JSONViolation{Step: v.StepName, Secret: v.Secret, Pattern: v.Pattern, Reason: v.Reason})
+			result.AuditViolations = append(result.AuditViolations, report.SecretViolation{Step: v.StepName, Secret: v.Secret, Pattern: v.Pattern, Reason: v.Reason})
 		}
 		return "issues_found"
 	})

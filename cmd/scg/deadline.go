@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/data-insights-ai/rho-scg/internal/fault"
 )
 
 // DefaultCommandTimeout bounds how long a network-bound command may run.
@@ -40,7 +42,7 @@ func classifyDeadline(ctx context.Context, err error, timeout time.Duration) err
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) && !errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return operational(
+	return fault.Operationalf(
 		"timed out after %s: the SCG platform did not respond in time. "+
 			"Nothing was detected about your dependencies. Retry, or raise --timeout",
 		timeout)
@@ -53,10 +55,10 @@ func parseTimeout(raw string) (time.Duration, error) {
 	}
 	d, err := time.ParseDuration(raw)
 	if err != nil {
-		return 0, usage("invalid --timeout %q: %w", raw, err)
+		return 0, fault.Usagef("invalid --timeout %q: %w", raw, err)
 	}
 	if d < 0 {
-		return 0, usage("invalid --timeout %q: must not be negative (use 0 to disable)", raw)
+		return 0, fault.Usagef("invalid --timeout %q: must not be negative (use 0 to disable)", raw)
 	}
 	return d, nil
 }

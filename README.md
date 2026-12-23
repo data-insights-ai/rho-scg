@@ -406,12 +406,12 @@ says so when it finds no lock file.
 The CLI queries the SCG Platform (`scg.data-insights.ai`) for all dependency resolution and security profile lookups. No local resolution, no registry credentials, no fallback. If the platform is unreachable, the check fails — this is by design.
 
 ```bash
-# Works out of the box (20 req/hr anonymous)
+# Works out of the box (15 requests an hour without a key)
 scg check
 
 # Higher rate limits with an API key
 export SCG_API_KEY=scg_live_xxx
-scg check  # your organization's limit: 100/hr Free, 5,000/hr Pro, 50,000/hr Enterprise, shared by all its keys
+scg check  # per seat and hour: 100 on Free, 5,000 on Pro, 50,000 on Enterprise
 ```
 
 ---
@@ -420,11 +420,11 @@ scg check  # your organization's limit: 100/hr Free, 5,000/hr Pro, 50,000/hr Ent
 
 | Document | Contents |
 |---|---|
-| [Architecture](doc/architecture.md) | Platform-first design, data flow, package structure |
-| [Security Model](doc/security-model.md) | Threat model, trust boundaries, input validation |
-| [OIDC Signing](doc/oidc-signing.md) | Keyless signing with CI OIDC tokens |
-| [Getting Started](doc/getting-started.md) | Installation, first run, CI integration |
-| [Lockfile Spec](doc/lockfile-spec.md) | `scg.lock` format, fields, signing |
+| [Architecture](docs/architecture.md) | Platform-first design, data flow, package structure |
+| [Security Model](docs/security-model.md) | Threat model, trust boundaries, input validation |
+| [Signing](docs/signing.md) | How the platform signs, and what that proves |
+| [Getting Started](docs/getting-started.md) | Installation, first run, CI integration |
+| [Lockfile Spec](docs/lockfile-spec.md) | `scg.lock` format, fields, signing |
 | [SKILL.md](SKILL.md) | Agent/tool integration interface |
 
 ## Development
@@ -448,7 +448,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Priority areas: ecosystem parsers, CI pl
 - **Signing:** ed25519 + OIDC keyless (planned)
 - **Dependencies:** minimal tree, audited with `govulncheck`
 
-See [doc/security-model.md](doc/security-model.md).
+See [docs/security-model.md](docs/security-model.md).
 
 ## License
 

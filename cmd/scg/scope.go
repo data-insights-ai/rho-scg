@@ -3,14 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 
-	"github.com/data-insights-ai/rho-scg/internal/config"
-	"github.com/data-insights-ai/rho-scg/parser"
-	"github.com/data-insights-ai/rho-scg/platform"
-	"github.com/data-insights-ai/rho-scg/scoper"
+	"github.com/data-insights-ai/rho-scg/internal/fault"
+	"github.com/data-insights-ai/rho-scg/internal/project"
+	"github.com/data-insights-ai/rho-scg/internal/report"
+	"github.com/data-insights-ai/rho-scg/internal/scope"
 )
 
 // doScope audits a step's secret access against its tool's security profile.
@@ -25,39 +24,38 @@ func doScope(ctx context.Context, logger *slog.Logger, workflowDir, jobName, ste
 type scopeOutcome struct {
 	Tool       string
 	Source     string
-	Violations []secretMatch
+	Violations []scope.Match
 }
 
 func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, jobName, stepName string, sanitize bool) (scopeOutcome, error) {
 	var out scopeOutcome
 	// 1. Discover and parse workflows to find the step and its tool.
-	workflows, err := readWorkflows(workflowDir)
+	workflows, err := project.ReadWorkflows(workflowDir)
 	if err != nil {
 		return out, err
 	}
 
-	stepTool, err := findStep(workflows, jobName, stepName)
+	stepTool, err := scope.FindStep(workflows, jobName, stepName)
 	if err != nil {
 		return out, err
 	}
 
 	// 2. Fetch security profile from the platform.
-	cfg := config.Load()
-	client := platform.NewClient(cfg.PlatformBaseURL, cfg.PlatformAPIKey)
+	client := newClient()
 
-	baseRef := extractBaseRef(stepTool.Reference)
+	baseRef := scope.BaseRef(stepTool.Reference)
 	profile, err := client.FetchProfile(ctx, stepTool.Ecosystem, baseRef)
 	if err != nil {
-		return out, operational("fetch profile for %s: %w", baseRef, err)
+		return out, fault.Operationalf("fetch profile for %s: %w", baseRef, err)
 	}
 
 	// 3. Scan environment for secrets.
-	envSecrets := scoper.ScanEnv()
+	envSecrets := scope.ScanEnv()
 
 	// 4. Match secrets against forbidden patterns.
-	violations, err := forbiddenSecrets(profile, envSecrets)
+	violations, err := scope.Forbidden(profile, envSecrets)
 	if err != nil {
-		return out, operational("profile for %s: %w", stepTool.Reference, err)
+		return out, fault.Operationalf("profile for %s: %w", stepTool.Reference, err)
 	}
 
 	// 5. --sanitize clears the variables in this process and nowhere else.
@@ -72,14 +70,14 @@ func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, jobN
 	if sanitize && len(violations) > 0 {
 		for _, v := range violations {
 			if err := os.Unsetenv(v.Secret); err != nil {
-				return out, operational("could not unset %s: %w", v.Secret, err)
+				return out, fault.Operationalf("could not unset %s: %w", v.Secret, err)
 			}
 			logger.Info("cleared forbidden secret in this process", "secret", v.Secret, "reason", v.Reason)
 		}
 	}
 
 	// 6. Print results.
-	printScopeOutput(os.Stdout, stepName, stepTool, profile, violations, sanitize)
+	report.Scope(os.Stdout, stepName, stepTool, profile, violations, sanitize)
 
 	out = scopeOutcome{Tool: stepTool.Reference, Source: profile.Source, Violations: violations}
 	if len(violations) > 0 {
@@ -87,51 +85,4 @@ func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, jobN
 	}
 
 	return out, nil
-}
-
-// findStep returns the tool of the named step. Two jobs may each have a step of
-// that name: checking either of two different tools would be a guess.
-func findStep(workflows []*parser.WorkflowFile, jobName, stepName string) (*parser.ToolRef, error) {
-	var found *parser.ToolRef
-	for _, wf := range workflows {
-		for i, t := range wf.Tools {
-			if t.StepName != stepName || jobName != "" && t.JobName != jobName {
-				continue
-			}
-			if found != nil && found.Reference != t.Reference {
-				return nil, usage("step %q uses %s in job %q and %s in job %q; name the job with --job",
-					stepName, found.Reference, found.JobName, t.Reference, t.JobName)
-			}
-			found = &wf.Tools[i]
-		}
-	}
-	if found == nil {
-		return nil, usage("step %q not found or has no tool reference", stepName)
-	}
-	return found, nil
-}
-
-func printScopeOutput(w io.Writer, stepName string, tool *parser.ToolRef, profile *platform.ProfileResponse, violations []secretMatch, sanitized bool) {
-	outf(w, "\n  Step: %s\n", bold(stepName))
-	outf(w, "  Tool: %s\n", cyan(tool.Reference))
-	outf(w, "  Risk: tier %d\n", profile.RiskTier)
-
-	if len(violations) == 0 {
-		printSuccess(w, "No forbidden secrets exposed")
-		outln(w)
-		return
-	}
-
-	printFailure(w, "%d secret violation(s) found", len(violations))
-	outln(w)
-	for _, v := range violations {
-		outf(w, "    %s %s\n", red("EXPOSED:"), bold(v.Secret))
-		outf(w, "      Pattern: %s\n", dim(v.Pattern))
-		outf(w, "      Reason:  %s\n\n", v.Reason)
-	}
-	if sanitized {
-		outf(w, "    %s\n", dim("--sanitize cleared these variables inside scg only."))
-		outf(w, "    %s\n\n", dim("The next command is a separate process and still sees them; stop the job on this exit status instead."))
-	}
-	outf(w, "    %s\n\n", dim("Restrict these credentials in the step that runs the tool; scg reports exposure, it does not isolate it."))
 }

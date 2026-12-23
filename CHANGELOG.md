@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Nothing changes for users of the command line.
+
+### Changed
+
+- **Breaking for importers:** the new package `api` holds the ecosystem names and
+  the types the platform sends; `resolver.Ecosystem` and its constants moved
+  there, and `EcoGo` is `go_module`, the name the platform uses.
+- **Breaking for importers:** `platform` and `scoper` are internal now, and
+  `manifest.DriftResult` and `Severity` are gone.
+
 ## [0.7.1] - 2026-12-23
 
 ### Fixed

@@ -1,0 +1,187 @@
+package project
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/data-insights-ai/rho-scg/internal/testutil"
+)
+
+func TestDiscoverWorkflows(t *testing.T) {
+	paths, err := discoverWorkflows(testutil.TestdataDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) == 0 {
+		t.Fatal("expected at least one workflow file")
+	}
+	for _, p := range paths {
+		// A discovered path must actually resolve to a readable file — that is
+		// the property callers depend on, and it holds whether the scan root
+		// was given as an absolute or a relative path.
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("discovered path %q is not readable: %v", p, err)
+		}
+		ext := filepath.Ext(p)
+		if ext != ".yml" && ext != ".yaml" {
+			t.Errorf("unexpected extension: %s", p)
+		}
+	}
+}
+
+// A project without CI configuration has no workflow directory. That is
+// "no workflows", not a failure: the local npm, Python or container project
+// is exactly the case SCG has to serve first.
+func TestDiscoverWorkflows_MissingDirIsNoWorkflows(t *testing.T) {
+	paths, err := discoverWorkflows(filepath.Join(t.TempDir(), "nowhere"))
+	if err != nil || len(paths) != 0 {
+		t.Fatalf("missing directory = %v, %v; want no workflows and no error", paths, err)
+	}
+
+	empty := t.TempDir()
+	paths, err = discoverWorkflows(empty)
+	if err != nil || len(paths) != 0 {
+		t.Fatalf("empty directory = %v, %v; want no workflows and no error", paths, err)
+	}
+
+	// A path that exists but is not a directory is still a misconfiguration.
+	file := filepath.Join(t.TempDir(), "workflows")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := discoverWorkflows(file); err == nil {
+		t.Fatal("a file named as the workflow directory should be reported")
+	}
+}
+
+func TestDiscoverProjectFiles(t *testing.T) {
+	dir := t.TempDir()
+	// Create lockfiles.
+	for _, name := range []string{"package-lock.json", "requirements.txt", "Dockerfile"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Create a non-lockfile that should be ignored.
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hi"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	paths, _, err := discoverProjectFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 3 {
+		t.Fatalf("expected 3 lockfiles, got %d: %v", len(paths), paths)
+	}
+}
+
+func TestDiscoverProjectFiles_Empty(t *testing.T) {
+	dir := t.TempDir()
+	paths, _, err := discoverProjectFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 0 {
+		t.Errorf("expected 0 lockfiles, got %d", len(paths))
+	}
+}
+
+func TestDiscoverProjectFiles_NonexistentDir(t *testing.T) {
+	paths, _, err := discoverProjectFiles("/nonexistent/path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 0 {
+		t.Errorf("expected 0 lockfiles for missing dir, got %d", len(paths))
+	}
+}
+
+func TestParseProjectFiles(t *testing.T) {
+	dir := t.TempDir()
+
+	// Create a package-lock.json.
+	npmContent := []byte(`{"lockfileVersion":3,"packages":{"":{"name":"app"},"node_modules/express":{"version":"4.21.0"}}}`)
+	if err := os.WriteFile(filepath.Join(dir, "package-lock.json"), npmContent, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a requirements.txt.
+	pypiContent := []byte("requests==2.31.0\n")
+	if err := os.WriteFile(filepath.Join(dir, "requirements.txt"), pypiContent, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	paths := []string{
+		filepath.Join(dir, "package-lock.json"),
+		filepath.Join(dir, "requirements.txt"),
+	}
+
+	results, err := parseProjectFiles(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(results) != 2 {
+		t.Fatalf("expected 2 results, got %d", len(results))
+	}
+
+	types := make(map[string]bool)
+	for _, r := range results {
+		types[r.Type] = true
+	}
+	if !types["npm"] {
+		t.Error("expected npm parse result")
+	}
+	if !types["pypi"] {
+		t.Error("expected pypi parse result")
+	}
+}
+
+// The project root is the working directory unless the conventional
+// .github/workflows layout names a repository root, or -root says otherwise.
+func TestResolveProjectRoot(t *testing.T) {
+	cases := []struct{ root, workflows, want string }{
+		{"", ".github/workflows", "."},
+		{"", "/srv/app/.github/workflows", "/srv/app"},
+		{"", "ci/pipelines", "."},
+		{"/explicit", "/srv/app/.github/workflows", "/explicit"},
+	}
+	for _, c := range cases {
+		if got := Root(c.root, c.workflows); got != c.want {
+			t.Errorf("resolveProjectRoot(%q, %q) = %q, want %q", c.root, c.workflows, got, c.want)
+		}
+	}
+}
+
+// declaredDependencies reads the same inputs scg init records, so the two
+// sets are comparable. A project that cannot be read from here yields
+// nothing, which the caller reports as unchecked rather than as removals.
+func TestDeclaredDependencies(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "requirements.txt"), []byte("httpx==0.28.1\nboto3>=1.34.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	declared, err := Read(root, filepath.Join(root, ".github", "workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refs []string
+	for _, wf := range declared {
+		for _, tool := range wf.Tools {
+			refs = append(refs, tool.Reference)
+		}
+	}
+	if len(refs) != 1 || refs[0] != "httpx@0.28.1" {
+		t.Fatalf("refs = %v, want only the pinned requirement", refs)
+	}
+
+	empty, err := Read(t.TempDir(), filepath.Join(t.TempDir(), ".github", "workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("an empty project declared %d files", len(empty))
+	}
+}

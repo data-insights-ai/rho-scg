@@ -5,8 +5,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/data-insights-ai/rho-scg/internal/config"
-	"github.com/data-insights-ai/rho-scg/platform"
+	"github.com/data-insights-ai/rho-scg/api"
+	"github.com/data-insights-ai/rho-scg/internal/report"
 )
 
 type intelOptions struct {
@@ -21,8 +21,7 @@ type intelOptions struct {
 // organization's watched tools with --watched, its private feed with
 // --private (as JSON, text or a STIX bundle).
 func doIntel(ctx context.Context, o intelOptions) error {
-	cfg := config.Load()
-	client := platform.NewClient(cfg.PlatformBaseURL, cfg.PlatformAPIKey)
+	client := newClient()
 
 	switch {
 	case o.private && o.stix:
@@ -30,7 +29,7 @@ func doIntel(ctx context.Context, o intelOptions) error {
 		if err != nil {
 			return err
 		}
-		outln(os.Stdout, string(raw))
+		report.Println(os.Stdout, string(raw))
 		return nil
 	case o.private:
 		events, err := client.PrivateIntel(ctx, o.limit)
@@ -38,10 +37,10 @@ func doIntel(ctx context.Context, o intelOptions) error {
 			return err
 		}
 		if o.jsonOut {
-			return writeJSONValue(events)
+			return report.WriteJSON(events)
 		}
 		if len(events) == 0 {
-			outln(os.Stdout, "No events in your private feed.")
+			report.Println(os.Stdout, "No events in your private feed.")
 			return nil
 		}
 		for _, e := range events {
@@ -49,13 +48,13 @@ func doIntel(ctx context.Context, o intelOptions) error {
 			if len(e.Repos) > 0 {
 				repos = "  [" + strings.Join(e.Repos, ", ") + "]"
 			}
-			outf(os.Stdout, "%s  [%-8s] %-14s %s — %s%s\n",
+			report.Printf(os.Stdout, "%s  [%-8s] %-14s %s — %s%s\n",
 				e.Timestamp.UTC().Format("2006-01-02T15:04:05Z"), e.Severity, e.Type, e.Tool, e.Summary, repos)
 		}
 		return nil
 	}
 
-	var events []platform.IntelEvent
+	var events []api.IntelEvent
 	var err error
 	if o.watched {
 		events, err = client.WatchedIntel(ctx, o.limit)
@@ -66,14 +65,14 @@ func doIntel(ctx context.Context, o intelOptions) error {
 		return err
 	}
 	if o.jsonOut {
-		return writeJSONValue(events)
+		return report.WriteJSON(events)
 	}
 	if len(events) == 0 {
-		outln(os.Stdout, "No recent intel events.")
+		report.Println(os.Stdout, "No recent intel events.")
 		return nil
 	}
 	for _, e := range events {
-		outf(os.Stdout, "%s  [%-8s] %-12s %s — %s\n",
+		report.Printf(os.Stdout, "%s  [%-8s] %-12s %s — %s\n",
 			e.Timestamp.UTC().Format("2006-01-02T15:04:05Z"),
 			e.Severity, e.Type, e.Tool, e.Summary)
 	}

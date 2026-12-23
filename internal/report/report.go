@@ -1,0 +1,193 @@
+// Package report writes results for people, as JSON and as SARIF.
+package report
+
+import (
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/data-insights-ai/rho-scg/api"
+	"github.com/data-insights-ai/rho-scg/internal/audit"
+	"github.com/data-insights-ai/rho-scg/internal/baseline"
+	"github.com/data-insights-ai/rho-scg/internal/lookup"
+	"github.com/data-insights-ai/rho-scg/internal/scope"
+	"github.com/data-insights-ai/rho-scg/internal/selection"
+	"github.com/data-insights-ai/rho-scg/parser"
+	"github.com/data-insights-ai/rho-scg/resolver"
+)
+
+func Audit(
+	w *os.File,
+	workflows []*parser.WorkflowFile,
+	out audit.Outcome,
+	issues int,
+) {
+	Printf(w, "\n  %s\n\n", Bold("SCG Audit Report"))
+
+	totalSteps := 0
+	for _, wf := range workflows {
+		totalSteps += len(wf.Steps)
+	}
+	Printf(w, "  Pipelines: %d\n", len(workflows))
+	Printf(w, "  Steps:     %d\n", totalSteps)
+	Printf(w, "  Tools:     %d\n\n", len(baseline.Tools(workflows)))
+
+	Printf(w, "  %s\n", Bold("Dependency Integrity"))
+	switch {
+	case out.LockedEntries == 0:
+		Warning(w, "No signed baseline was compared.")
+	case len(out.Drift) == 0:
+		Success(w, "No drift detected in %d baseline entries.", out.LockedEntries)
+	default:
+		for _, d := range out.Drift {
+			Failure(w, "CRITICAL: %s", d.Reference)
+			Printf(w, "      Locked: %s\n", Dim(d.LockedHash))
+			Printf(w, "      Live:   %s\n", Dim(d.LiveHash))
+		}
+	}
+	Println(w)
+
+	Printf(w, "  %s\n", Bold("Secret Exposure"))
+	if len(out.Violations) == 0 {
+		Success(w, "No secret violations found.")
+	} else {
+		for _, v := range out.Violations {
+			Failure(w, "Step %q: %s — %s", v.StepName, v.Secret, v.Reason)
+		}
+	}
+	Println(w)
+
+	if len(out.Skipped) > 0 {
+		Printf(w, "  %s\n", Bold("Not checked"))
+		for _, s := range out.Skipped {
+			Warning(w, "%s", s)
+		}
+		Println(w)
+	}
+
+	switch {
+	case issues > 0:
+		Printf(w, "  Result: %s (%d issue(s))\n\n", Red(Bold("FAIL")), issues)
+	case len(out.Skipped) > 0:
+		// Never PASS on an audit that did not complete: a clean report the
+		// reader cannot distinguish from an unchecked one is the failure
+		// mode this command exists to avoid.
+		Printf(w, "  Result: %s (%d check(s) not completed)\n\n", Bold("INCOMPLETE"), len(out.Skipped))
+	default:
+		Printf(w, "  Result: %s (%d baseline entries compared)\n\n", green(Bold("PASS")), out.LockedEntries)
+	}
+}
+
+// Selection reports dependencies the project declares that the
+// baseline never recorded, and recorded entries the project dropped.
+func Selection(w *os.File, changes []selection.Change) {
+	Printf(w, "\n  %s\n\n", Red(Bold("DEPENDENCIES OUTSIDE THE REVIEWED BASELINE")))
+	for _, c := range changes {
+		switch c.Kind {
+		case "added", "uncovered", "altered":
+			if c.Kind == "altered" {
+				Failure(w, "another file than published: %s (%s)", c.Reference, c.Ecosystem)
+			} else {
+				Failure(w, "not in the baseline: %s (%s)", c.Reference, c.Ecosystem)
+			}
+			if c.Reason != "" {
+				Printf(w, "      Reason: %s\n", Dim(c.Reason))
+			}
+			if c.Where != "" {
+				Printf(w, "      Declared in: %s\n", Dim(c.Where))
+			}
+		default:
+			Warning(w, "no longer declared: %s (%s)", c.Reference, c.Ecosystem)
+		}
+	}
+	Printf(w, "\n  %s\n\n", Dim("Review the change, then record it deliberately with 'scg update'."))
+}
+
+func Recorded(w io.Writer, workflows []*parser.WorkflowFile, resolved map[lookup.Ref]*resolver.Resolution, lockfilePath string) {
+	Printf(w, "\n  Resolving digests:\n")
+	for _, u := range slices.SortedFunc(maps.Keys(resolved), lookup.Compare) {
+		res := resolved[u]
+		Success(w, "%-40s %s", u.Reference, Dim(res.Algorithm+":"+res.Hash[:min(len(res.Hash), 16)]))
+	}
+
+	Printf(w, "\n  Written: %s (%d entries, signed)\n", Bold(lockfilePath), len(resolved))
+
+	// What the baseline does not cover is part of the baseline's meaning.
+	NotCovered(w, workflows)
+	if note := pythonCoverageNote(workflows); note != "" {
+		Printf(w, "%s", note)
+	}
+	Println(w)
+}
+
+// NotCovered lists the dependencies nothing is checked for.
+func NotCovered(w io.Writer, workflows []*parser.WorkflowFile) {
+	var unsupported []parser.UnsupportedRef
+	for _, wf := range workflows {
+		unsupported = append(unsupported, wf.Unsupported...)
+	}
+	if len(unsupported) == 0 {
+		return
+	}
+	Printf(w, "\n  Not covered (%d), so never checked:\n", len(unsupported))
+	for _, u := range unsupported {
+		Warning(w, "%-40s %s", u.Raw, Dim(u.Reason))
+	}
+}
+
+// pythonCoverageNote warns a project whose only Python input is a
+// requirements file. That file names what somebody asked for, not what pip
+// installed: four requirements can become two hundred packages in the
+// environment, and the baseline covers the four. Saying nothing would let
+// a user believe their Python dependencies are checked when almost none of
+// them are. A lock file is the fix, and it is one command away.
+func pythonCoverageNote(workflows []*parser.WorkflowFile) string {
+	requirements, locked := 0, false
+	for _, wf := range workflows {
+		switch filepath.Base(wf.Path) {
+		case "poetry.lock", "uv.lock", "Pipfile.lock":
+			locked = true
+		default:
+			if strings.HasPrefix(filepath.Base(wf.Path), "requirements") {
+				requirements += len(wf.Tools)
+			}
+		}
+	}
+	if locked || requirements == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n  Python coverage: this baseline records the %d requirement(s) you pinned,\n"+
+		"  not the packages pip installs underneath them. Those are usually the\n"+
+		"  larger number and are not checked. Produce a lock file and rerun scg init:\n"+
+		"    uv lock            (or)    pip-compile requirements.in\n"+
+		"    poetry lock        (or)    pipenv lock\n", requirements)
+}
+
+func Scope(w io.Writer, stepName string, tool *parser.ToolRef, profile *api.ProfileResponse, violations []scope.Match, sanitized bool) {
+	Printf(w, "\n  Step: %s\n", Bold(stepName))
+	Printf(w, "  Tool: %s\n", cyan(tool.Reference))
+	Printf(w, "  Risk: tier %d\n", profile.RiskTier)
+
+	if len(violations) == 0 {
+		Success(w, "No forbidden secrets exposed")
+		Println(w)
+		return
+	}
+
+	Failure(w, "%d secret violation(s) found", len(violations))
+	Println(w)
+	for _, v := range violations {
+		Printf(w, "    %s %s\n", Red("EXPOSED:"), Bold(v.Secret))
+		Printf(w, "      Pattern: %s\n", Dim(v.Pattern))
+		Printf(w, "      Reason:  %s\n\n", v.Reason)
+	}
+	if sanitized {
+		Printf(w, "    %s\n", Dim("--sanitize cleared these variables inside scg only."))
+		Printf(w, "    %s\n\n", Dim("The next command is a separate process and still sees them; stop the job on this exit status instead."))
+	}
+	Printf(w, "    %s\n\n", Dim("Restrict these credentials in the step that runs the tool; scg reports exposure, it does not isolate it."))
+}

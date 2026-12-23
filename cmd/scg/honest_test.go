@@ -15,21 +15,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/data-insights-ai/rho-scg/internal/platform"
+	"github.com/data-insights-ai/rho-scg/internal/project"
+	"github.com/data-insights-ai/rho-scg/internal/report"
+	"github.com/data-insights-ai/rho-scg/internal/scope"
+	"github.com/data-insights-ai/rho-scg/internal/testutil"
 	"github.com/data-insights-ai/rho-scg/manifest"
-	"github.com/data-insights-ai/rho-scg/platform"
 )
 
 // project writes files into a new root and records its baseline against a
 // platform that answers hash for everything.
-type project struct {
+type testProject struct {
 	root, lock, workflows string
 	hash                  string
 	private               string // a name the platform does not know
 }
 
-func newProject(t *testing.T, files map[string]string) *project {
+func newProject(t *testing.T, files map[string]string) *testProject {
 	t.Helper()
-	p := &project{root: t.TempDir(), hash: "sha512-good"}
+	p := &testProject{root: t.TempDir(), hash: "sha512-good"}
 	p.lock = filepath.Join(p.root, "scg.lock")
 	p.workflows = filepath.Join(p.root, ".github", "workflows")
 	for name, content := range files {
@@ -49,13 +53,13 @@ func newProject(t *testing.T, files map[string]string) *project {
 	t.Cleanup(srv.Close)
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)
 	t.Setenv("SCG_CONFIG_DIR", t.TempDir())
-	if err := doInit(t.Context(), slog.New(slog.DiscardHandler), p.root, p.workflows, p.lock, buildResolvers(), testSigner(t)); err != nil {
+	if err := doInit(t.Context(), slog.New(slog.DiscardHandler), p.root, p.workflows, p.lock, buildResolvers(), testutil.Signer(t)); err != nil {
 		t.Fatal(err)
 	}
 	return p
 }
 
-func (p *project) write(t *testing.T, name, content string) {
+func (p *testProject) write(t *testing.T, name, content string) {
 	t.Helper()
 	path := filepath.Join(p.root, name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -66,7 +70,7 @@ func (p *project) write(t *testing.T, name, content string) {
 	}
 }
 
-func (p *project) check(t *testing.T) (checkOutcome, int) {
+func (p *testProject) check(t *testing.T) (checkOutcome, int) {
 	t.Helper()
 	out, err := doCheckDetailed(context.Background(), slog.New(slog.DiscardHandler), p.root, p.workflows, p.lock, "")
 	return out, exitCodeFor(err)
@@ -128,25 +132,6 @@ func TestCheck_FindingBeforeOutage(t *testing.T) {
 	}
 }
 
-// A version 1 baseline does not know what it left out: that is a warning, not a
-// finding in every project on the day of the upgrade.
-func TestCompareSelection_OldBaseline(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "requirements.txt"), []byte("boto3>=1.34\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	declared, err := readProject(root, filepath.Join(root, "none"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := compareSelection(declared, &manifest.Lockfile{Version: 1}); len(got) != 0 {
-		t.Errorf("version 1: %+v", got)
-	}
-	if got := compareSelection(declared, &manifest.Lockfile{Version: 2}); len(got) != 1 {
-		t.Errorf("version 2: %+v", got)
-	}
-}
-
 // npm and PyPI may both have a name at one version. Each keeps its own digest.
 func TestInit_SameReferenceInTwoEcosystems(t *testing.T) {
 	root := t.TempDir()
@@ -164,7 +149,7 @@ func TestInit_SameReferenceInTwoEcosystems(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)
 	lock := filepath.Join(root, "scg.lock")
-	if err := doInit(t.Context(), slog.New(slog.DiscardHandler), root, filepath.Join(root, "none"), lock, buildResolvers(), testSigner(t)); err != nil {
+	if err := doInit(t.Context(), slog.New(slog.DiscardHandler), root, filepath.Join(root, "none"), lock, buildResolvers(), testutil.Signer(t)); err != nil {
 		t.Fatal(err)
 	}
 	lf, err := manifest.ReadLockfile(lock)
@@ -213,7 +198,7 @@ func TestCheckJSON_NamesChangesAndWhatIsNotCovered(t *testing.T) {
 	_ = w.Close()
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
-	var res JSONResult
+	var res report.Document
 	if err := json.Unmarshal(buf.Bytes(), &res); err != nil {
 		t.Fatalf("%v in %s", err, buf.String())
 	}
@@ -229,14 +214,14 @@ func TestFindStep(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "ci.yml"), []byte("jobs: {a: {steps: [{name: s, uses: o/one@v1}]}, b: {steps: [{name: s, uses: o/two@v1}]}}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	workflows, err := readProject(root, root)
+	workflows, err := project.Read(root, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := findStep(workflows, "", "s"); exitCodeFor(err) != ExitUsage {
+	if _, err := scope.FindStep(workflows, "", "s"); exitCodeFor(err) != ExitUsage {
 		t.Errorf("ambiguous step: %v", err)
 	}
-	if tool, err := findStep(workflows, "b", "s"); err != nil || tool.Reference != "o/two@v1" {
+	if tool, err := scope.FindStep(workflows, "b", "s"); err != nil || tool.Reference != "o/two@v1" {
 		t.Errorf("job b: %+v, %v", tool, err)
 	}
 }

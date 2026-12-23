@@ -10,8 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/data-insights-ai/rho-scg/internal/platform"
+	"github.com/data-insights-ai/rho-scg/internal/testutil"
 	"github.com/data-insights-ai/rho-scg/manifest"
-	"github.com/data-insights-ai/rho-scg/platform"
 )
 
 // watch uploads the signed lockfile with the repository, refuses an
@@ -22,8 +23,8 @@ func TestWatchUploadsTheLockfile(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "scg.lock")
-	signer := testSigner(t)
-	lf := lockfileWith(manifest.ToolEntry{Ecosystem: "github_action", Reference: "actions/checkout@v4", Hash: "abc", Algorithm: "sha1"})
+	signer := testutil.Signer(t)
+	lf := testutil.Lockfile(manifest.ToolEntry{Ecosystem: "github_action", Reference: "actions/checkout@v4", Hash: "abc", Algorithm: "sha1"})
 	if err := signer.SignLockfile(context.Background(), lf); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func TestWatchUploadsTheLockfile(t *testing.T) {
 	}
 	// Unsigned lockfile: refused.
 	unsigned := filepath.Join(dir, "unsigned.lock")
-	if err := manifest.WriteLockfile(unsigned, lockfileWith(manifest.ToolEntry{Ecosystem: "npm", Reference: "x@1", Hash: "h", Algorithm: "sha256"})); err != nil {
+	if err := manifest.WriteLockfile(unsigned, testutil.Lockfile(manifest.ToolEntry{Ecosystem: "npm", Reference: "x@1", Hash: "h", Algorithm: "sha256"})); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := doWatch(context.Background(), client, unsigned, "github.com/acme/app"); err == nil || !strings.Contains(err.Error(), "not signed") {
@@ -126,8 +127,8 @@ func fakePlatform(t *testing.T, key string) (*httptest.Server, *[]string) {
 func signedLockfile(t *testing.T, dir string) string {
 	t.Helper()
 	path := filepath.Join(dir, "scg.lock")
-	lf := lockfileWith(manifest.ToolEntry{Ecosystem: "github_action", Reference: "actions/checkout@v4", Hash: "abc", Algorithm: "sha1"})
-	if err := testSigner(t).SignLockfile(context.Background(), lf); err != nil {
+	lf := testutil.Lockfile(manifest.ToolEntry{Ecosystem: "github_action", Reference: "actions/checkout@v4", Hash: "abc", Algorithm: "sha1"})
+	if err := testutil.Signer(t).SignLockfile(context.Background(), lf); err != nil {
 		t.Fatal(err)
 	}
 	if err := manifest.WriteLockfile(path, lf); err != nil {

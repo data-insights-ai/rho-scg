@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 
-	"github.com/data-insights-ai/rho-scg/platform"
+	"github.com/data-insights-ai/rho-scg/internal/fault"
+	"github.com/data-insights-ai/rho-scg/internal/platform"
+	"github.com/data-insights-ai/rho-scg/internal/report"
 )
 
 // Exit codes. A CI gate has to distinguish "your supply chain changed" from
@@ -28,28 +29,6 @@ const (
 	ExitUsage = 64
 )
 
-// OperationalError marks a failure as an SCG problem rather than a finding
-// about the user's dependencies.
-type OperationalError struct{ Err error }
-
-func (e *OperationalError) Error() string { return e.Err.Error() }
-func (e *OperationalError) Unwrap() error { return e.Err }
-
-// operational wraps err as an operational failure.
-func operational(format string, args ...any) error {
-	return &OperationalError{Err: fmt.Errorf(format, args...)}
-}
-
-// usageError marks a command invoked wrongly.
-type usageError struct{ err error }
-
-func (e *usageError) Error() string { return e.err.Error() }
-func (e *usageError) Unwrap() error { return e.err }
-
-func usage(format string, args ...any) error {
-	return &usageError{err: fmt.Errorf(format, args...)}
-}
-
 // newFlags returns a flag set whose Parse errors parseFlags reports: with
 // ExitOnError the flag package leaves with 2, which here means an outage.
 func newFlags(name string) *flag.FlagSet { return flag.NewFlagSet(name, flag.ContinueOnError) }
@@ -60,9 +39,9 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 	case errors.Is(err, flag.ErrHelp):
 		return err
 	case err != nil:
-		return &usageError{err: err}
+		return &fault.Usage{Err: err}
 	case fs.NArg() > 0:
-		return usage("unexpected argument %q", fs.Arg(0))
+		return fault.Usagef("unexpected argument %q", fs.Arg(0))
 	}
 	return nil
 }
@@ -88,11 +67,11 @@ func exitCodeFor(err error) int {
 	if errors.As(err, &reported) {
 		return reported.code
 	}
-	var opErr *OperationalError
+	var opErr *fault.Operational
 	if errors.As(err, &opErr) {
 		return ExitOperational
 	}
-	var useErr *usageError
+	var useErr *fault.Usage
 	if errors.As(err, &useErr) {
 		return ExitUsage
 	}
@@ -109,12 +88,12 @@ func exitCodeFor(err error) int {
 // finish runs a command. With --json, what it prints for people goes to stderr
 // and the result to stdout: fill adds what was found and names the status of a
 // finding; any other failure is an "error", since an outage is no finding.
-func finish(jsonOut bool, result *JSONResult, run func() error, fill func(*JSONResult) (finding string)) error {
+func finish(jsonOut bool, result *report.Document, run func() error, fill func(*report.Document) (finding string)) error {
 	if !jsonOut {
 		return run()
 	}
 	var err error
-	humanToStderr(func() { err = run() })
+	report.HumanToStderr(func() { err = run() })
 	finding := fill(result)
 	result.Status, result.ExitCode = "ok", exitCodeFor(err)
 	if err != nil {
@@ -123,7 +102,7 @@ func finish(jsonOut bool, result *JSONResult, run func() error, fill func(*JSONR
 			result.Status = finding
 		}
 	}
-	writeJSON(result)
+	report.WriteDocument(result)
 	if err != nil {
 		return &reportedError{code: result.ExitCode, err: err}
 	}

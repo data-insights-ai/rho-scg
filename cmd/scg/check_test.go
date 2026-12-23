@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
+	"github.com/data-insights-ai/rho-scg/api"
+	"github.com/data-insights-ai/rho-scg/internal/drift"
+	"github.com/data-insights-ai/rho-scg/internal/testutil"
 	"github.com/data-insights-ai/rho-scg/manifest"
 	"github.com/data-insights-ai/rho-scg/resolver"
 )
@@ -18,11 +20,11 @@ func TestDoCheck_Clean(t *testing.T) {
 	tmpDir := t.TempDir()
 	lockfilePath := filepath.Join(tmpDir, "scg.lock")
 
-	mock := newMockResolver()
+	mock := testutil.NewMockResolver()
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	if err := doInit(ctx, logger, "", testdataDir(), lockfilePath, map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: mock}, testSigner(t)); err != nil {
+	if err := doInit(ctx, logger, "", testutil.TestdataDir(), lockfilePath, map[api.Ecosystem]resolver.Resolver{api.EcoGitHubAction: mock}, testutil.Signer(t)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -39,10 +41,10 @@ func TestDoCheck_Clean(t *testing.T) {
 	}
 
 	// Check drift with same mock resolver — should be clean.
-	resolvers := map[resolver.Ecosystem]resolver.Resolver{
-		resolver.EcoGitHubAction: mock,
+	resolvers := map[api.Ecosystem]resolver.Resolver{
+		api.EcoGitHubAction: mock,
 	}
-	results, _ := detectDriftWithPartialFailure(ctx, lf, resolvers, slog.New(slog.DiscardHandler))
+	results, _ := drift.Detect(ctx, lf, resolvers, slog.New(slog.DiscardHandler))
 	if len(results) > 0 {
 		t.Fatalf("expected no drift, got %d result(s)", len(results))
 	}
@@ -55,11 +57,11 @@ func TestDoCheck_DriftDetected(t *testing.T) {
 	tmpDir := t.TempDir()
 	lockfilePath := filepath.Join(tmpDir, "scg.lock")
 
-	mock := newMockResolver()
+	mock := testutil.NewMockResolver()
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	if err := doInit(ctx, logger, "", testdataDir(), lockfilePath, map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: mock}, testSigner(t)); err != nil {
+	if err := doInit(ctx, logger, "", testutil.TestdataDir(), lockfilePath, map[api.Ecosystem]resolver.Resolver{api.EcoGitHubAction: mock}, testutil.Signer(t)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -91,10 +93,10 @@ func TestDoCheck_DriftDetected(t *testing.T) {
 	}
 
 	// Detect drift: mock returns the original hash, lockfile has the tampered one.
-	resolvers := map[resolver.Ecosystem]resolver.Resolver{
-		resolver.EcoGitHubAction: mock,
+	resolvers := map[api.Ecosystem]resolver.Resolver{
+		api.EcoGitHubAction: mock,
 	}
-	results, _ := detectDriftWithPartialFailure(ctx, lf, resolvers, slog.New(slog.DiscardHandler))
+	results, _ := drift.Detect(ctx, lf, resolvers, slog.New(slog.DiscardHandler))
 
 	if len(results) == 0 {
 		t.Fatal("expected drift to be detected, got none")
@@ -124,11 +126,11 @@ func TestDoCheck_DriftDetected_MultipleTools(t *testing.T) {
 	tmpDir := t.TempDir()
 	lockfilePath := filepath.Join(tmpDir, "scg.lock")
 
-	mock := newMockResolver()
+	mock := testutil.NewMockResolver()
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	if err := doInit(ctx, logger, "", testdataDir(), lockfilePath, map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: mock}, testSigner(t)); err != nil {
+	if err := doInit(ctx, logger, "", testutil.TestdataDir(), lockfilePath, map[api.Ecosystem]resolver.Resolver{api.EcoGitHubAction: mock}, testutil.Signer(t)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -157,10 +159,10 @@ func TestDoCheck_DriftDetected_MultipleTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resolvers := map[resolver.Ecosystem]resolver.Resolver{
-		resolver.EcoGitHubAction: mock,
+	resolvers := map[api.Ecosystem]resolver.Resolver{
+		api.EcoGitHubAction: mock,
 	}
-	results, _ := detectDriftWithPartialFailure(ctx, lf, resolvers, slog.New(slog.DiscardHandler))
+	results, _ := drift.Detect(ctx, lf, resolvers, slog.New(slog.DiscardHandler))
 
 	// Both should be detected. The actual count may be higher if checkout
 	// appears in multiple steps (each step entry is checked independently).
@@ -178,28 +180,4 @@ func TestDoCheck_DriftDetected_MultipleTools(t *testing.T) {
 	if !refs["actions/setup-go@v5"] {
 		t.Error("missing drift for actions/setup-go@v5")
 	}
-}
-
-// driftResolver returns a different hash for one specific tool to simulate hijack.
-type driftResolver struct {
-	original *mockResolver
-	hijacked string
-	fakeHash string
-}
-
-func (r *driftResolver) Resolve(ctx context.Context, reference string) (*resolver.Resolution, error) {
-	if reference == r.hijacked {
-		return &resolver.Resolution{
-			Original:   reference,
-			Hash:       r.fakeHash,
-			Algorithm:  "sha256",
-			Source:     "mock-hijacked",
-			ResolvedAt: time.Now(),
-		}, nil
-	}
-	return r.original.Resolve(ctx, reference)
-}
-
-func (r *driftResolver) Ecosystem() resolver.Ecosystem {
-	return resolver.EcoGitHubAction
 }

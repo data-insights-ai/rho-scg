@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/data-insights-ai/rho-scg/internal/fault"
+	"github.com/data-insights-ai/rho-scg/internal/testutil"
 	"github.com/data-insights-ai/rho-scg/manifest"
 )
 
@@ -95,7 +97,7 @@ func TestClassifyDeadline_PreservesRealFindings(t *testing.T) {
 	}
 	// And it must not be re-labelled as operational, which would demote a real
 	// detection to "retry this".
-	var opErr *OperationalError
+	var opErr *fault.Operational
 	if errors.As(got, &opErr) {
 		t.Error("a finding must not be wrapped as an operational failure")
 	}
@@ -117,8 +119,8 @@ func TestDoCheck_HonoursDeadline(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/scg.lock"
 
-	signer := testSigner(t)
-	lf := lockfileWith(manifest.ToolEntry{
+	signer := testutil.Signer(t)
+	lf := testutil.Lockfile(manifest.ToolEntry{
 		Ecosystem: "github_action", Reference: "actions/checkout@v4",
 		Hash: "abc", Algorithm: "sha1",
 	})

@@ -13,15 +13,28 @@ import (
 // mayImport is the direction of the packages: what each may import of this
 // module, tests aside. A new package is entered here first.
 var mayImport = map[string][]string{
-	"resolver":        {},
-	"manifest":        {},
-	"parser":          {},
-	"scoper":          {},
-	"platform":        {"internal/config", "resolver"},
-	"internal/checks": {},
-	"internal/config": {},
-	"internal/repo":   {},
-	"cmd/scg":         {"internal/config", "internal/repo", "manifest", "parser", "platform", "resolver", "scoper"},
+	"api":                {},
+	"manifest":           {},
+	"parser":             {},
+	"resolver":           {"api"},
+	"internal/checks":    {},
+	"internal/config":    {},
+	"internal/fault":     {},
+	"internal/repo":      {},
+	"internal/testutil":  {"api", "manifest", "resolver"},
+	"internal/login":     {"internal/config"},
+	"internal/lookup":    {"api", "resolver"},
+	"internal/platform":  {"api", "internal/config", "resolver"},
+	"internal/project":   {"internal/fault", "parser"},
+	"internal/scope":     {"api", "internal/fault", "parser"},
+	"internal/selection": {"manifest", "parser"},
+	"internal/drift":     {"api", "internal/lookup", "manifest", "resolver"},
+	"internal/baseline":  {"api", "internal/fault", "internal/lookup", "internal/platform", "internal/repo", "internal/selection", "manifest", "parser", "resolver"},
+	"internal/audit":     {"api", "internal/drift", "internal/fault", "internal/platform", "internal/scope", "internal/selection", "manifest", "parser", "resolver"},
+	"internal/report": {"api", "internal/audit", "internal/baseline", "internal/config", "internal/drift", "internal/lookup", "internal/scope",
+		"internal/selection", "parser", "resolver"},
+	"cmd/scg": {"api", "internal/audit", "internal/baseline", "internal/config", "internal/drift", "internal/fault", "internal/login",
+		"internal/platform", "internal/project", "internal/repo", "internal/report", "internal/scope", "internal/selection", "manifest", "parser", "resolver"},
 }
 
 func TestPackagesImportOnlyWhatTheyMay(t *testing.T) {

@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/data-insights-ai/rho-scg/internal/baseline"
+	"github.com/data-insights-ai/rho-scg/internal/testutil"
 )
 
 // countingPlatform stands in for the platform and records what each command
@@ -113,7 +116,7 @@ func TestRequestCost_InitAndCheck(t *testing.T) {
 	lockfilePath := filepath.Join(root, "scg.lock")
 	workflows := filepath.Join(root, ".github", "workflows")
 	if err := doInit(context.Background(), slog.New(slog.DiscardHandler), root, workflows, lockfilePath,
-		buildResolvers(), testSigner(t)); err != nil {
+		buildResolvers(), testutil.Signer(t)); err != nil {
 		t.Fatal(err)
 	}
 	initCounts, initTotal := counter.counts()
@@ -155,7 +158,7 @@ func TestRequestCost_SignsOnce(t *testing.T) {
 	// The platform signer is used here on purpose: signing is a request and
 	// belongs in the measurement.
 	if err := doInit(context.Background(), slog.New(slog.DiscardHandler), root, filepath.Join(root, ".github", "workflows"),
-		filepath.Join(root, "scg.lock"), buildResolvers(), newPlatformSigner()); err != nil {
+		filepath.Join(root, "scg.lock"), buildResolvers(), baseline.PlatformSigner{Client: newClient()}); err != nil {
 		t.Fatal(err)
 	}
 	counts, total := counter.counts()
