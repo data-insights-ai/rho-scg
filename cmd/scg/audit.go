@@ -54,6 +54,7 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 		report.Selection(os.Stdout, out.Selection)
 	}
 	report.NotCovered(os.Stdout, workflows)
+	report.Notices(os.Stdout, out.Notices)
 	issues := len(out.Drift) + len(out.Violations) + len(out.Selection)
 	report.Audit(os.Stdout, workflows, out, issues)
 

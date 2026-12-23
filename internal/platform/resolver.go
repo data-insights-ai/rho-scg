@@ -90,5 +90,6 @@ func (r *Resolver) Resolve(ctx context.Context, reference string) (*resolver.Res
 		Canonical:  reference + "@" + resp.Hash,
 		Source:     "platform:" + resp.Source,
 		ResolvedAt: resolvedAt,
+		Notices:    resp.Notices,
 	}, nil
 }

@@ -49,19 +49,18 @@ func refs(lf *manifest.Lockfile) ([]lookup.Ref, map[lookup.Ref]int) {
 // Detect resolves each distinct reference once and
 // compares every lockfile entry against the result. Per-reference failures
 // become warnings rather than aborting the run; stale answers are reported
-// separately because they are neither a pass nor a detection.
+// separately because they are neither a pass nor a detection. Notices never
+// decide whether a check passes.
 func Detect(
 	ctx context.Context,
 	lf *manifest.Lockfile,
 	resolvers map[api.Ecosystem]resolver.Resolver,
 	log *slog.Logger,
-) ([]Result, []string) {
+) (results []Result, warnings []string, notices []Notice) {
 	refs, _ := refs(lf)
 	resolved := lookup.Resolve(ctx, refs, resolvers, log)
 
-	var results []Result
-	var warnings []string
-
+	notices = Notices(refs, func(u lookup.Ref) *resolver.Resolution { return resolved[u].Resolution })
 	for _, pipeline := range lf.Pipelines {
 		for _, step := range pipeline.Steps {
 			for _, tool := range step.Tools {
@@ -98,7 +97,7 @@ func Detect(
 		}
 	}
 
-	return results, warnings
+	return results, warnings, notices
 }
 
 // rootCause unwraps to the innermost error, skipping the nested "resolve X:"
@@ -111,6 +110,26 @@ func rootCause(err error) error {
 		}
 		err = unwrapped
 	}
+}
+
+// Notice is one unusual thing about how a dependency was published.
+type Notice struct {
+	Ecosystem string
+	Reference string
+	api.Notice
+}
+
+// Notices collects what the platform finds unusual about refs.
+func Notices(refs []lookup.Ref, resolution func(lookup.Ref) *resolver.Resolution) []Notice {
+	var out []Notice
+	for _, u := range refs {
+		if res := resolution(u); res != nil {
+			for _, n := range res.Notices {
+				out = append(out, Notice{u.Ecosystem, u.Reference, n})
+			}
+		}
+	}
+	return out
 }
 
 // Result is an entry whose reference now resolves to another digest.

@@ -166,6 +166,7 @@ func runCheck(ctx context.Context, args []string) error {
 	}, func(result *report.Document) string {
 		result.Summary = &report.Summary{Total: outcome.Total, Verified: outcome.Verified, Drifted: len(outcome.Results), Unverified: len(outcome.Warnings)}
 		result.Drift = report.DriftEntries(outcome.Results)
+		result.Notices = report.NoticeEntries(outcome.Notices)
 		result.Unverified = outcome.Warnings
 		result.Changes = report.ChangeEntries(outcome.Selection)
 		result.NotCovered = report.GapEntries(outcome.NotCovered)
@@ -239,6 +240,7 @@ func runAudit(ctx context.Context, args []string) error {
 		return classifyDeadline(ctx, err, limit)
 	}, func(result *report.Document) string {
 		result.AuditDrift = report.DriftEntries(outcome.Drift)
+		result.Notices = report.NoticeEntries(outcome.Notices)
 		result.Unverified = outcome.Unverified
 		result.Skipped = outcome.Skipped
 		result.Changes = report.ChangeEntries(outcome.Selection)

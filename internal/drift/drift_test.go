@@ -31,7 +31,7 @@ func TestDetectDrift_ResolvesEachReferenceOnce(t *testing.T) {
 	lf := testutil.Lockfile(entry, entry, entry, entry)
 
 	r := &testutil.CountingResolver{Hash: "abc123"}
-	_, warnings := Detect(context.Background(), lf,
+	_, warnings, _ := Detect(context.Background(), lf,
 		map[api.Ecosystem]resolver.Resolver{api.EcoGitHubAction: r}, slog.New(slog.DiscardHandler))
 	if len(warnings) != 0 {
 		t.Fatalf("unexpected warnings: %v", warnings)
@@ -51,7 +51,7 @@ func TestDetectDrift_ComparesEveryEntry(t *testing.T) {
 	lf := testutil.Lockfile(entry, entry, entry)
 
 	r := &testutil.CountingResolver{Hash: "different-hash"}
-	drift, _ := Detect(context.Background(), lf,
+	drift, _, _ := Detect(context.Background(), lf,
 		map[api.Ecosystem]resolver.Resolver{api.EcoGitHubAction: r}, slog.New(slog.DiscardHandler))
 	if len(drift) != 3 {
 		t.Errorf("found %d drift results, want 3 (one per entry)", len(drift))
@@ -69,7 +69,7 @@ func TestDetectDrift_StaleDataIsNotVerified(t *testing.T) {
 	lf := testutil.Lockfile(entry)
 
 	r := &testutil.CountingResolver{Hash: "abc123", Stale: true, Age: 72 * time.Hour}
-	drift, warnings := Detect(context.Background(), lf,
+	drift, warnings, _ := Detect(context.Background(), lf,
 		map[api.Ecosystem]resolver.Resolver{api.EcoGitHubAction: r}, slog.New(slog.DiscardHandler))
 	if len(drift) != 0 {
 		t.Error("stale data must not be reported as drift — nothing was actually compared")
@@ -98,7 +98,7 @@ func TestDetectDrift_DetectsHijackedTag(t *testing.T) {
 			Hash: "0aaccfd150a27a34a12cf405e5a1e58deff3170e", Algorithm: "sha1"},
 	)
 
-	drift, warnings := Detect(context.Background(), lf,
+	drift, warnings, _ := Detect(context.Background(), lf,
 		map[api.Ecosystem]resolver.Resolver{api.EcoGitHubAction: hijack}, slog.New(slog.DiscardHandler))
 	if len(warnings) != 0 {
 		t.Fatalf("unexpected warnings: %v", warnings)
@@ -120,7 +120,7 @@ func TestDetectDrift_ResolverFailureBecomesWarning(t *testing.T) {
 	})
 
 	r := &testutil.CountingResolver{Err: errors.New("platform unavailable")}
-	drift, warnings := Detect(context.Background(), lf,
+	drift, warnings, _ := Detect(context.Background(), lf,
 		map[api.Ecosystem]resolver.Resolver{api.EcoGitHubAction: r}, slog.New(slog.DiscardHandler))
 	if len(drift) != 0 {
 		t.Error("a failed resolution is not drift")
@@ -136,7 +136,7 @@ func TestDetectDrift_UnknownEcosystemWarns(t *testing.T) {
 		Ecosystem: "cargo", Reference: "serde@1.0", Hash: "abc", Algorithm: "sha256",
 	})
 
-	_, warnings := Detect(context.Background(), lf,
+	_, warnings, _ := Detect(context.Background(), lf,
 		map[api.Ecosystem]resolver.Resolver{}, slog.New(slog.DiscardHandler))
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "cargo") {
 		t.Errorf("want a warning naming the unknown ecosystem, got %v", warnings)
@@ -197,7 +197,7 @@ func TestDetectDrift_OneRequestPerLockfile(t *testing.T) {
 		resolvers := map[api.Ecosystem]resolver.Resolver{
 			api.EcoGitHubAction: platform.NewResolver(client, api.EcoGitHubAction),
 		}
-		drift, warnings := Detect(context.Background(), lf, resolvers, slog.New(slog.DiscardHandler))
+		drift, warnings, _ := Detect(context.Background(), lf, resolvers, slog.New(slog.DiscardHandler))
 		return drift, warnings
 	}
 	drift, warnings := run()

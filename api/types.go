@@ -32,7 +32,33 @@ type ResolveResponse struct {
 
 	// FreshnessBudgetSeconds is the budget Stale was computed against.
 	FreshnessBudgetSeconds int64 `json:"freshness_budget_seconds"`
+
+	// PublishedAt is when the version was published, where the platform asked.
+	PublishedAt time.Time `json:"published_at,omitzero"`
+
+	// Notices are what is unusual about how the version was published. They are
+	// a reason to look, not a finding: the digest may well be the right one.
+	Notices []Notice `json:"notices,omitempty"`
 }
+
+// Notice is one unusual thing about a published version.
+type Notice struct {
+	// Kind is one of the Notice constants, or one a newer platform added.
+	Kind string `json:"kind"`
+	// Detail says it in words.
+	Detail string `json:"detail"`
+}
+
+// The kinds of notices.
+const (
+	NoticeRecent         = "recent"          // published within the last three days
+	NoticeNewPublisher   = "new_publisher"   // by somebody who published no earlier version
+	NoticeProvenanceLost = "provenance_lost" // by hand, where earlier versions came from CI
+	NoticeInstallScript  = "install_script"  // runs a script at install, no earlier version did
+	NoticeUnsigned       = "unsigned"        // without the registry's signature
+	NoticeFileAdded      = "file_added"      // a file was added after the release
+	NoticeYanked         = "yanked"          // withdrawn by its maintainers
+)
 
 // BatchRef names one reference to resolve.
 type BatchRef struct {

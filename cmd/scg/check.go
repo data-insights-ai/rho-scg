@@ -28,6 +28,7 @@ import (
 type checkOutcome struct {
 	Results  []drift.Result
 	Warnings []string
+	Notices  []drift.Notice
 	Total    int
 	Verified int
 	// Selection is what the project declares that the baseline does not
@@ -76,8 +77,8 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 	}
 
 	// 3. Detect drift (continues on per-tool errors).
-	results, warnings := drift.Detect(ctx, lf, buildResolvers(), logger)
-	out.Results, out.Warnings = results, warnings
+	results, warnings, notices := drift.Detect(ctx, lf, buildResolvers(), logger)
+	out.Results, out.Warnings, out.Notices = results, warnings, notices
 
 	// 4. Emit SARIF before reporting, so the findings reach GitHub code
 	// scanning even on the paths below that return an error.
@@ -96,6 +97,7 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 	for _, w := range warnings {
 		report.Warning(os.Stdout, "%s", w)
 	}
+	report.Notices(os.Stdout, notices)
 	out.Total = drift.Entries(lf)
 	out.Verified = out.Total - len(warnings)
 

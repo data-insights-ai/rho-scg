@@ -71,6 +71,8 @@ jobs:
 
 If any dependency has drifted since you locked it, `scg check` exits with code 1 and your build halts. Exit code 2 means SCG could not complete the check (platform unreachable or its data too old to trust): retry, it says nothing about your dependencies.
 
+Lines under "Worth a look" name dependencies that were published in an unusual way, such as by a new publisher or with a new install script. They do not fail the check: the digest is the one you locked. Look at the release before you rely on it.
+
 ### 4. Scope secrets (optional but recommended)
 
 `scg scope` fails the job when a step could read a secret its tool must not see.

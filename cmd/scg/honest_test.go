@@ -28,6 +28,7 @@ import (
 type testProject struct {
 	root, lock, workflows string
 	hash                  string
+	also                  string // more fields of every answer
 	private               string // a name the platform does not know
 }
 
@@ -48,7 +49,7 @@ func newProject(t *testing.T, files map[string]string) *testProject {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"hash":%q,"algorithm":"sha256"}`, p.hash)
+		_, _ = fmt.Fprintf(w, `{"hash":%q,"algorithm":"sha256"%s}`, p.hash, p.also)
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)
@@ -223,5 +224,20 @@ func TestFindStep(t *testing.T) {
 	}
 	if tool, err := scope.FindStep(workflows, "b", "s"); err != nil || tool.Reference != "o/two@v1" {
 		t.Errorf("job b: %+v, %v", tool, err)
+	}
+}
+
+// A notice is shown and never decides the exit code.
+func TestCheck_ShowsNoticesAndPasses(t *testing.T) {
+	p := newProject(t, map[string]string{ci: "jobs: {a: {steps: [{uses: actions/checkout@v4}]}}"})
+	p.also = `,"notices":[{"kind":"new_publisher","detail":"published by \u001b[2Jmallory"}]`
+	var out checkOutcome
+	var code int
+	printed := captureStdout(t, func() { out, code = p.check(t) })
+	if code != ExitClean || len(out.Notices) != 1 || out.Notices[0].Reference != "actions/checkout@v4" {
+		t.Fatalf("exit %d, notices %+v", code, out.Notices)
+	}
+	if !strings.Contains(printed, "mallory") || strings.Contains(printed, "\x1b[2J") {
+		t.Fatalf("printed %q", printed)
 	}
 }

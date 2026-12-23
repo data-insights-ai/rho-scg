@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/data-insights-ai/rho-scg/api"
 	"github.com/data-insights-ai/rho-scg/internal/audit"
 	"github.com/data-insights-ai/rho-scg/internal/baseline"
+	"github.com/data-insights-ai/rho-scg/internal/drift"
 	"github.com/data-insights-ai/rho-scg/internal/lookup"
 	"github.com/data-insights-ai/rho-scg/internal/scope"
 	"github.com/data-insights-ai/rho-scg/internal/selection"
@@ -114,6 +116,8 @@ func Recorded(w io.Writer, workflows []*parser.WorkflowFile, resolved map[lookup
 		Success(w, "%-40s %s", u.Reference, Dim(res.Algorithm+":"+res.Hash[:min(len(res.Hash), 16)]))
 	}
 
+	Notices(w, drift.Notices(slices.SortedFunc(maps.Keys(resolved), lookup.Compare), func(u lookup.Ref) *resolver.Resolution { return resolved[u] }))
+
 	Printf(w, "\n  Written: %s (%d entries, signed)\n", Bold(lockfilePath), len(resolved))
 
 	// What the baseline does not cover is part of the baseline's meaning.
@@ -122,6 +126,27 @@ func Recorded(w io.Writer, workflows []*parser.WorkflowFile, resolved map[lookup
 		Printf(w, "%s", note)
 	}
 	Println(w)
+}
+
+// Notices lists what is unusual about how dependencies were published.
+func Notices(w io.Writer, notices []drift.Notice) {
+	if len(notices) == 0 {
+		return
+	}
+	Printf(w, "\n  Worth a look (%d); this does not fail a check:\n", len(notices))
+	for _, n := range notices {
+		Warning(w, "%-40s %s", n.Reference, Dim(printable(n.Detail)))
+	}
+}
+
+// printable keeps names chosen by a publisher from writing to the terminal.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, s)
 }
 
 // NotCovered lists the dependencies nothing is checked for.

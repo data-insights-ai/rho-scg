@@ -29,6 +29,7 @@ type Violation struct {
 type Outcome struct {
 	Drift      []drift.Result
 	Unverified []string
+	Notices    []drift.Notice
 	Violations []Violation
 	// Skipped names what the audit could not check and why. Completeness is
 	// tracked apart from findings: "nothing found" and "nothing checked"
@@ -51,7 +52,7 @@ func Run(
 	if lf != nil {
 		out.LockedEntries = drift.Entries(lf)
 		out.Selection = selection.Compare(workflows, lf)
-		out.Drift, out.Unverified = drift.Detect(ctx, lf, resolvers, logger)
+		out.Drift, out.Unverified, out.Notices = drift.Detect(ctx, lf, resolvers, logger)
 		for _, w := range out.Unverified {
 			out.Skipped = append(out.Skipped, "dependency integrity: "+w)
 		}

@@ -28,6 +28,9 @@ type Resolution struct {
 
 	// ResolvedAt is when the resolution was performed.
 	ResolvedAt time.Time
+
+	// Notices are what is unusual about how the version was published.
+	Notices []api.Notice
 }
 
 // Resolver resolves a mutable dependency reference to an immutable content digest.

@@ -29,6 +29,8 @@ type Document struct {
 	Summary    *Summary        `json:"summary,omitempty"`
 	Drift      []documentDrift `json:"drift,omitempty"`
 	Unverified []string        `json:"unverified,omitempty"`
+	// Notices are reasons to look at a dependency; they do not fail a check.
+	Notices []documentNotice `json:"notices,omitempty"`
 	// Changes are the differences between project and baseline, NotCovered the
 	// dependencies nothing is checked for.
 	Changes    []documentChange `json:"changes,omitempty"`
@@ -87,6 +89,21 @@ func GapEntries(refs []parser.UnsupportedRef) []documentGap {
 	var out []documentGap
 	for _, u := range refs {
 		out = append(out, documentGap{Ecosystem: u.Ecosystem, Declaration: u.Raw, Reason: u.Reason})
+	}
+	return out
+}
+
+type documentNotice struct {
+	Ecosystem string `json:"ecosystem"`
+	Reference string `json:"reference"`
+	Kind      string `json:"kind"`
+	Detail    string `json:"detail"`
+}
+
+func NoticeEntries(notices []drift.Notice) []documentNotice {
+	var out []documentNotice
+	for _, n := range notices {
+		out = append(out, documentNotice{n.Ecosystem, n.Reference, n.Kind, n.Detail})
 	}
 	return out
 }
