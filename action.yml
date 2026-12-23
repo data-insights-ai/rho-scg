@@ -62,7 +62,7 @@ inputs:
     default: ''
   version:
     description: >-
-      SCG version to install, e.g. v0.7.0. Defaults to the version this action
+      SCG version to install, e.g. v0.7.1. Defaults to the version this action
       was released with, so the action is itself pinned rather than pulling
       whatever "latest" happens to be at the time it runs.
     required: false
@@ -91,7 +91,7 @@ runs:
         # The release this file belongs to. github.action_ref would be a commit
         # hash for everybody who pins the action by one, as they should, and no
         # release is named after a hash. The release workflow checks this line.
-        SCG_DEFAULT_VERSION: v0.7.0
+        SCG_DEFAULT_VERSION: v0.7.1
       run: |
         set -euo pipefail
 
@@ -109,7 +109,7 @@ runs:
         fi
         # The version becomes part of the address the binary comes from.
         if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-          fail 64 usage_error "The 'version' input must be a released version such as v0.7.0."
+          fail 64 usage_error "The 'version' input must be a released version such as v0.7.1."
         fi
 
         OS=$(uname -s | tr '[:upper:]' '[:lower:]')

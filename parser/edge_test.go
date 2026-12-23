@@ -257,3 +257,21 @@ func TestParse_CostIsBounded(t *testing.T) {
 		}
 	}
 }
+
+// Aliases must not turn a small workflow into a large answer.
+func TestParseWorkflow_AliasedTextIsBounded(t *testing.T) {
+	long := strings.Repeat("x", 100_000)
+	for name, step := range map[string]string{
+		"a reference": "- uses: &l " + long + "\n" + strings.Repeat("      - uses: *l\n", 2000),
+		"a name":      "- {name: &l " + long + ", uses: a/b@v1}\n" + strings.Repeat("      - {name: *l, uses: a/b@v1}\n", 2000),
+	} {
+		content := "jobs:\n  j:\n    steps:\n      " + step
+		if _, err := NewWorkflowParser().Parse(".github/workflows/a.yml", []byte(content)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	shared := "x: &e {A: some shared value}\njobs:\n  j:\n    steps:\n" + strings.Repeat("      - {uses: a/b@v1, env: *e}\n", 200)
+	if wf, err := NewWorkflowParser().Parse(".github/workflows/a.yml", []byte(shared)); err != nil || len(wf.Tools) != 200 {
+		t.Errorf("ordinary aliases: %v", err)
+	}
+}

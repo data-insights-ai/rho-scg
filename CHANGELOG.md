@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-23
+
+### Fixed
+
+- A workflow or compose file whose aliases repeat more than 1 MB of text is
+  refused; a small file could use hundreds of megabytes of memory.
+
 ## [0.7.0] - 2026-12-23
 
 A check no longer passes while something was not checked.

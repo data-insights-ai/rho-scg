@@ -13,6 +13,8 @@ import (
 const (
 	maxYAMLNodes = 500_000
 	maxYAMLKeys  = 5_000
+	// maxAliasedText is how many bytes of text aliases may add to a file.
+	maxAliasedText = 1 << 20
 )
 
 // decodeYAML decodes the first document into out, unless it is made to be
@@ -25,25 +27,33 @@ func decodeYAML(content []byte, out any) error {
 	if document.Kind == 0 {
 		return nil // empty
 	}
-	budget := maxYAMLNodes
-	if err := boundYAML(&document, &budget, 0); err != nil {
+	budget := yamlBudget{nodes: maxYAMLNodes, text: len(content) + maxAliasedText}
+	if err := budget.spend(&document, 0); err != nil {
 		return err
 	}
 	return document.Decode(out)
 }
 
-func boundYAML(node *yaml.Node, budget *int, depth int) error {
-	if *budget--; *budget < 0 || depth > 1000 {
+// yamlBudget is what a document may still hold, its aliases written out.
+type yamlBudget struct{ nodes, text int }
+
+func (b *yamlBudget) spend(node *yaml.Node, depth int) error {
+	b.nodes--
+	b.text -= len(node.Value)
+	if b.text < 0 {
+		return fmt.Errorf("its aliases repeat more than %d bytes of text", maxAliasedText)
+	}
+	if b.nodes < 0 || depth > 1000 {
 		return fmt.Errorf("more than %d values with its aliases, or nested too deeply", maxYAMLNodes)
 	}
 	if node.Kind == yaml.MappingNode && len(node.Content) > 2*maxYAMLKeys {
 		return fmt.Errorf("line %d: more than %d keys", node.Line, maxYAMLKeys)
 	}
 	if node.Alias != nil {
-		return boundYAML(node.Alias, budget, depth+1)
+		return b.spend(node.Alias, depth+1)
 	}
 	for _, child := range node.Content {
-		if err := boundYAML(child, budget, depth+1); err != nil {
+		if err := b.spend(child, depth+1); err != nil {
 			return err
 		}
 	}
