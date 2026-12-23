@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -20,7 +21,13 @@ func NewDockerfileParser() *DockerfileParser {
 
 // Supports reports whether this parser handles the given file path.
 func (p *DockerfileParser) Supports(path string) bool {
-	base := strings.ToLower(filepath.Base(path))
+	written := filepath.Base(path)
+	base := strings.ToLower(written)
+	// "Dockerfile.go" is the Dockerfile of something in Go, "dockerfile.go" is
+	// source code about Dockerfiles.
+	if ext := filepath.Ext(base); ext == ".dockerignore" || base == written && slices.Contains(sourceExtensions, ext) {
+		return false
+	}
 	for _, name := range []string{"dockerfile", "containerfile"} {
 		if base == name || strings.HasPrefix(base, name+".") || strings.HasSuffix(base, "."+name) {
 			return true
@@ -28,6 +35,8 @@ func (p *DockerfileParser) Supports(path string) bool {
 	}
 	return false
 }
+
+var sourceExtensions = []string{".go", ".js", ".ts", ".py", ".rb", ".rs", ".java", ".md", ".txt", ".html"}
 
 const dockerJob = "docker-build"
 

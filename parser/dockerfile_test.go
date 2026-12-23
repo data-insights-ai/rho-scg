@@ -17,6 +17,11 @@ func TestDockerfileParser_Supports(t *testing.T) {
 		{"app.Dockerfile", true},
 		{"app.dockerfile", true},
 		{"Dockerfile.prod", true},
+		{"Dockerfile.go", true},
+		{"dockerfile.prod", true},
+		{"dockerfile.go", false},
+		{"Dockerfile.dockerignore", false},
+		{"Containerfile", true},
 		{".github/workflows/ci.yml", false},
 		{"requirements.txt", false},
 	}
