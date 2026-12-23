@@ -48,3 +48,33 @@ func boundYAML(node *yaml.Node, budget *int, depth int) error {
 	}
 	return nil
 }
+
+// yamlMapping returns the values of a mapping by key, without decoding them. No
+// value is an empty mapping; a key that occurs twice or merges another mapping
+// is refused.
+func yamlMapping(node *yaml.Node) (map[string]*yaml.Node, error) {
+	if node != nil && node.Alias != nil {
+		node = node.Alias
+	}
+	if node == nil || node.Tag == "!!null" {
+		return nil, nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("line %d: not a mapping", node.Line)
+	}
+	values := make(map[string]*yaml.Node, len(node.Content)/2)
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key := node.Content[i]
+		if key.Alias != nil {
+			key = key.Alias
+		}
+		if key.Kind != yaml.ScalarNode || key.Tag == "!!merge" {
+			return nil, fmt.Errorf("line %d: a key that is no text", key.Line)
+		}
+		if _, twice := values[key.Value]; twice {
+			return nil, fmt.Errorf("line %d: %q occurs twice", key.Line, key.Value)
+		}
+		values[key.Value] = node.Content[i+1]
+	}
+	return values, nil
+}

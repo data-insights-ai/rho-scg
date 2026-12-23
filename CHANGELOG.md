@@ -44,7 +44,7 @@ A check no longer passes while something was not checked.
   `pnpm-lock.yaml`, all groups of `Pipfile.lock`, `requirements*.txt` as pip
   reads them.
 - Listed as not covered: packages from another index or address, private npm
-  packages (they made `scg init` fail), lock files and Dockerfiles in
+  packages whose lock file names their address, lock files and Dockerfiles in
   subdirectories, and formats that are not read.
 - `scg scope --job`, for steps of the same name in several jobs.
 - `--json`: `changes`, `not_covered`, `skipped` and the status

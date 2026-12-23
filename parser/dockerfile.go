@@ -70,10 +70,18 @@ func (p *DockerfileParser) Parse(path string, content []byte) (*WorkflowFile, er
 	if d.count > maxDockerStages {
 		return nil, fmt.Errorf("parse %s: more than %d stages", path, maxDockerStages)
 	}
+	if d.expanded > maxExpanded {
+		return nil, fmt.Errorf("parse %s: its variables expand to more than %d bytes", path, maxExpanded)
+	}
 	return d.wf, nil
 }
 
-const maxDockerStages = 1000
+// What reading a Dockerfile may cost: a variable is looked up in every stage
+// below, and a long value can be used on every line.
+const (
+	maxDockerStages = 200
+	maxExpanded     = 1 << 20
+)
 
 type dockerfile struct {
 	wf     *WorkflowFile
@@ -83,6 +91,8 @@ type dockerfile struct {
 	stages map[string]*dockerStage
 	stage  *dockerStage // the current one
 	count  int
+	// expanded counts the bytes variables became.
+	expanded int
 }
 
 // dockerStage holds the variables of a stage: the last ARG or ENV wins, and a
@@ -113,7 +123,7 @@ func (s *dockerStage) lookup(name string) (string, bool) {
 }
 
 func (d *dockerfile) instruction(line string) {
-	if d.count > maxDockerStages {
+	if d.count > maxDockerStages || d.expanded > maxExpanded {
 		return // refused by Parse
 	}
 	name, args := cutInstruction(line)
@@ -305,6 +315,7 @@ func (d *dockerfile) expand(s string, inStage bool) (string, bool) {
 		lex.lookup, lex.open = d.stage.lookup, true
 	}
 	out, _, err := lex.process(lexEnd, false, false)
+	d.expanded += len(out)
 	return out, err == nil && !lex.unknown
 }
 

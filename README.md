@@ -385,7 +385,11 @@ These files are read in the root of the project (`-root`). Lock files and
 Dockerfiles in subdirectories, and formats SCG does not read, are listed as not
 covered. An npm or pnpm lock file must demand the file npm published: another
 `sha512` is a finding, whatever address the package comes from. A private npm
-package is listed as not covered.
+package whose lock file entry names another address is listed as not covered;
+without an address, as pnpm writes it, `scg init` stops at it.
+
+A version 1 `scg.lock` lacks that record, so a changed address can go unnoticed.
+Renew it with `scg update`.
 
 What is not covered is written to `scg.lock` as the file declares it, without
 user names, passwords and queries. A token in the path of an address, as some

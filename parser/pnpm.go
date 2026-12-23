@@ -42,15 +42,19 @@ func (p *PNPMLockParser) Parse(path string, content []byte) (*WorkflowFile, erro
 	c := &npmCollector{wf: wf, seen: map[string]bool{}}
 	// pnpm may write a document for its own configuration before the project's.
 	for documents := yaml.NewDecoder(bytes.NewReader(content)); ; {
-		var lf pnpmLockfile
-		err := documents.Decode(&lf)
+		var document yaml.Node
+		err := documents.Decode(&document)
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
 			return nil, fmt.Errorf("parse pnpm lockfile %s: %w", path, err)
 		}
-		for key, pkg := range lf.Packages {
+		packages, err := pnpmPackages(&document)
+		if err != nil {
+			return nil, fmt.Errorf("parse pnpm lockfile %s: %w", path, err)
+		}
+		for key, pkg := range packages {
 			name, version, ok := splitPNPMKey(key)
 			integrity, _ := pkg.Resolution["integrity"].(string)
 			tarball, _ := pkg.Resolution["tarball"].(string)
@@ -104,9 +108,33 @@ func splitPNPMKey(key string) (name, version string, ok bool) {
 	return name, version, true
 }
 
-// pnpmLockfile is the subset of pnpm-lock.yaml the parser reads.
-type pnpmLockfile struct {
-	Packages map[string]pnpmPkgEntry `yaml:"packages"`
+// pnpmPackages reads the "packages" of a document. The yaml package would compare
+// each of their keys with all others, which takes minutes for a large project.
+func pnpmPackages(document *yaml.Node) (map[string]pnpmPkgEntry, error) {
+	if document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
+		return nil, nil
+	}
+	top, err := yamlMapping(document.Content[0])
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := yamlMapping(top["packages"])
+	if err != nil {
+		return nil, fmt.Errorf("packages: %w", err)
+	}
+	budget := 10 * maxYAMLNodes
+	packages := make(map[string]pnpmPkgEntry, len(nodes))
+	for key, node := range nodes {
+		if err := boundYAML(node, &budget, 0); err != nil {
+			return nil, err
+		}
+		var entry pnpmPkgEntry
+		if err := node.Decode(&entry); err != nil {
+			return nil, err
+		}
+		packages[key] = entry
+	}
+	return packages, nil
 }
 
 type pnpmPkgEntry struct {

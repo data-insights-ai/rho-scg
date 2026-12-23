@@ -92,7 +92,7 @@ func isWorktree(dir string) bool {
 }
 
 // sourceExtensions end the names of files about Dockerfiles, not of templates.
-var sourceExtensions = []string{".dockerignore", ".go", ".js", ".ts", ".py", ".rb", ".rs", ".java", ".md", ".txt", ".html"}
+var sourceExtensions = []string{".dockerignore", ".go", ".js", ".ts", ".py", ".rb", ".rs", ".java", ".md", ".txt", ".html", ".yml", ".yaml", ".json", ".sh"}
 
 const reasonSubdirectory = "in a subdirectory; check it with -root and a baseline of its own"
 

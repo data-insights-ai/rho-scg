@@ -215,3 +215,36 @@ func TestPyPIFile(t *testing.T) {
 		t.Error("versions")
 	}
 }
+
+// A public endpoint parses what anybody commits.
+func TestParse_CostIsBounded(t *testing.T) {
+	long := "FROM a\nARG A=https://e.example/" + strings.Repeat("x", 60_000) + "\n"
+	stages := "FROM a AS s0\n"
+	for i := range maxDockerStages {
+		stages += fmt.Sprintf("FROM s%d AS s%d\n", i, i+1)
+	}
+	for name, content := range map[string]string{"values": long + strings.Repeat("ADD $A /\n", 4000), "stages": stages} {
+		if _, err := NewDockerfileParser().Parse("Dockerfile", []byte(content)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	var lock strings.Builder
+	lock.WriteString("packages:\n")
+	for i := range 20_000 {
+		fmt.Fprintf(&lock, "  p%d@1.0.0:\n    resolution: {integrity: sha512-AA}\n", i)
+	}
+	wf, err := NewPNPMLockParser().Parse("pnpm-lock.yaml", []byte(lock.String()))
+	if err != nil || len(wf.Tools) != 20_000 {
+		t.Fatalf("%v", err)
+	}
+	for _, bad := range []string{
+		"packages:\n  a@1.0.0: {resolution: {integrity: sha512-A}}\n  a@1.0.0: {resolution: {integrity: sha512-B}}\n",
+		"x: &x {a@1.0.0: {resolution: {integrity: sha512-A}}}\npackages:\n  <<: *x\n",
+		"packages: {}\npackages: {a@1.0.0: {}}\n",
+		"packages: [a]\n",
+	} {
+		if _, err := NewPNPMLockParser().Parse("pnpm-lock.yaml", []byte(bad)); err == nil {
+			t.Errorf("accepted: %s", bad)
+		}
+	}
+}
