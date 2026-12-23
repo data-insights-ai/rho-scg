@@ -186,7 +186,7 @@ func postJSON(ctx context.Context, client *http.Client, url string, body any, ou
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "scg/"+version)
+	req.Header.Set("User-Agent", "scg/"+config.Version)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

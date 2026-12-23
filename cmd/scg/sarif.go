@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/data-insights-ai/rho-scg/internal/config"
 	"github.com/data-insights-ai/rho-scg/manifest"
 )
 
@@ -97,7 +98,7 @@ func writeSARIF(w io.Writer, lockfilePath string, drift []manifest.DriftResult, 
 		Runs: []sarifRun{{
 			Tool: sarifTool{Driver: sarifDriver{
 				Name:           "Supply Chain Guardian",
-				Version:        version,
+				Version:        config.Version,
 				InformationURI: "https://scg.data-insights.ai",
 				Rules: []sarifRule{
 					{

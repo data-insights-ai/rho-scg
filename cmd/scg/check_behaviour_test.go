@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,10 +12,6 @@ import (
 	"github.com/data-insights-ai/rho-scg/manifest"
 	"github.com/data-insights-ai/rho-scg/resolver"
 )
-
-func quietLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-}
 
 // lockfileWith builds a lockfile in which the same references appear across
 // several steps, which is what a real workflow produces.
@@ -67,11 +62,8 @@ func TestDetectDrift_ResolvesEachReferenceOnce(t *testing.T) {
 	lf := lockfileWith(entry, entry, entry, entry)
 
 	r := &countingResolver{hash: "abc123"}
-	_, warnings, err := detectDriftWithPartialFailure(context.Background(), lf,
-		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: r}, quietLogger())
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, warnings := detectDriftWithPartialFailure(context.Background(), lf,
+		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: r}, slog.New(slog.DiscardHandler))
 	if len(warnings) != 0 {
 		t.Fatalf("unexpected warnings: %v", warnings)
 	}
@@ -90,11 +82,8 @@ func TestDetectDrift_ComparesEveryEntry(t *testing.T) {
 	lf := lockfileWith(entry, entry, entry)
 
 	r := &countingResolver{hash: "different-hash"}
-	drift, _, err := detectDriftWithPartialFailure(context.Background(), lf,
-		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: r}, quietLogger())
-	if err != nil {
-		t.Fatal(err)
-	}
+	drift, _ := detectDriftWithPartialFailure(context.Background(), lf,
+		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: r}, slog.New(slog.DiscardHandler))
 	if len(drift) != 3 {
 		t.Errorf("found %d drift results, want 3 (one per entry)", len(drift))
 	}
@@ -111,11 +100,8 @@ func TestDetectDrift_StaleDataIsNotVerified(t *testing.T) {
 	lf := lockfileWith(entry)
 
 	r := &countingResolver{hash: "abc123", stale: true, age: 72 * time.Hour}
-	drift, warnings, err := detectDriftWithPartialFailure(context.Background(), lf,
-		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: r}, quietLogger())
-	if err != nil {
-		t.Fatal(err)
-	}
+	drift, warnings := detectDriftWithPartialFailure(context.Background(), lf,
+		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: r}, slog.New(slog.DiscardHandler))
 	if len(drift) != 0 {
 		t.Error("stale data must not be reported as drift — nothing was actually compared")
 	}
@@ -143,11 +129,8 @@ func TestDetectDrift_DetectsHijackedTag(t *testing.T) {
 			Hash: "0aaccfd150a27a34a12cf405e5a1e58deff3170e", Algorithm: "sha1"},
 	)
 
-	drift, warnings, err := detectDriftWithPartialFailure(context.Background(), lf,
-		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: hijack}, quietLogger())
-	if err != nil {
-		t.Fatal(err)
-	}
+	drift, warnings := detectDriftWithPartialFailure(context.Background(), lf,
+		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: hijack}, slog.New(slog.DiscardHandler))
 	if len(warnings) != 0 {
 		t.Fatalf("unexpected warnings: %v", warnings)
 	}
@@ -156,9 +139,6 @@ func TestDetectDrift_DetectsHijackedTag(t *testing.T) {
 	}
 	if drift[0].Reference != "actions/checkout@v4" {
 		t.Errorf("drift reported on %q, want actions/checkout@v4", drift[0].Reference)
-	}
-	if drift[0].Severity != manifest.SevCritical {
-		t.Errorf("a hijacked tag must be critical, got %v", drift[0].Severity)
 	}
 }
 
@@ -171,11 +151,8 @@ func TestDetectDrift_ResolverFailureBecomesWarning(t *testing.T) {
 	})
 
 	r := &countingResolver{err: errors.New("platform unavailable")}
-	drift, warnings, err := detectDriftWithPartialFailure(context.Background(), lf,
-		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: r}, quietLogger())
-	if err != nil {
-		t.Fatal(err)
-	}
+	drift, warnings := detectDriftWithPartialFailure(context.Background(), lf,
+		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: r}, slog.New(slog.DiscardHandler))
 	if len(drift) != 0 {
 		t.Error("a failed resolution is not drift")
 	}
@@ -190,11 +167,8 @@ func TestDetectDrift_UnknownEcosystemWarns(t *testing.T) {
 		Ecosystem: "cargo", Reference: "serde@1.0", Hash: "abc", Algorithm: "sha256",
 	})
 
-	_, warnings, err := detectDriftWithPartialFailure(context.Background(), lf,
-		map[resolver.Ecosystem]resolver.Resolver{}, quietLogger())
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, warnings := detectDriftWithPartialFailure(context.Background(), lf,
+		map[resolver.Ecosystem]resolver.Resolver{}, slog.New(slog.DiscardHandler))
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "cargo") {
 		t.Errorf("want a warning naming the unknown ecosystem, got %v", warnings)
 	}

@@ -45,7 +45,7 @@ func doWatch(ctx context.Context, client *platform.Client, lockfilePath, repoFla
 	if !client.IsConfigured() {
 		return nil, operational("scg watch needs a key: run 'scg login' or set SCG_API_KEY")
 	}
-	lf, err := readSignedLockfile(lockfilePath)
+	lf, err := openBaseline(lockfilePath)
 	if err != nil {
 		return nil, err
 	}

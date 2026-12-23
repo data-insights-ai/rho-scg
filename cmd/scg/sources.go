@@ -110,11 +110,7 @@ const maxDirectoryEntries = 200_000
 // local actions they use, the lock files and Dockerfiles in its root. init
 // records and check compares what this returns.
 func readProject(root, workflowDir string) ([]*parser.WorkflowFile, error) {
-	paths, err := discoverWorkflows(workflowDir)
-	if err != nil {
-		return nil, err
-	}
-	workflows, err := parseWorkflows(parser.NewWorkflowParser(), paths)
+	workflows, err := readWorkflows(workflowDir)
 	if err != nil {
 		return nil, err
 	}
@@ -274,6 +270,15 @@ func discoverWorkflows(dir string) ([]string, error) {
 
 	sort.Strings(paths)
 	return paths, nil
+}
+
+// readWorkflows parses the workflow files in a directory.
+func readWorkflows(dir string) ([]*parser.WorkflowFile, error) {
+	paths, err := discoverWorkflows(dir)
+	if err != nil {
+		return nil, err
+	}
+	return parseWorkflows(parser.NewWorkflowParser(), paths)
 }
 
 // parseWorkflows parses all workflow files.

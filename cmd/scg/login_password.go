@@ -103,7 +103,7 @@ func postSession(ctx context.Context, client *http.Client, url, session string, 
 		return err
 	}
 	req.Header.Set("X-Session-Token", session)
-	req.Header.Set("User-Agent", "scg/"+version)
+	req.Header.Set("User-Agent", "scg/"+config.Version)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

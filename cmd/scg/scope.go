@@ -25,19 +25,13 @@ func doScope(ctx context.Context, logger *slog.Logger, workflowDir, jobName, ste
 type scopeOutcome struct {
 	Tool       string
 	Source     string
-	Violations []scopeViolation
+	Violations []secretMatch
 }
 
 func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, jobName, stepName string, sanitize bool) (scopeOutcome, error) {
 	var out scopeOutcome
 	// 1. Discover and parse workflows to find the step and its tool.
-	paths, err := discoverWorkflows(workflowDir)
-	if err != nil {
-		return out, err
-	}
-
-	p := parser.NewWorkflowParser()
-	workflows, err := parseWorkflows(p, paths)
+	workflows, err := readWorkflows(workflowDir)
 	if err != nil {
 		return out, err
 	}
@@ -61,28 +55,9 @@ func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, jobN
 	envSecrets := scoper.ScanEnv()
 
 	// 4. Match secrets against forbidden patterns.
-	//
-	// Patterns compile once, up front, and a pattern that will not compile is
-	// a hard error. Skipping it — the previous behaviour — silently permitted
-	// the very secret the rule existed to block.
-	compiled, err := compileForbidden(profile.ForbiddenSecrets)
+	violations, err := forbiddenSecrets(profile, envSecrets)
 	if err != nil {
 		return out, operational("profile for %s: %w", stepTool.Reference, err)
-	}
-
-	var violations []scopeViolation
-	for _, secret := range envSecrets {
-		for i, re := range compiled {
-			if re.MatchString(secret) {
-				violations = append(violations, scopeViolation{
-					Secret:  secret,
-					Pattern: profile.ForbiddenSecrets[i].Pattern,
-					Reason:  profile.ForbiddenSecrets[i].Reason,
-					Tool:    stepTool.Reference,
-				})
-				break
-			}
-		}
 	}
 
 	// 5. --sanitize clears the variables in this process and nowhere else.
@@ -136,14 +111,7 @@ func findStep(workflows []*parser.WorkflowFile, jobName, stepName string) (*pars
 	return found, nil
 }
 
-type scopeViolation struct {
-	Secret  string
-	Pattern string
-	Reason  string
-	Tool    string
-}
-
-func printScopeOutput(w io.Writer, stepName string, tool *parser.ToolRef, profile *platform.ProfileResponse, violations []scopeViolation, sanitized bool) {
+func printScopeOutput(w io.Writer, stepName string, tool *parser.ToolRef, profile *platform.ProfileResponse, violations []secretMatch, sanitized bool) {
 	outf(w, "\n  Step: %s\n", bold(stepName))
 	outf(w, "  Tool: %s\n", cyan(tool.Reference))
 	outf(w, "  Risk: tier %d\n", profile.RiskTier)

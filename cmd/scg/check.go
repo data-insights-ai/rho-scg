@@ -42,7 +42,7 @@ func doCheck(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir,
 func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, lockfilePath, sarifPath string) (checkOutcome, error) {
 	var out checkOutcome
 	// 1. Read the lockfile and verify its signature (mandatory, no bypass).
-	lf, err := readSignedLockfile(lockfilePath)
+	lf, err := openBaseline(lockfilePath)
 	if err != nil {
 		return out, err
 	}
@@ -72,10 +72,7 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 	}
 
 	// 3. Detect drift (continues on per-tool errors).
-	results, warnings, err := detectDriftWithPartialFailure(ctx, lf, buildResolvers(), logger)
-	if err != nil {
-		return out, fmt.Errorf("drift detection: %w", err)
-	}
+	results, warnings := detectDriftWithPartialFailure(ctx, lf, buildResolvers(), logger)
 	out.Results, out.Warnings = results, warnings
 
 	// 4. Emit SARIF before reporting, so the findings reach GitHub code
@@ -143,8 +140,16 @@ func readSignedLockfile(path string) (*manifest.Lockfile, error) {
 	if err := manifest.VerifyLockfile(lf, manifest.NewPlatformVerifier()); err != nil {
 		return nil, fmt.Errorf("signature verification failed: %w", err)
 	}
-	printSuccess(os.Stdout, "Signature verified (SCG platform key %s)", manifest.PlatformKeyFingerprint())
 	return lf, nil
+}
+
+// openBaseline reads the signed lockfile and says so.
+func openBaseline(path string) (*manifest.Lockfile, error) {
+	lf, err := readSignedLockfile(path)
+	if err == nil {
+		printSuccess(os.Stdout, "Signature verified (SCG platform key %s)", manifest.PlatformKeyFingerprint())
+	}
+	return lf, err
 }
 
 // buildResolvers creates platform resolvers for all supported ecosystems.
@@ -242,9 +247,7 @@ func resolveUnique(
 				return
 			}
 
-			if log != nil {
-				log.Info("resolving", "ref", u.Reference, "ecosystem", u.Ecosystem)
-			}
+			log.Info("resolving", "ref", u.Reference, "ecosystem", u.Ecosystem)
 
 			out := refResult{}
 			live, err := res.Resolve(ctx, u.Reference)
@@ -287,7 +290,7 @@ func prefetch(ctx context.Context, refs []uniqueRef, resolvers map[resolver.Ecos
 		if !ok || len(list) < 2 {
 			continue
 		}
-		if err := p.Prefetch(ctx, list); err != nil && log != nil {
+		if err := p.Prefetch(ctx, list); err != nil {
 			log.Info("batch resolve unavailable; resolving one by one", "ecosystem", eco, "err", err)
 		}
 	}
@@ -301,13 +304,8 @@ func detectDriftWithPartialFailure(
 	ctx context.Context,
 	lf *manifest.Lockfile,
 	resolvers map[resolver.Ecosystem]resolver.Resolver,
-	logger ...*slog.Logger,
-) ([]manifest.DriftResult, []string, error) {
-	var log *slog.Logger
-	if len(logger) > 0 {
-		log = logger[0]
-	}
-
+	log *slog.Logger,
+) ([]manifest.DriftResult, []string) {
 	refs, _ := collectUniqueRefs(lf)
 	resolved := resolveUnique(ctx, refs, resolvers, log)
 
@@ -337,7 +335,6 @@ func detectDriftWithPartialFailure(
 						Reference:  tool.Reference,
 						LockedHash: tool.Hash,
 						LiveHash:   got.resolution.Hash,
-						Severity:   manifest.SevCritical,
 						Detail: fmt.Sprintf(
 							"ALERT: %s resolved to different digest. "+
 								"Locked: %s, Live: %s. Possible tag hijack.",
@@ -351,7 +348,7 @@ func detectDriftWithPartialFailure(
 		}
 	}
 
-	return results, warnings, nil
+	return results, warnings
 }
 
 // rootCause unwraps to the innermost error, skipping the nested "resolve X:"

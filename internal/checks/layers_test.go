@@ -17,7 +17,7 @@ var mayImport = map[string][]string{
 	"manifest":        {},
 	"parser":          {},
 	"scoper":          {},
-	"platform":        {"resolver"},
+	"platform":        {"internal/config", "resolver"},
 	"internal/checks": {},
 	"internal/config": {},
 	"internal/repo":   {},

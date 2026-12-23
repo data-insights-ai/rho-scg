@@ -42,10 +42,7 @@ func TestDoCheck_Clean(t *testing.T) {
 	resolvers := map[resolver.Ecosystem]resolver.Resolver{
 		resolver.EcoGitHubAction: mock,
 	}
-	results, _, err := detectDriftWithPartialFailure(ctx, lf, resolvers)
-	if err != nil {
-		t.Fatal(err)
-	}
+	results, _ := detectDriftWithPartialFailure(ctx, lf, resolvers, slog.New(slog.DiscardHandler))
 	if len(results) > 0 {
 		t.Fatalf("expected no drift, got %d result(s)", len(results))
 	}
@@ -97,10 +94,7 @@ func TestDoCheck_DriftDetected(t *testing.T) {
 	resolvers := map[resolver.Ecosystem]resolver.Resolver{
 		resolver.EcoGitHubAction: mock,
 	}
-	results, _, driftErr := detectDriftWithPartialFailure(ctx, lf, resolvers)
-	if driftErr != nil {
-		t.Fatal(driftErr)
-	}
+	results, _ := detectDriftWithPartialFailure(ctx, lf, resolvers, slog.New(slog.DiscardHandler))
 
 	if len(results) == 0 {
 		t.Fatal("expected drift to be detected, got none")
@@ -111,9 +105,6 @@ func TestDoCheck_DriftDetected(t *testing.T) {
 	for _, d := range results {
 		if d.Reference == "actions/checkout@v4" {
 			found = true
-			if d.Severity != manifest.SevCritical {
-				t.Errorf("expected CRITICAL severity, got %s", d.Severity)
-			}
 			if d.LockedHash != "ff00bad1337cafe0000000000000000000000000" {
 				t.Errorf("locked hash mismatch: %s", d.LockedHash)
 			}
@@ -169,10 +160,7 @@ func TestDoCheck_DriftDetected_MultipleTools(t *testing.T) {
 	resolvers := map[resolver.Ecosystem]resolver.Resolver{
 		resolver.EcoGitHubAction: mock,
 	}
-	results, _, err := detectDriftWithPartialFailure(ctx, lf, resolvers)
-	if err != nil {
-		t.Fatal(err)
-	}
+	results, _ := detectDriftWithPartialFailure(ctx, lf, resolvers, slog.New(slog.DiscardHandler))
 
 	// Both should be detected. The actual count may be higher if checkout
 	// appears in multiple steps (each step entry is checked independently).

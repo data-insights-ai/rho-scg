@@ -178,9 +178,6 @@ func TestWatchCommands(t *testing.T) {
 	if len(*paths) == 0 || !strings.Contains(strings.Join(*paths, "|"), "GET /v1/intel/private/stix") {
 		t.Fatalf("paths = %v", *paths)
 	}
-	if joinRepos([]string{"a", "b"}) != "a, b" {
-		t.Fatal("joinRepos")
-	}
 
 	// A wrong key is operational, never a finding.
 	t.Setenv("SCG_API_KEY", "scg_wrong")

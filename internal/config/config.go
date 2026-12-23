@@ -6,6 +6,9 @@ import (
 	"strings"
 )
 
+// Version is the build. main sets it; requests and reports name it.
+var Version = "dev"
+
 // SCGConfig holds all SCG configuration values.
 type SCGConfig struct {
 	// PlatformAPIKey for higher rate limits (optional, 20/hr without).

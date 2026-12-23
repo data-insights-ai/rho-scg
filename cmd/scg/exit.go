@@ -105,3 +105,27 @@ func exitCodeFor(err error) int {
 	}
 	return ExitFinding
 }
+
+// finish runs a command. With --json, what it prints for people goes to stderr
+// and the result to stdout: fill adds what was found and names the status of a
+// finding; any other failure is an "error", since an outage is no finding.
+func finish(jsonOut bool, result *JSONResult, run func() error, fill func(*JSONResult) (finding string)) error {
+	if !jsonOut {
+		return run()
+	}
+	var err error
+	humanToStderr(func() { err = run() })
+	finding := fill(result)
+	result.Status, result.ExitCode = "ok", exitCodeFor(err)
+	if err != nil {
+		result.Status, result.Error = "error", err.Error()
+		if result.ExitCode == ExitFinding {
+			result.Status = finding
+		}
+	}
+	writeJSON(result)
+	if err != nil {
+		return &reportedError{code: result.ExitCode, err: err}
+	}
+	return nil
+}

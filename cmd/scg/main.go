@@ -17,15 +17,12 @@ import (
 	"os/signal"
 
 	"github.com/data-insights-ai/rho-scg/internal/config"
-	"github.com/data-insights-ai/rho-scg/platform"
 )
 
 var version = "dev"
 
 func main() {
-	// The platform client identifies the build in its User-Agent; without
-	// this every released binary would call itself scg/dev.
-	platform.Version = version
+	config.Version = version
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
@@ -126,31 +123,13 @@ func runInit(ctx context.Context, command string, args []string) error {
 	logger := makeLogger(*verbose)
 	resolvers := buildResolvers()
 
-	run := func() {
-		err = classifyDeadline(ctx, doInit(ctx, logger, *rootFlag, *workflowDir, *lockfile, resolvers, newPlatformSigner()), limit)
+	return finish(*jsonOut, &JSONResult{Command: command}, func() error {
+		err := classifyDeadline(ctx, doInit(ctx, logger, *rootFlag, *workflowDir, *lockfile, resolvers, newPlatformSigner()), limit)
 		if err == nil && *watch {
 			err = watchAfterWrite(ctx, *lockfile, *repoFlag)
 		}
-	}
-	if *jsonOut {
-		humanToStderr(run)
-	} else {
-		run()
-	}
-	if *jsonOut {
-		result := &JSONResult{Command: command, Status: "ok", ExitCode: 0}
-		if err != nil {
-			result.Status = "error"
-			result.ExitCode = exitCodeFor(err)
-			result.Error = err.Error()
-		}
-		writeJSON(result)
-		if err != nil {
-			return &reportedError{code: result.ExitCode, err: err}
-		}
-		return nil
-	}
-	return err
+		return err
+	}, func(*JSONResult) string { return "error" })
 }
 
 func runCheck(ctx context.Context, args []string) error {
@@ -177,43 +156,23 @@ func runCheck(ctx context.Context, args []string) error {
 	logger := makeLogger(*verbose)
 
 	var outcome checkOutcome
-	run := func() {
+	return finish(*jsonOut, &JSONResult{Command: "check"}, func() (err error) {
 		outcome, err = doCheckDetailed(ctx, logger, *rootFlag, *workflowDir, *lockfile, *sarif)
-		err = classifyDeadline(ctx, err, limit)
-	}
-	if *jsonOut {
-		humanToStderr(run)
-	} else {
-		run()
-	}
-	if *jsonOut {
-		result := &JSONResult{Command: "check", Status: "ok", ExitCode: 0}
+		return classifyDeadline(ctx, err, limit)
+	}, func(result *JSONResult) string {
 		result.Summary = &JSONSummary{Total: outcome.Total, Verified: outcome.Verified, Drifted: len(outcome.Results), Unverified: len(outcome.Warnings)}
 		result.Drift = jsonDrift(outcome.Results)
 		result.Unverified = outcome.Warnings
 		result.Changes = jsonChanges(outcome.Selection)
 		result.NotCovered = jsonNotCovered(outcome.NotCovered)
-		if err != nil {
-			result.Status = "drift_detected"
-			if len(outcome.Results) == 0 {
-				result.Status = "baseline_outdated"
-				if len(outcome.Selection) == 0 {
-					result.Status = "error" // the lockfile itself
-				}
-			}
-			result.ExitCode = exitCodeFor(err)
-			if result.ExitCode != ExitFinding {
-				result.Status = "error" // an outage is not a finding
-			}
-			result.Error = err.Error()
+		switch {
+		case len(outcome.Results) > 0:
+			return "drift_detected"
+		case len(outcome.Selection) > 0:
+			return "baseline_outdated"
 		}
-		writeJSON(result)
-		if err != nil {
-			return &reportedError{code: result.ExitCode, err: err}
-		}
-		return nil
-	}
-	return err
+		return "error" // the lockfile itself
+	})
 }
 
 func runScope(ctx context.Context, args []string) error {
@@ -236,33 +195,16 @@ func runScope(ctx context.Context, args []string) error {
 	logger := makeLogger(*verbose)
 
 	var outcome scopeOutcome
-	var err error
-	run := func() { outcome, err = doScopeDetailed(ctx, logger, *workflowDir, *jobName, *stepName, *sanitize) }
-	if *jsonOut {
-		humanToStderr(run)
-	} else {
-		run()
-	}
-	if *jsonOut {
-		result := &JSONResult{Command: "scope", Status: "ok", ExitCode: 0, Tool: outcome.Tool, ProfileSource: outcome.Source}
+	return finish(*jsonOut, &JSONResult{Command: "scope"}, func() (err error) {
+		outcome, err = doScopeDetailed(ctx, logger, *workflowDir, *jobName, *stepName, *sanitize)
+		return err
+	}, func(result *JSONResult) string {
+		result.Tool, result.ProfileSource = outcome.Tool, outcome.Source
 		for _, v := range outcome.Violations {
-			result.Violations = append(result.Violations, JSONViolation{Step: *stepName, Secret: v.Secret, Pattern: v.Pattern, Reason: v.Reason, Tool: v.Tool})
+			result.Violations = append(result.Violations, JSONViolation{Step: *stepName, Secret: v.Secret, Pattern: v.Pattern, Reason: v.Reason, Tool: outcome.Tool})
 		}
-		if err != nil {
-			result.Status = "violations_found"
-			result.ExitCode = exitCodeFor(err)
-			if result.ExitCode != ExitFinding {
-				result.Status = "error" // an outage is not a finding
-			}
-			result.Error = err.Error()
-		}
-		writeJSON(result)
-		if err != nil {
-			return &reportedError{code: result.ExitCode, err: err}
-		}
-		return nil
-	}
-	return err
+		return "violations_found"
+	})
 }
 
 func runAudit(ctx context.Context, args []string) error {
@@ -288,17 +230,10 @@ func runAudit(ctx context.Context, args []string) error {
 	resolvers := buildResolvers()
 
 	var outcome auditOutcome
-	run := func() {
+	return finish(*jsonOut, &JSONResult{Command: "audit"}, func() (err error) {
 		outcome, err = doAuditDetailed(ctx, logger, *workflowDir, *lockfile, resolvers)
-		err = classifyDeadline(ctx, err, limit)
-	}
-	if *jsonOut {
-		humanToStderr(run)
-	} else {
-		run()
-	}
-	if *jsonOut {
-		result := &JSONResult{Command: "audit", Status: "ok", ExitCode: 0}
+		return classifyDeadline(ctx, err, limit)
+	}, func(result *JSONResult) string {
 		result.AuditDrift = jsonDrift(outcome.Drift)
 		result.Unverified = outcome.Unverified
 		result.Skipped = outcome.Skipped
@@ -307,21 +242,8 @@ func runAudit(ctx context.Context, args []string) error {
 		for _, v := range outcome.Violations {
 			result.AuditViolations = append(result.AuditViolations, JSONViolation{Step: v.StepName, Secret: v.Secret, Pattern: v.Pattern, Reason: v.Reason})
 		}
-		if err != nil {
-			result.Status = "issues_found"
-			result.ExitCode = exitCodeFor(err)
-			if result.ExitCode != ExitFinding {
-				result.Status = "error" // an outage is not a finding
-			}
-			result.Error = err.Error()
-		}
-		writeJSON(result)
-		if err != nil {
-			return &reportedError{code: result.ExitCode, err: err}
-		}
-		return nil
-	}
-	return err
+		return "issues_found"
+	})
 }
 
 func runIntel(ctx context.Context, args []string) error {

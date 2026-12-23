@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -55,10 +56,7 @@ func TestDetectDrift_OneRequestPerLockfile(t *testing.T) {
 		resolvers := map[resolver.Ecosystem]resolver.Resolver{
 			resolver.EcoGitHubAction: platform.NewPlatformResolver(client, resolver.EcoGitHubAction),
 		}
-		drift, warnings, err := detectDriftWithPartialFailure(context.Background(), lf, resolvers, quietLogger())
-		if err != nil {
-			t.Fatal(err)
-		}
+		drift, warnings := detectDriftWithPartialFailure(context.Background(), lf, resolvers, slog.New(slog.DiscardHandler))
 		return drift, warnings
 	}
 	drift, warnings := run()

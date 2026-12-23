@@ -22,12 +22,9 @@ import (
 	"github.com/data-insights-ai/rho-scg/resolver"
 )
 
-// doInit scans workflows, resolves via the platform, builds and signs a lockfile.
-// No local graph, no DSM bootstrap — the platform handles everything.
-// LockfileSigner obtains a signature for canonical lockfile bytes. Injecting it
-// rather than reaching for the platform client inside doInit is what lets the
-// tests run without a network: the alternative, a local fallback signer, is the
-// very thing that produced unverifiable lockfiles in production.
+// LockfileSigner obtains a signature for canonical lockfile bytes. It is passed
+// in so that tests run without a network and without a local fallback signer,
+// which once produced unverifiable lockfiles in production.
 type LockfileSigner interface {
 	SignLockfile(ctx context.Context, lf *manifest.Lockfile) error
 }
@@ -45,6 +42,7 @@ func newPlatformSigner() *platformSigner {
 	return &platformSigner{client: platform.NewClient(cfg.PlatformBaseURL, cfg.PlatformAPIKey)}
 }
 
+// doInit records what the project declares in a signed lockfile.
 func doInit(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, lockfilePath string, resolvers map[resolver.Ecosystem]resolver.Resolver, signer LockfileSigner) error {
 	root := resolveProjectRoot(projectRoot, workflowDir)
 
@@ -52,14 +50,30 @@ func doInit(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, 
 	if err != nil {
 		return err
 	}
+	lf, resolved, err := createBaseline(ctx, logger, root, workflows, resolvers, signer)
+	if err != nil {
+		return err
+	}
+	if err := manifest.WriteLockfile(lockfilePath, lf); err != nil {
+		return err
+	}
 
+	printInitSummary(os.Stdout, workflows, resolved, lockfilePath)
+	return nil
+}
+
+// createBaseline resolves what the project declares and has the platform sign
+// the result.
+func createBaseline(
+	ctx context.Context, logger *slog.Logger, root string, workflows []*parser.WorkflowFile, resolvers map[resolver.Ecosystem]resolver.Resolver, signer LockfileSigner,
+) (*manifest.Lockfile, map[uniqueRef]*resolver.Resolution, error) {
 	uniqueTools := collectUniqueTools(workflows)
 	logger.Info("found dependencies", "tools", len(uniqueTools))
 
 	// An empty lockfile looks protective and protects nothing, so a project
 	// with no supported input is told so instead of being handed one.
 	if len(uniqueTools) == 0 {
-		return fmt.Errorf("no supported dependencies found in %q\n"+
+		return nil, nil, fmt.Errorf("no supported dependencies found in %q\n"+
 			"scg reads .github/workflows/*.yml, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, "+
 			"poetry.lock, uv.lock, Pipfile.lock, requirements*.txt, Dockerfile and Containerfile. "+
 			"Run from your project root, or pass "+
@@ -76,7 +90,7 @@ func doInit(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, 
 	}
 	resolved, private, err := resolveTools(ctx, logger, uniqueTools, elsewhere, resolvers)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	moveUnprovable(workflows, func(tool parser.ToolRef, _ string) (string, bool) {
 		u := uniqueRef{Ecosystem: tool.Ecosystem, Reference: tool.Reference}
@@ -89,41 +103,29 @@ func doInit(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, 
 	for _, wf := range workflows {
 		for _, t := range wf.Tools {
 			if res := resolved[uniqueRef{Ecosystem: t.Ecosystem, Reference: t.Reference}]; res != nil && otherArtifact(t.Integrity, res.Hash) {
-				return fmt.Errorf("%s demands another file for %s than the one npm published (%s instead of %s); no baseline is recorded from it", wf.Path, t.Reference, t.Integrity, res.Hash)
+				return nil, nil, fmt.Errorf("%s demands another file for %s than the one npm published (%s instead of %s); no baseline is recorded from it", wf.Path, t.Reference, t.Integrity, res.Hash)
 			}
 		}
 	}
 
 	lf := buildLockfile(workflows, resolved)
 
-	// The repository the lockfile belongs to, when it can be told: the
-	// platform keys watches by it. Best effort; PipelineEntry.Repo is an
-	// existing optional field, so older readers are unaffected.
+	// The platform keys watches by the repository, where it can be told.
 	if name, err := repo.Detect(root, ""); err == nil {
 		for i := range lf.Pipelines {
 			lf.Pipelines[i].Repo = name
 		}
 	}
 
-	// Sign via the platform. There is deliberately no fallback.
-	//
-	// The previous local fallback generated an ephemeral keypair, signed with
-	// it, and discarded the private half — producing a signature nobody could
-	// ever attest to, which check then reported as "Signature verified". An
-	// unverifiable lockfile is worse than an unsigned one, because it claims a
-	// property it does not have. If signing fails, init fails.
+	// There is deliberately no fallback to a local key: a lockfile nobody can
+	// verify is worse than an unsigned one, because it claims a property it
+	// does not have. If signing fails, init fails.
 	if err := signer.SignLockfile(ctx, lf); err != nil {
-		return operational("cannot sign lockfile: %w\n"+
+		return nil, nil, operational("cannot sign lockfile: %w\n"+
 			"scg init will not write an unsigned lockfile. Check connectivity to "+
 			"the SCG platform, or set SCG_API_KEY if you are rate limited", err)
 	}
-
-	if err := manifest.WriteLockfile(lockfilePath, lf); err != nil {
-		return err
-	}
-
-	printInitSummary(os.Stdout, workflows, resolved, lockfilePath)
-	return nil
+	return lf, resolved, nil
 }
 
 // signViaPlat sends the lockfile content to the platform for signing.

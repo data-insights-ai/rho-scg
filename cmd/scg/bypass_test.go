@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,7 +172,7 @@ func TestInit_WritesNoCredentials(t *testing.T) {
 func TestInit_RefusesAnotherArtifact(t *testing.T) {
 	p := newProject(t, map[string]string{ci: "jobs: {a: {steps: [{uses: actions/checkout@v4}]}}"})
 	p.write(t, "package-lock.json", `{"packages":{"node_modules/a":{"version":"1.0.0","integrity":"sha512-evil"}}}`)
-	err := doInit(t.Context(), quietLogger(), p.root, p.workflows, p.lock, buildResolvers(), testSigner(t))
+	err := doInit(t.Context(), slog.New(slog.DiscardHandler), p.root, p.workflows, p.lock, buildResolvers(), testSigner(t))
 	if err == nil || exitCodeFor(err) != ExitFinding {
 		t.Fatalf("err = %v", err)
 	}
@@ -185,7 +186,7 @@ func TestInit_PrivatePackages(t *testing.T) {
 	p := newProject(t, map[string]string{ci: "jobs: {a: {steps: [{uses: actions/checkout@v4}]}}"})
 	p.private = "corp"
 	p.write(t, "package-lock.json", private("sha512-one"))
-	if err := doInit(t.Context(), quietLogger(), p.root, p.workflows, p.lock, buildResolvers(), testSigner(t)); err != nil {
+	if err := doInit(t.Context(), slog.New(slog.DiscardHandler), p.root, p.workflows, p.lock, buildResolvers(), testSigner(t)); err != nil {
 		t.Fatal(err)
 	}
 	if out, code := p.check(t); code != ExitClean || len(out.NotCovered) != 1 {
@@ -196,7 +197,7 @@ func TestInit_PrivatePackages(t *testing.T) {
 		t.Errorf("another file: exit %d", code)
 	}
 	p.write(t, "package-lock.json", `{"packages":{"node_modules/corp":{"version":"1.0.0","integrity":"sha512-one"}}}`)
-	if err := doInit(t.Context(), quietLogger(), p.root, p.workflows, p.lock, buildResolvers(), testSigner(t)); err == nil {
+	if err := doInit(t.Context(), slog.New(slog.DiscardHandler), p.root, p.workflows, p.lock, buildResolvers(), testSigner(t)); err == nil {
 		t.Error("a package npm should have but has not was recorded")
 	}
 }

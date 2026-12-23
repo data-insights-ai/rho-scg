@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -111,7 +112,7 @@ func TestRequestCost_InitAndCheck(t *testing.T) {
 
 	lockfilePath := filepath.Join(root, "scg.lock")
 	workflows := filepath.Join(root, ".github", "workflows")
-	if err := doInit(context.Background(), quietLogger(), root, workflows, lockfilePath,
+	if err := doInit(context.Background(), slog.New(slog.DiscardHandler), root, workflows, lockfilePath,
 		buildResolvers(), testSigner(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestRequestCost_InitAndCheck(t *testing.T) {
 	}
 
 	before := initTotal
-	if _, err := doCheckDetailed(context.Background(), quietLogger(), root, workflows, lockfilePath, ""); err != nil {
+	if _, err := doCheckDetailed(context.Background(), slog.New(slog.DiscardHandler), root, workflows, lockfilePath, ""); err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	checkCounts, checkTotal := counter.counts()
@@ -153,7 +154,7 @@ func TestRequestCost_SignsOnce(t *testing.T) {
 	counter := newCountingPlatform(t, nil)
 	// The platform signer is used here on purpose: signing is a request and
 	// belongs in the measurement.
-	if err := doInit(context.Background(), quietLogger(), root, filepath.Join(root, ".github", "workflows"),
+	if err := doInit(context.Background(), slog.New(slog.DiscardHandler), root, filepath.Join(root, ".github", "workflows"),
 		filepath.Join(root, "scg.lock"), buildResolvers(), newPlatformSigner()); err != nil {
 		t.Fatal(err)
 	}

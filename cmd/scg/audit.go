@@ -16,15 +16,13 @@ import (
 	"github.com/data-insights-ai/rho-scg/scoper"
 )
 
+// auditViolation is a forbidden secret and the step whose tool would see it.
 type auditViolation struct {
 	StepName string
-	Secret   string
-	Pattern  string
-	Reason   string
+	secretMatch
 }
 
-// doAudit runs a full security audit: drift detection + secret exposure analysis.
-// Both layers go through the platform — no local graph.
+// doAudit runs both parts of the audit: drift and exposed secrets.
 func doAudit(ctx context.Context, logger *slog.Logger, workflowDir, lockfilePath string, resolvers map[resolver.Ecosystem]resolver.Resolver) error {
 	_, err := doAuditDetailed(ctx, logger, workflowDir, lockfilePath, resolvers)
 	return err
@@ -42,55 +40,76 @@ type auditOutcome struct {
 	// Selection and NotCovered are as in a check.
 	Selection  []selectionChange
 	NotCovered []parser.UnsupportedRef
+	// LockedEntries is how many entries of the baseline were compared.
+	LockedEntries int
 }
 
 func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lockfilePath string, resolvers map[resolver.Ecosystem]resolver.Resolver) (auditOutcome, error) {
-	var out auditOutcome
 	workflows, err := readProject(resolveProjectRoot("", workflowDir), workflowDir)
 	if err != nil {
-		return out, operational("read project: %w", err)
+		return auditOutcome{}, operational("read project: %w", err)
+	}
+	// The signature is checked exactly as scg check does: an audit that trusted
+	// an unverified record would report on a file an attacker could have written.
+	var lf *manifest.Lockfile
+	if _, statErr := os.Stat(lockfilePath); statErr == nil {
+		if lf, err = openBaseline(lockfilePath); err != nil {
+			return auditOutcome{}, err
+		}
+	}
+	cfg := config.Load()
+	out, err := audit(ctx, logger, workflows, lf, resolvers, platform.NewClient(cfg.PlatformBaseURL, cfg.PlatformAPIKey))
+	for _, w := range out.Unverified {
+		printWarning(os.Stdout, "%s", w)
+	}
+	if err != nil {
+		return out, err
+	}
+	if lf == nil {
+		out.Skipped = append([]string{"dependency integrity: no baseline at " + lockfilePath}, out.Skipped...)
 	}
 	if !slices.ContainsFunc(workflows, func(wf *parser.WorkflowFile) bool { return wf.Type == "github_actions" }) {
-		out.Skipped = append(out.Skipped, "secret scoping: no workflow files under "+workflowDir)
+		out.Skipped = append([]string{"secret scoping: no workflow files under " + workflowDir}, out.Skipped...)
 	}
 
-	// Layer 1: drift against the recorded baseline. The signature is checked
-	// against the pinned platform key exactly as scg check does; an audit
-	// that trusted an unverified record would report on a file an attacker
-	// could have written.
-	var driftResults []manifest.DriftResult
-	var lockedEntries int
-	if _, statErr := os.Stat(lockfilePath); statErr == nil {
-		lf, err := readSignedLockfile(lockfilePath)
-		if err != nil {
-			return out, err
-		}
-		lockedEntries = countLockedTools(lf)
-		out.Selection = compareSelection(workflows, lf)
+	if len(out.Selection) > 0 {
+		printSelectionChanges(os.Stdout, out.Selection)
+	}
+	printNotCovered(os.Stdout, workflows)
+	issues := len(out.Drift) + len(out.Violations) + len(out.Selection)
+	printAuditReport(os.Stdout, workflows, out, issues)
 
-		var driftWarnings []string
-		driftResults, driftWarnings, err = detectDriftWithPartialFailure(ctx, lf, resolvers, logger)
-		if err != nil {
-			return out, fmt.Errorf("drift detection: %w", err)
-		}
-		for _, w := range driftWarnings {
-			printWarning(os.Stdout, "%s", w)
-		}
-		out.Unverified = driftWarnings
-		for _, w := range driftWarnings {
+	// A finding is reported before incompleteness: a confirmed drift or a
+	// secret violation stays a finding even when other items were skipped.
+	if issues > 0 {
+		return out, fmt.Errorf("audit found %d issue(s)", issues)
+	}
+	if len(out.Skipped) > 0 {
+		return out, operational("incomplete audit: %d check(s) could not be completed \u2014 this is not a clean result", len(out.Skipped))
+	}
+	return out, nil
+}
+
+// audit compares a project with its baseline, if it has one, and the secrets of
+// this environment with the profiles of the tools its workflows run.
+func audit(
+	ctx context.Context, logger *slog.Logger, workflows []*parser.WorkflowFile, lf *manifest.Lockfile,
+	resolvers map[resolver.Ecosystem]resolver.Resolver, client *platform.Client,
+) (auditOutcome, error) {
+	var out auditOutcome
+	if lf != nil {
+		out.LockedEntries = countLockedTools(lf)
+		out.Selection = compareSelection(workflows, lf)
+		out.Drift, out.Unverified = detectDriftWithPartialFailure(ctx, lf, resolvers, logger)
+		for _, w := range out.Unverified {
 			out.Skipped = append(out.Skipped, "dependency integrity: "+w)
 		}
-	} else {
-		out.Skipped = append(out.Skipped, "dependency integrity: no baseline at "+lockfilePath)
+	}
+	for _, wf := range workflows {
+		out.NotCovered = append(out.NotCovered, wf.Unsupported...)
 	}
 
-	// Layer 2: Secret scoping via platform profiles.
-	cfg := config.Load()
-	client := platform.NewClient(cfg.PlatformBaseURL, cfg.PlatformAPIKey)
 	envSecrets := scoper.ScanEnv()
-
-	var violations []auditViolation
-
 	type use struct{ path, job, step, ref string } // steps of two jobs may share a name
 	seen := make(map[use]bool)
 	missing := make(map[string]bool)
@@ -109,8 +128,7 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 			profile, err := client.FetchProfile(ctx, tool.Ecosystem, baseRef)
 			if err != nil {
 				// A tool without a profile is a tool whose secrets nobody
-				// compared. Saying so is the difference between "clean" and
-				// "not looked at".
+				// compared: "not looked at", not "clean".
 				logger.Info("no profile for tool", "ref", baseRef, "err", err)
 				missing[this.ref] = true
 				reason := "secret scoping: no profile for " + baseRef
@@ -120,49 +138,14 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 				out.Skipped = append(out.Skipped, reason)
 				continue
 			}
-
-			compiled, err := compileForbidden(profile.ForbiddenSecrets)
+			found, err := forbiddenSecrets(profile, envSecrets)
 			if err != nil {
 				return out, operational("profile for %s: %w", baseRef, err)
 			}
-
-			for _, secret := range envSecrets {
-				for i, re := range compiled {
-					if re.MatchString(secret) {
-						violations = append(violations, auditViolation{
-							StepName: tool.StepName,
-							Secret:   secret,
-							Pattern:  profile.ForbiddenSecrets[i].Pattern,
-							Reason:   profile.ForbiddenSecrets[i].Reason,
-						})
-						break
-					}
-				}
+			for _, f := range found {
+				out.Violations = append(out.Violations, auditViolation{StepName: tool.StepName, secretMatch: f})
 			}
 		}
-	}
-
-	out.Drift = driftResults
-	out.Violations = violations
-
-	// Print report.
-	if len(out.Selection) > 0 {
-		printSelectionChanges(os.Stdout, out.Selection)
-	}
-	for _, wf := range workflows {
-		out.NotCovered = append(out.NotCovered, wf.Unsupported...)
-	}
-	printNotCovered(os.Stdout, workflows)
-	issues := len(driftResults) + len(violations) + len(out.Selection)
-	printAuditReport(os.Stdout, workflows, driftResults, violations, out.Skipped, lockedEntries, issues)
-
-	// A finding is reported before incompleteness: a confirmed drift or a
-	// secret violation stays a finding even when other items were skipped.
-	if issues > 0 {
-		return out, fmt.Errorf("audit found %d issue(s)", issues)
-	}
-	if len(out.Skipped) > 0 {
-		return out, operational("incomplete audit: %d check(s) could not be completed \u2014 this is not a clean result", len(out.Skipped))
 	}
 	return out, nil
 }
@@ -182,10 +165,8 @@ func countLockedTools(lf *manifest.Lockfile) int {
 func printAuditReport(
 	w *os.File,
 	workflows []*parser.WorkflowFile,
-	driftResults []manifest.DriftResult,
-	violations []auditViolation,
-	skipped []string,
-	lockedEntries, issues int,
+	out auditOutcome,
+	issues int,
 ) {
 	outf(w, "\n  %s\n\n", bold("SCG Audit Report"))
 
@@ -199,12 +180,12 @@ func printAuditReport(
 
 	outf(w, "  %s\n", bold("Dependency Integrity"))
 	switch {
-	case lockedEntries == 0:
+	case out.LockedEntries == 0:
 		printWarning(w, "No signed baseline was compared.")
-	case len(driftResults) == 0:
-		printSuccess(w, "No drift detected in %d baseline entries.", lockedEntries)
+	case len(out.Drift) == 0:
+		printSuccess(w, "No drift detected in %d baseline entries.", out.LockedEntries)
 	default:
-		for _, d := range driftResults {
+		for _, d := range out.Drift {
 			printFailure(w, "CRITICAL: %s", d.Reference)
 			outf(w, "      Locked: %s\n", dim(d.LockedHash))
 			outf(w, "      Live:   %s\n", dim(d.LiveHash))
@@ -213,18 +194,18 @@ func printAuditReport(
 	outln(w)
 
 	outf(w, "  %s\n", bold("Secret Exposure"))
-	if len(violations) == 0 {
+	if len(out.Violations) == 0 {
 		printSuccess(w, "No secret violations found.")
 	} else {
-		for _, v := range violations {
+		for _, v := range out.Violations {
 			printFailure(w, "Step %q: %s — %s", v.StepName, v.Secret, v.Reason)
 		}
 	}
 	outln(w)
 
-	if len(skipped) > 0 {
+	if len(out.Skipped) > 0 {
 		outf(w, "  %s\n", bold("Not checked"))
-		for _, s := range skipped {
+		for _, s := range out.Skipped {
 			printWarning(w, "%s", s)
 		}
 		outln(w)
@@ -233,12 +214,12 @@ func printAuditReport(
 	switch {
 	case issues > 0:
 		outf(w, "  Result: %s (%d issue(s))\n\n", red(bold("FAIL")), issues)
-	case len(skipped) > 0:
+	case len(out.Skipped) > 0:
 		// Never PASS on an audit that did not complete: a clean report the
 		// reader cannot distinguish from an unchecked one is the failure
 		// mode this command exists to avoid.
-		outf(w, "  Result: %s (%d check(s) not completed)\n\n", bold("INCOMPLETE"), len(skipped))
+		outf(w, "  Result: %s (%d check(s) not completed)\n\n", bold("INCOMPLETE"), len(out.Skipped))
 	default:
-		outf(w, "  Result: %s (%d baseline entries compared)\n\n", green(bold("PASS")), lockedEntries)
+		outf(w, "  Result: %s (%d baseline entries compared)\n\n", green(bold("PASS")), out.LockedEntries)
 	}
 }

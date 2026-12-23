@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/data-insights-ai/rho-scg/internal/config"
 )
 
 // Sentinel errors. Callers must be able to branch on why a call failed: a rate
@@ -50,10 +52,6 @@ const (
 
 	defaultTimeout = 30 * time.Second
 )
-
-// Version is stamped into the User-Agent so the platform can attribute traffic
-// and correlate a client bug with a release. Overridden from main at build time.
-var Version = "dev"
 
 // Client is the SCG Platform API client.
 type Client struct {
@@ -290,7 +288,7 @@ func (c *Client) attempt(ctx context.Context, method, path string, body []byte, 
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "scg/"+Version)
+	req.Header.Set("User-Agent", "scg/"+config.Version)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

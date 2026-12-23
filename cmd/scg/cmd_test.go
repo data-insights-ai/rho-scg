@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -53,7 +54,7 @@ func TestDoCheck_CleanRun(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workflows, "ci.yml"), []byte("jobs: {a: {steps: [{uses: actions/checkout@v4}]}}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := doCheck(context.Background(), quietLogger(), dir, workflows, path, ""); err != nil {
+	if err := doCheck(context.Background(), slog.New(slog.DiscardHandler), dir, workflows, path, ""); err != nil {
 		t.Fatalf("a clean lockfile must verify: %v", err)
 	}
 }
@@ -70,7 +71,7 @@ func TestDoCheck_RejectsUnsignedLockfile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := doCheck(context.Background(), quietLogger(), "", "", path, "")
+	err := doCheck(context.Background(), slog.New(slog.DiscardHandler), "", "", path, "")
 	if err == nil {
 		t.Fatal("an unsigned lockfile must not verify")
 	}
@@ -106,14 +107,14 @@ func TestDoCheck_RejectsForeignSignature(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := doCheck(context.Background(), quietLogger(), "", "", path, ""); err == nil {
+	if err := doCheck(context.Background(), slog.New(slog.DiscardHandler), "", "", path, ""); err == nil {
 		t.Fatal("a lockfile signed by an attacker-generated key must not verify")
 	}
 }
 
 // A missing lockfile is an ordinary, explainable failure.
 func TestDoCheck_MissingLockfile(t *testing.T) {
-	err := doCheck(context.Background(), quietLogger(), "", "", filepath.Join(t.TempDir(), "absent.lock"), "")
+	err := doCheck(context.Background(), slog.New(slog.DiscardHandler), "", "", filepath.Join(t.TempDir(), "absent.lock"), "")
 	if err == nil {
 		t.Fatal("a missing lockfile must be an error")
 	}
@@ -297,7 +298,7 @@ func TestDoAudit_WithoutLockfile(t *testing.T) {
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)
 
 	mock := newMockResolver()
-	out, err := doAuditDetailed(context.Background(), quietLogger(), testdataDir(),
+	out, err := doAuditDetailed(context.Background(), slog.New(slog.DiscardHandler), testdataDir(),
 		filepath.Join(t.TempDir(), "absent.lock"),
 		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: mock})
 	// Without a baseline nothing was compared. The audit still runs its
@@ -338,7 +339,7 @@ func TestDoAudit_ReportsForbiddenSecretInEnvironment(t *testing.T) {
 	t.Setenv("SCG_AUDIT_TEST_TOKEN", "super-secret-value")
 
 	mock := newMockResolver()
-	err := doAudit(context.Background(), quietLogger(), testdataDir(),
+	err := doAudit(context.Background(), slog.New(slog.DiscardHandler), testdataDir(),
 		filepath.Join(t.TempDir(), "absent.lock"),
 		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: mock})
 	if err == nil {
@@ -365,7 +366,7 @@ func TestDoAudit_MalformedProfilePatternIsOperational(t *testing.T) {
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)
 
 	mock := newMockResolver()
-	err := doAudit(context.Background(), quietLogger(), testdataDir(),
+	err := doAudit(context.Background(), slog.New(slog.DiscardHandler), testdataDir(),
 		filepath.Join(t.TempDir(), "absent.lock"),
 		map[resolver.Ecosystem]resolver.Resolver{resolver.EcoGitHubAction: mock})
 	if err == nil {
@@ -378,7 +379,7 @@ func TestDoAudit_MalformedProfilePatternIsOperational(t *testing.T) {
 }
 
 func TestDoAudit_MissingWorkflowDir(t *testing.T) {
-	err := doAudit(context.Background(), quietLogger(),
+	err := doAudit(context.Background(), slog.New(slog.DiscardHandler),
 		filepath.Join(t.TempDir(), "no-such-dir"), "scg.lock",
 		map[resolver.Ecosystem]resolver.Resolver{})
 	if err == nil {
@@ -395,7 +396,6 @@ func TestWriteSARIF_IsValidAndCarriesFindings(t *testing.T) {
 		Reference:  "actions/checkout@v4",
 		LockedHash: "34e114876b0b",
 		LiveHash:   "11d5960a3267",
-		Severity:   manifest.SevCritical,
 	}}
 	warnings := []string{"github/codeql-action@v3 — platform data is stale"}
 
@@ -509,7 +509,7 @@ func TestDoCheck_WritesSARIFFile(t *testing.T) {
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)
 
 	// Drift is expected; the report must be written regardless.
-	_ = doCheck(context.Background(), quietLogger(), "", "", lockPath, sarifPath)
+	_ = doCheck(context.Background(), slog.New(slog.DiscardHandler), "", "", lockPath, sarifPath)
 
 	data, err := os.ReadFile(sarifPath)
 	if err != nil {

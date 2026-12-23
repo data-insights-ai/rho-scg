@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/data-insights-ai/rho-scg/manifest"
-	"github.com/data-insights-ai/rho-scg/parser"
 	"github.com/data-insights-ai/rho-scg/resolver"
 )
 
@@ -171,13 +170,7 @@ func TestDiscoverWorkflows_MissingDirIsNoWorkflows(t *testing.T) {
 }
 
 func TestParseAndCollect(t *testing.T) {
-	paths, err := discoverWorkflows(testdataDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	p := parser.NewWorkflowParser()
-	workflows, err := parseWorkflows(p, paths)
+	workflows, err := readWorkflows(testdataDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,13 +225,7 @@ func TestResolveTools(t *testing.T) {
 }
 
 func TestBuildLockfile(t *testing.T) {
-	paths, err := discoverWorkflows(testdataDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	p := parser.NewWorkflowParser()
-	workflows, err := parseWorkflows(p, paths)
+	workflows, err := readWorkflows(testdataDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +517,7 @@ func TestDoInit_LocalProjectWithoutWorkflows(t *testing.T) {
 					Algorithm: "sha256", Source: "mock", ResolvedAt: time.Date(2026, 3, 28, 10, 0, 0, 0, time.UTC),
 				},
 			}}
-			err := doInit(context.Background(), quietLogger(), root, filepath.Join(root, ".github", "workflows"),
+			err := doInit(context.Background(), slog.New(slog.DiscardHandler), root, filepath.Join(root, ".github", "workflows"),
 				lockfilePath, resolvers, testSigner(t))
 			if err != nil {
 				t.Fatalf("a project with only %s must initialize: %v", file.name, err)
@@ -551,7 +538,7 @@ func TestDoInit_LocalProjectWithoutWorkflows(t *testing.T) {
 func TestDoInit_EmptyProjectWritesNoLockfile(t *testing.T) {
 	root := t.TempDir()
 	lockfilePath := filepath.Join(root, "scg.lock")
-	err := doInit(context.Background(), quietLogger(), root, filepath.Join(root, ".github", "workflows"),
+	err := doInit(context.Background(), slog.New(slog.DiscardHandler), root, filepath.Join(root, ".github", "workflows"),
 		lockfilePath, newMultiMockResolvers(), testSigner(t))
 	if err == nil {
 		t.Fatal("an empty project must not produce a lockfile")

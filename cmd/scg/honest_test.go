@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -48,7 +49,7 @@ func newProject(t *testing.T, files map[string]string) *project {
 	t.Cleanup(srv.Close)
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)
 	t.Setenv("SCG_CONFIG_DIR", t.TempDir())
-	if err := doInit(t.Context(), quietLogger(), p.root, p.workflows, p.lock, buildResolvers(), testSigner(t)); err != nil {
+	if err := doInit(t.Context(), slog.New(slog.DiscardHandler), p.root, p.workflows, p.lock, buildResolvers(), testSigner(t)); err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -67,7 +68,7 @@ func (p *project) write(t *testing.T, name, content string) {
 
 func (p *project) check(t *testing.T) (checkOutcome, int) {
 	t.Helper()
-	out, err := doCheckDetailed(context.Background(), quietLogger(), p.root, p.workflows, p.lock, "")
+	out, err := doCheckDetailed(context.Background(), slog.New(slog.DiscardHandler), p.root, p.workflows, p.lock, "")
 	return out, exitCodeFor(err)
 }
 
@@ -163,7 +164,7 @@ func TestInit_SameReferenceInTwoEcosystems(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)
 	lock := filepath.Join(root, "scg.lock")
-	if err := doInit(t.Context(), quietLogger(), root, filepath.Join(root, "none"), lock, buildResolvers(), testSigner(t)); err != nil {
+	if err := doInit(t.Context(), slog.New(slog.DiscardHandler), root, filepath.Join(root, "none"), lock, buildResolvers(), testSigner(t)); err != nil {
 		t.Fatal(err)
 	}
 	lf, err := manifest.ReadLockfile(lock)

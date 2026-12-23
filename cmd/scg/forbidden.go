@@ -7,13 +7,32 @@ import (
 	"github.com/data-insights-ai/rho-scg/scoper"
 )
 
-// compileForbidden compiles a profile's forbidden-secret patterns, preserving
-// their order so a match can be reported against the rule that produced it.
-//
-// Both scope and audit previously compiled these inline, inside the match loop,
-// and silently skipped any pattern that failed to compile. That is a security
-// control failing open: a typo in a platform profile meant the forbidden secret
-// was allowed through, and nothing said so.
+// secretMatch is a secret of the environment that a profile forbids.
+type secretMatch struct{ Secret, Pattern, Reason string }
+
+// forbiddenSecrets names the secrets a tool's profile forbids. A pattern that
+// does not compile is an error: skipping it would let through the very secret
+// the rule exists to block.
+func forbiddenSecrets(profile *platform.ProfileResponse, secrets []string) ([]secretMatch, error) {
+	compiled, err := compileForbidden(profile.ForbiddenSecrets)
+	if err != nil {
+		return nil, err
+	}
+	var found []secretMatch
+	for _, secret := range secrets {
+		for i, re := range compiled {
+			if re.MatchString(secret) {
+				rule := profile.ForbiddenSecrets[i]
+				found = append(found, secretMatch{Secret: secret, Pattern: rule.Pattern, Reason: rule.Reason})
+				break
+			}
+		}
+	}
+	return found, nil
+}
+
+// compileForbidden compiles a profile's patterns in their order, so that a
+// match can be reported against its rule.
 func compileForbidden(specs []platform.ForbiddenSpec) ([]*regexp.Regexp, error) {
 	patterns := make([]string, len(specs))
 	for i, s := range specs {

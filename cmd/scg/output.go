@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/data-insights-ai/rho-scg/manifest"
 	"github.com/data-insights-ai/rho-scg/parser"
@@ -53,7 +52,7 @@ type JSONResult struct {
 func jsonDrift(results []manifest.DriftResult) []JSONDrift {
 	var out []JSONDrift
 	for _, d := range results {
-		out = append(out, JSONDrift{Ecosystem: d.Ecosystem, Reference: d.Reference, LockedHash: d.LockedHash, LiveHash: d.LiveHash, Severity: strings.ToLower(d.Severity.String()), Detail: d.Detail})
+		out = append(out, JSONDrift{Ecosystem: d.Ecosystem, Reference: d.Reference, LockedHash: d.LockedHash, LiveHash: d.LiveHash, Severity: "critical", Detail: d.Detail})
 	}
 	return out
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,7 +123,7 @@ func TestDoCheck_ReportsDependencyOutsideTheBaseline(t *testing.T) {
 	}
 	lockfilePath := filepath.Join(root, "scg.lock")
 	workflows := filepath.Join(root, ".github", "workflows")
-	if err := doInit(context.Background(), quietLogger(), root, workflows, lockfilePath,
+	if err := doInit(context.Background(), slog.New(slog.DiscardHandler), root, workflows, lockfilePath,
 		newMultiMockResolvers(), testSigner(t)); err != nil {
 		t.Fatal(err)
 	}

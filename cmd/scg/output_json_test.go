@@ -14,7 +14,7 @@ import (
 func TestJSONFindings(t *testing.T) {
 	drift := jsonDrift([]manifest.DriftResult{{
 		Ecosystem: "github_action", Reference: "actions/checkout@v4",
-		LockedHash: "aaa", LiveHash: "bbb", Severity: manifest.SevCritical, Detail: "tag moved",
+		LockedHash: "aaa", LiveHash: "bbb", Detail: "tag moved",
 	}})
 	if len(drift) != 1 || drift[0].Severity != "critical" || drift[0].LiveHash != "bbb" {
 		t.Fatalf("drift = %+v", drift)
