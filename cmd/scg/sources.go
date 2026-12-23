@@ -43,6 +43,15 @@ var unreadFiles = []string{
 // ownDirectories hold other people's or generated files, not the project's.
 var ownDirectories = []string{"node_modules", "vendor", "venv", "__pycache__"}
 
+const reasonSubdirectory = "in a subdirectory; check it with -root and a baseline of its own"
+
+// namedAfterDockerfile reports whether only the content tells if a file is a
+// Dockerfile: "Dockerfile.prod" is one, "dockerfile.go" seldom.
+func namedAfterDockerfile(name string) bool {
+	name = strings.ToLower(name)
+	return strings.HasPrefix(name, "dockerfile.") || strings.HasPrefix(name, "containerfile.")
+}
+
 // maxDirectoryEntries bounds the search below the root.
 const maxDirectoryEntries = 200_000
 
@@ -258,11 +267,24 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 			// Reading a named pipe or device hangs, and a contributor chooses
 			// what lies here.
 			return operational("%s is not a regular file", path)
+		case parsed && namedAfterDockerfile(name) && isRegularFile(path):
+			content, err := readSourceFile(path)
+			if err != nil {
+				return err
+			}
+			if !parser.IsDockerfile(content) {
+				return nil
+			}
+			if inRoot {
+				paths = append(paths, path)
+				return nil
+			}
+			reason = reasonSubdirectory
 		case parsed && inRoot:
 			paths = append(paths, path)
 			return nil
 		case parsed:
-			reason = "in a subdirectory; check it with -root and a baseline of its own"
+			reason = reasonSubdirectory
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {

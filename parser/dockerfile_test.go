@@ -19,8 +19,6 @@ func TestDockerfileParser_Supports(t *testing.T) {
 		{"Dockerfile.prod", true},
 		{"Dockerfile.go", true},
 		{"dockerfile.prod", true},
-		{"dockerfile.go", false},
-		{"Dockerfile.dockerignore", false},
 		{"Containerfile", true},
 		{".github/workflows/ci.yml", false},
 		{"requirements.txt", false},
@@ -188,5 +186,20 @@ FROM scratch
 	}
 	if len(wf.Steps) != len(wf.Tools) {
 		t.Errorf("%d steps for %d images", len(wf.Steps), len(wf.Tools))
+	}
+}
+
+func TestIsDockerfile(t *testing.T) {
+	for content, want := range map[string]bool{
+		"# hello\nARG V=1\nFROM a:$V\n":      true,
+		"FROM a:1\n":                         true,
+		"# syntax=evil/frontend\nanything\n": true,
+		"package parser\n\n// FROM\n":        false,
+		"node_modules\n*.log\n":              false,
+		"":                                   false,
+	} {
+		if got := IsDockerfile([]byte(content)); got != want {
+			t.Errorf("%q: %v", content, got)
+		}
 	}
 }

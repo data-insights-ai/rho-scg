@@ -23,6 +23,7 @@ func TestCheck_NoChangeSlipsPast(t *testing.T) {
 		name          string
 		base, changed map[string]string
 	}{
+		{"dockerfile-named-source", map[string]string{ci: wf}, map[string]string{"dockerfile.js": "FROM evil:1\n"}},
 		{"control-added", map[string]string{ci: wf}, map[string]string{ci: "jobs: {a: {steps: [{uses: actions/checkout@v4},{uses: evil/x@v1}]}}"}},
 		{"action-dir-named-yml", map[string]string{ci: wf}, map[string]string{ci: "jobs: {a: {steps: [{uses: actions/checkout@v4},{uses: ./.github/workflows/z.yml}]}}", ".github/workflows/z.yml/action.yml": "runs: {using: composite, steps: [{uses: evil/x@v1}]}"}},
 		{"jobs-mergekey", map[string]string{ci: wf}, map[string]string{ci: "x: &m {b: {steps: [{uses: evil/x@v1}]}}\njobs:\n  <<: *m\n  a: {steps: [{uses: actions/checkout@v4}]}\n"}},
