@@ -270,6 +270,10 @@ func TestParseWorkflow_AliasedTextIsBounded(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
+	job := "jobs:\n  ? " + long + "\n  :\n    steps:\n" + strings.Repeat("      - uses: a/b@v1\n", 2000)
+	if _, err := NewWorkflowParser().Parse(".github/workflows/a.yml", []byte(job)); err == nil {
+		t.Error("a long job name: accepted")
+	}
 	shared := "x: &e {A: some shared value}\njobs:\n  j:\n    steps:\n" + strings.Repeat("      - {uses: a/b@v1, env: *e}\n", 200)
 	if wf, err := NewWorkflowParser().Parse(".github/workflows/a.yml", []byte(shared)); err != nil || len(wf.Tools) != 200 {
 		t.Errorf("ordinary aliases: %v", err)

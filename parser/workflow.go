@@ -45,6 +45,9 @@ func (p *WorkflowParser) Supports(path string) bool {
 		(strings.HasSuffix(path, ".yml") || strings.HasSuffix(path, ".yaml"))
 }
 
+// maxJobName is generous: GitHub allows 100 characters.
+const maxJobName = 1000
+
 // Parse extracts tool and secret references from a GitHub Actions workflow file.
 func (p *WorkflowParser) Parse(path string, content []byte) (*WorkflowFile, error) {
 	var wf ghWorkflow
@@ -67,6 +70,9 @@ func (p *WorkflowParser) Parse(path string, content []byte) (*WorkflowFile, erro
 		name := jobs.Content[i].Value
 		if name == "<<" {
 			return nil, fmt.Errorf("parse workflow %s: jobs merged from elsewhere are not read", path)
+		}
+		if len(name) > maxJobName { // it is part of the name of each unnamed step
+			return nil, fmt.Errorf("parse workflow %s: a job name longer than %d characters", path, maxJobName)
 		}
 		var job ghJob
 		if err := jobs.Content[i+1].Decode(&job); err != nil {
