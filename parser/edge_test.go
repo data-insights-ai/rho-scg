@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -254,6 +255,28 @@ func TestParse_CostIsBounded(t *testing.T) {
 	} {
 		if _, err := NewPNPMLockParser().Parse("pnpm-lock.yaml", []byte(bad)); err == nil {
 			t.Errorf("accepted: %s", bad)
+		}
+	}
+}
+
+// The decoder writes an error for each pair of equal keys.
+func TestParseWorkflow_RepeatedKeysAreCheap(t *testing.T) {
+	const step = "      - uses: a/b@v1\n        with: "
+	for name, content := range map[string]string{
+		"text":     "jobs:\n  b:\n    steps:\n" + step + "{" + strings.Repeat("a: 1, ", 4900) + "}\n",
+		"mappings": "jobs:\n  b:\n    steps:\n" + step + "{" + strings.Repeat("? {a: 1} : 1, ", 4900) + "}\n",
+		"merges":   "x: &e {A: b}\njobs:\n  b:\n    steps:\n" + step + "{" + strings.Repeat("<<: *e, ", 4900) + "}\n",
+		"aliased":  "x: &w {" + strings.Repeat("a: 1, ", 90) + "}\njobs:\n  b:\n    steps:\n" + strings.Repeat(step+"*w\n", 500),
+	} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := NewWorkflowParser().Parse(".github/workflows/a.yml", []byte(content))
+		runtime.ReadMemStats(&after)
+		if err == nil || !strings.Contains(err.Error(), "occurs twice") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if used := (after.TotalAlloc - before.TotalAlloc) >> 20; used > 50 {
+			t.Errorf("%s: %d MB", name, used)
 		}
 	}
 }

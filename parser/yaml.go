@@ -49,6 +49,23 @@ func (b *yamlBudget) spend(node *yaml.Node, depth int) error {
 	if node.Kind == yaml.MappingNode && len(node.Content) > 2*maxYAMLKeys {
 		return fmt.Errorf("line %d: more than %d keys", node.Line, maxYAMLKeys)
 	}
+	if node.Kind == yaml.MappingNode {
+		// The decoder refuses a repeated key too, but writes an error for each
+		// equal pair first: 5,000 keys took gigabytes. Keys are equal to it
+		// when kind and value are, so two mappings as keys always are.
+		type key struct {
+			kind  yaml.Kind
+			value string
+		}
+		seen := make(map[key]bool, len(node.Content)/2)
+		for i := 0; i < len(node.Content); i += 2 {
+			k := key{node.Content[i].Kind, node.Content[i].Value}
+			if seen[k] {
+				return fmt.Errorf("line %d: a key occurs twice", node.Content[i].Line)
+			}
+			seen[k] = true
+		}
+	}
 	if node.Alias != nil {
 		return b.spend(node.Alias, depth+1)
 	}
