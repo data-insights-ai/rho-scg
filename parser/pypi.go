@@ -1,8 +1,12 @@
 package parser
 
 import (
-	"net/url"
+	"bytes"
+	"errors"
+	"fmt"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -18,85 +22,47 @@ func NewPyPIRequirementsParser() *PyPIRequirementsParser {
 // Supports reports whether this parser handles the given file path.
 func (p *PyPIRequirementsParser) Supports(path string) bool {
 	base := filepath.Base(path)
-	if base == "requirements.txt" {
-		return true
-	}
-	return strings.HasPrefix(base, "requirements-") && strings.HasSuffix(base, ".txt")
+	return strings.HasPrefix(base, "requirements") && strings.HasSuffix(base, ".txt")
 }
+
+var (
+	pipLineEnds       = regexp.MustCompile(`\r\n|[\r\v\f\x{1c}\x{1d}\x{1e}\x{85}\x{2028}\x{2029}]`)
+	pipCommentPattern = regexp.MustCompile(`(^|\s+)#.*$`)
+	pipCodingPattern  = regexp.MustCompile(`^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)`)
+	pipNamePattern    = regexp.MustCompile(`^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*(.*)$`)
+	pipPinPattern     = regexp.MustCompile(`^\(?\s*={2,3}\s*([A-Za-z0-9.!+_-]+)\s*\)?$`)
+	pipRangePattern   = regexp.MustCompile(`^(?:$|\(?\s*[=<>!~])`)
+)
 
 // Parse extracts Python package references from a requirements.txt file.
 func (p *PyPIRequirementsParser) Parse(path string, content []byte) (*WorkflowFile, error) {
-	wf := &WorkflowFile{
-		Path: path,
-		Type: "pypi",
+	wf := &WorkflowFile{Path: path, Type: "pypi"}
+	lines, err := pipLines(content)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-
 	var tools []ToolRef
-	unsupported := func(raw, reason string) {
-		wf.Unsupported = append(wf.Unsupported, UnsupportedRef{Ecosystem: "pypi", Raw: withoutUserInfo(raw), Reason: reason})
-	}
-
-	// A backslash at the end continues the line, as pip-compile writes hashes.
-	text := strings.ReplaceAll(string(content), "\r\n", "\n")
-	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\\\n", " "), "\n") {
-		line = strings.TrimSpace(line)
-
-		// Strip comments.
-		if idx := strings.Index(line, " #"); idx >= 0 {
-			line = strings.TrimSpace(line[:idx])
-		}
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if strings.HasPrefix(line, "-") {
-			if raw, reason := p.option(line); reason != "" {
-				unsupported(raw, reason)
+	for _, line := range lines {
+		requirement, options := splitPipOptions(line)
+		if requirement == "" {
+			if !p.harmless(options) {
+				wf.unsupported("pypi", line, "an option that may bring in packages or another index, which are not checked")
 			}
 			continue
 		}
-		// Options of the requirement: --hash, --config-settings.
-		if idx := strings.Index(line, " --"); idx >= 0 {
-			line = strings.TrimSpace(line[:idx])
-		}
-
-		// Strip environment markers.
-		if idx := strings.Index(line, " ;"); idx >= 0 {
-			line = strings.TrimSpace(line[:idx])
-		}
-		if idx := strings.Index(line, ";"); idx >= 0 {
-			// Handle no-space markers like "pkg==1.0;python_version>="3.8"".
-			candidate := strings.TrimSpace(line[:idx])
-			if candidate != "" {
-				line = candidate
-			}
-		}
-
-		// Strip extras: requests[security] -> requests.
-		if bracketIdx := strings.Index(line, "["); bracketIdx >= 0 {
-			if closeIdx := strings.Index(line, "]"); closeIdx > bracketIdx {
-				line = line[:bracketIdx] + line[closeIdx+1:]
-			}
-		}
-
-		name, version, exact := parseVersionSpec(line)
+		spec, _, _ := strings.Cut(requirement, ";") // the environment it applies to
+		m := pipNamePattern.FindStringSubmatch(strings.TrimSpace(spec))
 		switch {
-		case name == "":
-			unsupported(line, "no package and version could be read from this requirement")
-			continue
-		case !exact:
-			// ">=1.0" and "~=1.0" do not name the artifact pip will
-			// install; recording 1.0 as the baseline would compare a
-			// version nobody asked for. Say so instead.
-			unsupported(line, "version range: pin with == for a baseline entry, or record a resolved requirements file")
-			continue
+		case m == nil || !pipRangePattern.MatchString(m[2]):
+			wf.unsupported("pypi", requirement, "no package and version could be read from this requirement")
+		case !pipPinPattern.MatchString(m[2]):
+			// ">=1.0" and "~=1.0" do not name the artifact pip will install;
+			// recording 1.0 would compare a version nobody asked for.
+			wf.unsupported("pypi", strings.TrimSpace(spec), "version range: pin with == for a baseline entry, or record a resolved requirements file")
+		default:
+			name, version := normalizePyPIName(m[1]), pipPinPattern.FindStringSubmatch(m[2])[1]
+			tools = append(tools, ToolRef{Ecosystem: "pypi", Reference: name + "@" + version, Name: name, Version: version})
 		}
-
-		tools = append(tools, ToolRef{
-			Ecosystem: "pypi",
-			Reference: normalizePyPIName(name) + "@" + version,
-			Name:      normalizePyPIName(name),
-			Version:   version,
-		})
 	}
 
 	if len(tools) == 0 {
@@ -122,56 +88,86 @@ func (p *PyPIRequirementsParser) Parse(path string, content []byte) (*WorkflowFi
 	return wf, nil
 }
 
-// option says what a pip option line leaves out of the baseline, or nothing.
-func (p *PyPIRequirementsParser) option(line string) (raw, reason string) {
-	name, value, _ := strings.Cut(strings.Replace(line, "=", " ", 1), " ")
-	value = strings.TrimSpace(value)
-	if len(name) > 2 && name[1] != '-' { // -rother.txt
-		name, value = name[:2], strings.TrimSpace(name[2:]+" "+value)
+// pipLines returns the logical lines of a requirements file as pip reads them:
+// Python's line ends, a backslash that continues any line but a comment, and
+// comments removed.
+func pipLines(content []byte) ([]string, error) {
+	content = bytes.TrimPrefix(content, utf8BOM)
+	if bytes.HasPrefix(content, []byte{0xff, 0xfe}) || bytes.HasPrefix(content, []byte{0xfe, 0xff}) || bytes.IndexByte(content, 0) >= 0 {
+		return nil, errors.New("not UTF-8")
 	}
-	switch name {
-	case "-r", "--requirement":
-		if filepath.Base(value) == value && p.Supports(value) {
-			return "", "" // beside this one, and read itself
+	text := pipLineEnds.ReplaceAllString(string(content), "\n")
+	raw := strings.Split(text, "\n")
+	var lines []string
+	var whole strings.Builder
+	end := func() {
+		if line := strings.TrimSpace(pipCommentPattern.ReplaceAllString(whole.String(), "")); line != "" {
+			lines = append(lines, line)
 		}
-		return line, "another requirements file, which is not read"
-	case "-e", "--editable":
-		return line, "not from a package index: an editable install cannot be verified against PyPI"
-	case "-i", "--index-url", "--extra-index-url", "-f", "--find-links":
-		if u, err := url.Parse(value); err == nil && u.Host == "pypi.org" {
-			return "", ""
-		}
-		return line, "packages may come from another index than PyPI, which they are compared with"
+		whole.Reset()
 	}
-	return "", ""
-}
-
-// parseVersionSpec splits a requirement into its package and version and
-// reports whether the version is an exact pin. Only "==" pins an artifact:
-// every other operator leaves the installer a choice, and a baseline built
-// from a choice compares nothing in particular.
-func parseVersionSpec(line string) (name, version string, exact bool) {
-	for _, op := range []string{"===", "==", "~=", ">=", "<=", "!=", ">", "<"} {
-		idx := strings.Index(line, op)
-		if idx < 0 {
+	for i, line := range raw {
+		if m := pipCodingPattern.FindStringSubmatch(line); m != nil && i < 2 &&
+			!slices.Contains([]string{"utf-8", "utf8", "ascii", "us-ascii", "latin-1", "iso-8859-1"}, strings.ToLower(m[1])) {
+			return nil, fmt.Errorf("the text encoding %s is not read", m[1])
+		}
+		comment := strings.HasPrefix(strings.TrimSpace(line), "#")
+		if !comment && strings.HasSuffix(line, "\\") {
+			whole.WriteString(strings.Trim(line, "\\"))
 			continue
 		}
-		name = strings.TrimSpace(line[:idx])
-		version = strings.TrimSpace(line[idx+len(op):])
-		if commaIdx := strings.Index(version, ","); commaIdx >= 0 {
-			version = strings.TrimSpace(version[:commaIdx])
+		if comment {
+			whole.WriteByte(' ') // so that it stays one after the joining
 		}
-		if name == "" || version == "" {
-			return "", "", false
-		}
-		if strings.ContainsAny(version, "*") {
-			return name, version, false // "==1.4.*" is a range in pin's clothing
-		}
-		return name, version, op == "==" || op == "==="
+		whole.WriteString(line)
+		end()
 	}
-	// A bare name with no version at all.
-	if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.ContainsAny(trimmed, "=<>!~ ") {
-		return trimmed, "", false
+	end()
+	return lines, nil
+}
+
+// splitPipOptions separates a requirement from the options after it, which
+// begin at the first word with a dash.
+func splitPipOptions(line string) (requirement string, options []string) {
+	words := strings.Fields(line)
+	at := slices.IndexFunc(words, func(w string) bool { return strings.HasPrefix(w, "-") })
+	if at < 0 {
+		at = len(words)
 	}
-	return "", "", false
+	return strings.Join(words[:at], " "), words[at:]
+}
+
+// harmless reports whether every option of a line is known to bring in nothing
+// that is not checked. pip accepts abbreviations, so an unknown one is not.
+func (p *PyPIRequirementsParser) harmless(options []string) bool {
+	for i := 0; i < len(options); i++ {
+		name, value, joined := strings.Cut(options[i], "=")
+		switch name {
+		case "--pre", "--prefer-binary", "--require-hashes":
+			if joined {
+				return false
+			}
+			continue
+		case "-r", "--requirement", "-i", "--index-url", "--extra-index-url", "--no-binary", "--only-binary", "--use-feature":
+		default:
+			return false
+		}
+		if !joined {
+			if i++; i == len(options) {
+				return false
+			}
+			value = options[i]
+		}
+		switch name {
+		case "-r", "--requirement":
+			if filepath.Base(value) != value || !p.Supports(value) {
+				return false // else it lies beside this one, and is read itself
+			}
+		case "-i", "--index-url", "--extra-index-url":
+			if !isPyPI(value) {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -56,9 +57,10 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 	switch {
 	case unread != nil:
 		printWarning(os.Stdout, "project files could not be read: %v", unread)
-	case len(declared) == 0:
-		printWarning(os.Stdout, "no project files found from here; only the recorded entries were checked")
 	default:
+		if len(declared) == 0 {
+			printWarning(os.Stdout, "no project files found from here; pass -root if the project lies elsewhere")
+		}
 		out.Selection = compareSelection(declared, lf)
 		for _, wf := range declared {
 			out.NotCovered = append(out.NotCovered, wf.Unsupported...)
@@ -79,7 +81,11 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 	// 4. Emit SARIF before reporting, so the findings reach GitHub code
 	// scanning even on the paths below that return an error.
 	if sarifPath != "" {
-		if err := emitSARIF(sarifPath, lockfilePath, results, out.Selection, warnings); err != nil {
+		unverified := warnings
+		if unread != nil {
+			unverified = append(slices.Clone(warnings), fmt.Sprintf("project files could not be read, so the check is incomplete: %v", unread))
+		}
+		if err := emitSARIF(sarifPath, lockfilePath, results, out.Selection, unverified); err != nil {
 			return out, operational("write SARIF report: %w", err)
 		}
 	}
@@ -380,10 +386,14 @@ func printSelectionChanges(w *os.File, changes []selectionChange) {
 	outf(w, "\n  %s\n\n", red(bold("DEPENDENCIES OUTSIDE THE REVIEWED BASELINE")))
 	for _, c := range changes {
 		switch c.Kind {
-		case "added", "uncovered":
-			printFailure(w, "not in the baseline: %s (%s)", c.Reference, c.Ecosystem)
+		case "added", "uncovered", "altered":
+			if c.Kind == "altered" {
+				printFailure(w, "another file than published: %s (%s)", c.Reference, c.Ecosystem)
+			} else {
+				printFailure(w, "not in the baseline: %s (%s)", c.Reference, c.Ecosystem)
+			}
 			if c.Reason != "" {
-				outf(w, "      Cannot be checked: %s\n", dim(c.Reason))
+				outf(w, "      Reason: %s\n", dim(c.Reason))
 			}
 			if c.Where != "" {
 				outf(w, "      Declared in: %s\n", dim(c.Where))

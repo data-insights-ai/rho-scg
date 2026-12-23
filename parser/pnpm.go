@@ -1,7 +1,10 @@
 package parser
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -33,41 +36,28 @@ func (p *PNPMLockParser) Supports(path string) bool {
 
 // Parse extracts npm package references from a pnpm-lock.yaml file.
 func (p *PNPMLockParser) Parse(path string, content []byte) (*WorkflowFile, error) {
-	var lf pnpmLockfile
-	if err := yaml.Unmarshal(content, &lf); err != nil {
-		return nil, fmt.Errorf("parse pnpm lockfile %s: %w", path, err)
-	}
-
 	wf := &WorkflowFile{Path: path, Type: "npm"}
-
-	seen := make(map[string]bool)
-	var tools []ToolRef
-	for key, pkg := range lf.Packages {
-		if pkg.Resolution.Integrity == "" {
-			// A directory, link or git dependency has no registry artifact
-			// to compare. Reporting it keeps "not covered" from reading as
-			// "covered and clean".
-			wf.Unsupported = append(wf.Unsupported, UnsupportedRef{
-				Ecosystem: "npm", Raw: withoutUserInfo(key),
-				Reason: "not a registry dependency (directory, link or git): no integrity hash to compare",
-			})
-			continue
+	c := &npmCollector{wf: wf, seen: map[string]bool{}}
+	// pnpm may write a document for its own configuration before the project's.
+	for documents := yaml.NewDecoder(bytes.NewReader(content)); ; {
+		var lf pnpmLockfile
+		err := documents.Decode(&lf)
+		if errors.Is(err, io.EOF) {
+			break
 		}
-		name, version, ok := splitPNPMKey(key)
-		if !ok {
-			wf.Unsupported = append(wf.Unsupported, UnsupportedRef{
-				Ecosystem: "npm", Raw: key,
-				Reason: "unsupported pnpm key format",
-			})
-			continue
+		if err != nil {
+			return nil, fmt.Errorf("parse pnpm lockfile %s: %w", path, err)
 		}
-		ref := name + "@" + version
-		if seen[ref] {
-			continue
+		for key, pkg := range lf.Packages {
+			name, version, ok := splitPNPMKey(key)
+			if !ok || pkg.Resolution.Integrity == "" {
+				c.unsupported(key, reasonNotNPM)
+				continue
+			}
+			c.add(name, version, pkg.Resolution.Tarball, pkg.Resolution.Integrity, false)
 		}
-		seen[ref] = true
-		tools = append(tools, makeNPMToolRef(name, version))
 	}
+	tools := c.tools
 
 	wf.sortUnsupported()
 	if len(tools) == 0 {
@@ -113,5 +103,6 @@ type pnpmLockfile struct {
 type pnpmPkgEntry struct {
 	Resolution struct {
 		Integrity string `yaml:"integrity"`
+		Tarball   string `yaml:"tarball"`
 	} `yaml:"resolution"`
 }

@@ -13,19 +13,38 @@ import (
 	"github.com/data-insights-ai/rho-scg/parser"
 )
 
-// lockfileNames are the project files read under exactly this name.
-var lockfileNames = []string{
-	"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml",
-	"poetry.lock", "uv.lock", "Pipfile.lock", "requirements.txt",
+// projectParsers read the files in the root of a project.
+var projectParsers = []parser.Parser{
+	parser.NewNPMPackageParser(),
+	parser.NewPNPMLockParser(),
+	parser.NewPythonLockParser(),
+	parser.NewPyPIRequirementsParser(),
+	parser.NewDockerfileParser(),
 }
 
-// unreadLockfiles are lock files of ecosystems or tools scg has no parser for.
-// They are named as not covered: a project with only a yarn.lock must not look
-// as if its packages were checked.
-var unreadLockfiles = []string{
-	"yarn.lock", "bun.lock", "bun.lockb", "pdm.lock", "go.sum", "Cargo.lock",
-	"Gemfile.lock", "composer.lock", "gradle.lockfile", "packages.lock.json",
+func parserFor(name string) parser.Parser {
+	for _, p := range projectParsers {
+		if p.Supports(name) {
+			return p
+		}
+	}
+	return nil
 }
+
+// unreadFiles declare dependencies scg has no parser for. They are named as not
+// covered: a project with only a yarn.lock must not look as if its packages were
+// checked.
+var unreadFiles = []string{
+	"yarn.lock", "bun.lock", "bun.lockb", "pdm.lock", "pylock.toml", "go.sum", "Cargo.lock",
+	"Gemfile.lock", "composer.lock", "gradle.lockfile", "packages.lock.json",
+	"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml",
+}
+
+// ownDirectories hold other people's or generated files, not the project's.
+var ownDirectories = []string{"node_modules", "vendor", "venv", "__pycache__"}
+
+// maxDirectoryEntries bounds the search below the root.
+const maxDirectoryEntries = 200_000
 
 // readProject parses every supported file of a project: the workflows, the
 // local actions they use, the lock files and Dockerfiles in its root. init
@@ -42,74 +61,90 @@ func readProject(root, workflowDir string) ([]*parser.WorkflowFile, error) {
 	if workflows, err = readLocalActions(root, workflows); err != nil {
 		return nil, err
 	}
-	extra, err := parseWithMultiParser([]parser.Parser{
-		parser.NewNPMPackageParser(),
-		parser.NewPNPMLockParser(),
-		parser.NewPythonLockParser(),
-		parser.NewPyPIRequirementsParser(),
-		parser.NewDockerfileParser(),
-	}, discoverLockfiles(root))
+	files, notRead, err := discoverProjectFiles(root)
 	if err != nil {
 		return nil, err
 	}
-	workflows = append(workflows, extra...)
-	for _, name := range unreadLockfiles {
-		if path := filepath.Join(root, name); isRegularFile(path) {
-			workflows = append(workflows, &parser.WorkflowFile{Path: path, Type: "unsupported", Unsupported: []parser.UnsupportedRef{{
-				Raw: name, Reason: "a lock file scg does not read",
-			}}})
-		}
+	extra, err := parseProjectFiles(files)
+	if err != nil {
+		return nil, err
 	}
-	return workflows, nil
+	return append(append(workflows, extra...), notRead...), nil
 }
 
-// readLocalActions adds the actions of the repository itself that the workflows,
-// or other such actions, use.
+// readLocalActions adds the actions and workflows of the repository itself that
+// the workflows, or other such actions, use.
 func readLocalActions(root string, files []*parser.WorkflowFile) ([]*parser.WorkflowFile, error) {
 	p := parser.NewWorkflowParser()
 	seen := map[string]bool{}
+	for _, wf := range files {
+		seen[filepath.Clean(wf.Path)] = true
+	}
 	for i := 0; i < len(files); i++ { // files grows
 		wf := files[i]
 		for _, use := range wf.Local {
-			rel := filepath.Clean(use)
-			if seen[rel] {
-				continue
-			}
-			seen[rel] = true
-			if ext := filepath.Ext(rel); (ext == ".yml" || ext == ".yaml") && filepath.Dir(rel) == filepath.Join(".github", "workflows") {
-				continue // a reusable workflow, read with the others
-			}
-			path := localActionFile(root, rel)
+			path, parse := localUse(root, use, p)
 			if path == "" {
 				wf.Unsupported = append(wf.Unsupported, parser.UnsupportedRef{
-					Ecosystem: "github_action", Raw: use, Reason: "a local action whose action.yml is not in the repository",
+					Ecosystem: "github_action", Raw: use, Reason: "a local action or workflow that is not in the repository",
 				})
 				continue
 			}
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
 			content, err := readSourceFile(path)
 			if err != nil {
 				return nil, err
 			}
-			action, err := p.ParseAction(path, content)
+			used, err := parse(path, content)
 			if err != nil {
 				return nil, err
 			}
-			files = append(files, action)
+			files = append(files, used)
+		}
+		if wf.Dockerfile == "" {
+			continue
+		}
+		path := filepath.Join(filepath.Dir(wf.Path), wf.Dockerfile)
+		if rel, err := filepath.Rel(root, path); err != nil || !filepath.IsLocal(rel) || !isRegularFile(path) {
+			wf.Unsupported = append(wf.Unsupported, parser.UnsupportedRef{
+				Ecosystem: "docker", Raw: filepath.ToSlash(path), Reason: "the Dockerfile of a local action, which is not in the repository",
+			})
+		} else if !seen[path] {
+			seen[path] = true
+			content, err := readSourceFile(path)
+			if err != nil {
+				return nil, err
+			}
+			image, err := parser.NewDockerfileParser().Parse(path, content)
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, image)
 		}
 	}
 	return files, nil
 }
 
-func localActionFile(root, rel string) string {
+// localUse finds the file behind "uses: ./…" and what parses it: a workflow, or
+// the action.yml in a directory, whatever its name.
+func localUse(root, use string, p *parser.WorkflowParser) (string, func(string, []byte) (*parser.WorkflowFile, error)) {
+	rel := filepath.Clean(use)
 	if !filepath.IsLocal(rel) {
-		return ""
+		return "", nil
+	}
+	path := filepath.Join(root, rel)
+	if ext := filepath.Ext(rel); (ext == ".yml" || ext == ".yaml") && isRegularFile(path) {
+		return path, p.Parse
 	}
 	for _, name := range []string{"action.yml", "action.yaml"} {
-		if path := filepath.Join(root, rel, name); isRegularFile(path) {
-			return path
+		if action := filepath.Join(path, name); isRegularFile(action) {
+			return action, p.ParseAction
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // resolveProjectRoot decides which directory holds the project. An explicit
@@ -158,10 +193,10 @@ func discoverWorkflows(dir string) ([]string, error) {
 			continue
 		}
 		full := filepath.Join(dir, name)
-		// Skip anything that is not a regular file here, so a named pipe or
-		// device node never reaches os.Open at all.
+		// A named pipe or device never reaches os.Open, and a link to nowhere
+		// is not "no workflow".
 		if !isRegularFile(full) {
-			continue
+			return nil, operational("%s is not a regular file", full)
 		}
 		paths = append(paths, full)
 	}
@@ -191,75 +226,69 @@ func parseWorkflows(p parser.Parser, paths []string) ([]*parser.WorkflowFile, er
 	return workflows, nil
 }
 
-// readsFile reports whether a file of this name in the project root is parsed.
-func readsFile(name string) bool {
-	lower := strings.ToLower(name)
-	return slices.Contains(lockfileNames, name) ||
-		strings.HasPrefix(name, "requirements-") && strings.HasSuffix(name, ".txt") ||
-		lower == "dockerfile" || strings.HasSuffix(lower, ".dockerfile") || strings.HasPrefix(lower, "dockerfile.")
-}
-
-// discoverLockfiles finds ecosystem lockfiles in the repo root directory.
-// Returns a sorted list of paths. Empty slice if none found (not an error).
-func discoverLockfiles(repoRoot string) []string {
-	info, err := os.Stat(repoRoot)
-	if err != nil || !info.IsDir() {
-		return nil
-	}
-
-	entries, err := os.ReadDir(repoRoot)
-	if err != nil {
-		return nil
-	}
-
-	var paths []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+// discoverProjectFiles lists the files in the root that are parsed, and names
+// those that declare dependencies but are not read: other formats, and
+// everything in a subdirectory.
+func discoverProjectFiles(root string) (paths []string, notRead []*parser.WorkflowFile, err error) {
+	entries := 0
+	err = filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			if path == root && errors.Is(err, fs.ErrNotExist) {
+				return fs.SkipAll
+			}
+			return fmt.Errorf("read project directory: %w", err)
+		}
+		if entries++; entries > maxDirectoryEntries {
+			return operational("more than %d files under %s; pass the root of the project with -root", maxDirectoryEntries, root)
 		}
 		name := e.Name()
-		if !readsFile(name) {
-			continue
+		if e.IsDir() {
+			if path != root && (strings.HasPrefix(name, ".") || slices.Contains(ownDirectories, name)) {
+				return fs.SkipDir
+			}
+			return nil
 		}
-		// e.IsDir() is false for a named pipe or device node, so the type has
-		// to be checked explicitly: reading either one hangs or exhausts
-		// memory, and a contributor chooses what lands in the repository root.
-		full := filepath.Join(repoRoot, name)
-		if !isRegularFile(full) {
-			continue
+		parsed, unread := parserFor(name) != nil, slices.Contains(unreadFiles, name)
+		if !parsed && !unread {
+			return nil
 		}
-		paths = append(paths, full)
-	}
-
-	sort.Strings(paths)
-	return paths
+		reason := "a format scg does not read"
+		switch inRoot := filepath.Dir(path) == filepath.Clean(root); {
+		case parsed && inRoot && !isRegularFile(path):
+			// Reading a named pipe or device hangs, and a contributor chooses
+			// what lies here.
+			return operational("%s is not a regular file", path)
+		case parsed && inRoot:
+			paths = append(paths, path)
+			return nil
+		case parsed:
+			reason = "in a subdirectory; check it with -root and a baseline of its own"
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		notRead = append(notRead, &parser.WorkflowFile{Path: path, Type: "unsupported", Unsupported: []parser.UnsupportedRef{{
+			Raw: filepath.ToSlash(rel), Reason: reason,
+		}}})
+		return nil
+	})
+	return paths, notRead, err
 }
 
-// parseWithMultiParser routes each file to the first parser that supports it.
-func parseWithMultiParser(parsers []parser.Parser, paths []string) ([]*parser.WorkflowFile, error) {
-	var results []*parser.WorkflowFile
+// parseProjectFiles reads each file with the parser for its name.
+func parseProjectFiles(paths []string) ([]*parser.WorkflowFile, error) {
+	var files []*parser.WorkflowFile
 	for _, path := range paths {
 		content, err := readSourceFile(path)
 		if err != nil {
 			return nil, err
 		}
-
-		var matched parser.Parser
-		for _, p := range parsers {
-			if p.Supports(path) {
-				matched = p
-				break
-			}
-		}
-		if matched == nil {
-			continue // no parser supports this file
-		}
-
-		wf, err := matched.Parse(path, content)
+		wf, err := parserFor(filepath.Base(path)).Parse(path, content)
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", path, err)
 		}
-		results = append(results, wf)
+		files = append(files, wf)
 	}
-	return results, nil
+	return files, nil
 }

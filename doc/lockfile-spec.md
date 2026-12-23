@@ -145,3 +145,4 @@ The signature covers the entire lockfile content with the `signature` field set 
 | Version | Changes |
 |---|---|
 | 1 | Initial format |
+| 2 | `not_covered` on a pipeline: what the file declares without a digest to compare with |

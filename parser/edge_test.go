@@ -1,0 +1,98 @@
+package parser
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// What a small file may cost: the platform parses files anybody uploads.
+func TestWorkflowParser_BoundsSecrets(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("env:\n")
+	for i := range 1000 {
+		fmt.Fprintf(&b, "  A%d: ${{ secrets.S%d }}\n", i, i)
+	}
+	b.WriteString("jobs:\n  a:\n    steps:\n" + strings.Repeat("      - run: x\n", 1000))
+	if _, err := NewWorkflowParser().Parse("ci.yml", []byte(b.String())); err == nil {
+		t.Error("a million uses of secrets were accepted")
+	}
+}
+
+func TestPipLines(t *testing.T) {
+	for in, want := range map[string][]string{
+		"a==1\r\nb==1\rc==1\vd==1\fe==1\u2028f==1": {"a==1", "b==1", "c==1", "d==1", "e==1", "f==1"},
+		"# note \\\na==1":                          {"a==1"},
+		"a==1 \\\n  --hash=x\nb":                   {"a==1   --hash=x", "b"},
+		"a==1 # why\n#b==1\n\nc#d":                 {"a==1", "c#d"},
+		"\ufeffa==1":                               {"a==1"},
+		"a==1\\":                                   {"a==1"},
+	} {
+		if got, err := pipLines([]byte(in)); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"\xff\xfea\x00", "# coding: utf-7\na==1"} {
+		if _, err := pipLines([]byte(in)); err == nil {
+			t.Errorf("%q was read", in)
+		}
+	}
+}
+
+func TestPyPIRequirements_Options(t *testing.T) {
+	for line, covered := range map[string]bool{
+		"--pre":                                             true,
+		"--only-binary :all: --pre":                         true,
+		"-i https://pypi.org/simple/":                       true,
+		"-r requirements-dev.txt":                           true,
+		"-r other.txt":                                      false,
+		"-r ../requirements.txt":                            false,
+		"-rrequirements-dev.txt":                            false,
+		"--pre --extra-index-url https://e.example":         false,
+		"--extra-index https://e.example/simple":            false,
+		"--index-url https://pypi.org.e.example/simple":     false,
+		"--index-url http://pypi.org/simple":                false,
+		"-e git+https://e.example/x#egg=a":                  false,
+		"a @ https://e.example/a==1.0.whl":                  false,
+		"https://e.example/a==1.0.whl":                      false,
+		"a==${V}":                                           false,
+		"a==1.*":                                            false,
+		"a==1.0,!=2":                                        false,
+		"./a==1.0":                                          false,
+		"a[x]==1.0 ; python_version > '3' --hash=sha256:aa": true,
+	} {
+		wf, err := NewPyPIRequirementsParser().Parse("requirements.txt", []byte(line+"\n"))
+		if err != nil || (len(wf.Unsupported) == 0) != covered {
+			t.Errorf("%q: %+v, %v", line, wf, err)
+		}
+	}
+}
+
+// The builder's own reading was compared with this one on random files; these
+// are the differences that would hide an image.
+func TestDockerfileParser_ReadsAsTheBuilder(t *testing.T) {
+	for name, c := range map[string]struct{ in, want string }{
+		"escape":            {"# escape=`\nFROM a:1\nRUN dir C:\\\nFROM b:1\n", "a:1 b:1"},
+		"double backslash":  {"FROM a:1\nRUN echo a\\\\\nFROM b:1\n", "a:1 b:1"},
+		"quoted heredoc":    {"FROM a:1\nRUN echo \"a <<END\"\nFROM b:1\nRUN <<END\ntrue\nEND\n", "a:1 b:1"},
+		"two heredocs":      {"FROM a:1\nCOPY <<A <<-B /x\nFROM x\nA\nFROM y\n\tB\nFROM b:1\n", "a:1 b:1"},
+		"comment inside":    {"FROM a:1\nRUN x \\\n# FROM z\n\n y\nFROM b:1\n", "a:1 b:1"},
+		"argument":          {"ARG V=\"b:1\"\nFROM ${V}\nFROM ${W:-c:1}\n", "b:1 c:1"},
+		"flags":             {"FROM a:1\nCOPY --fr\"om\"=b:1 a b\nRUN --mount=type=bind,\"FROM=c:1\" x\n", "a:1 b:1 c:1"},
+		"onbuild":           {"FROM a:1\nONBUILD ONBUILD COPY --from=b:1 a b\n", "a:1 b:1"},
+		"stages":            {"FROM a:1 AS X\nFROM x\nCOPY --from=0 a b\nCOPY --from=x a b\nRUN --mount=from=scratch x\n", "a:1"},
+		"syntax":            {"#!/x\n# syntax=b:1 more\nFROM a:1\n", "b:1 a:1"},
+		"syntax in slashes": {"// syntax=b:1\nFROM a:1\n", "b:1 a:1"},
+	} {
+		wf, err := NewDockerfileParser().Parse("Dockerfile", []byte(c.in))
+		if err != nil || strings.Join(referencesOf(wf), " ") != c.want || len(wf.Unsupported) > 0 {
+			t.Errorf("%s: %q, %+v, %v", name, referencesOf(wf), wf, err)
+		}
+	}
+	for _, in := range []string{"FROM a:1\nRUN <<A\n", "# escape=x\nFROM a:1\n", "# escape=`\n# escape=`\nFROM a:1\n"} {
+		if _, err := NewDockerfileParser().Parse("Dockerfile", []byte(in)); err == nil {
+			t.Errorf("%q was read", in)
+		}
+	}
+}

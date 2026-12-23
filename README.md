@@ -105,7 +105,7 @@ column says which layer applies, not that the attack was tested and blocked.
 |---|---|---|---|---|
 | **tj-actions/changed-files** | Mar 2025 | GitHub Action tags force-pushed to malicious commits; CI secrets stolen | 23,000+ repos, CISA KEV | A rewritten tag resolves to different content, so the recorded entry no longer matches; the secret audit reports the credential the step did not need |
 | **reviewdog/action-setup** | Mar 2025 | Action tag hijacked, leaking PAT that cascaded to tj-actions | CISA KEV, multiple downstream actions | A rewritten tag no longer matches the recorded entry; the secret audit reports what the step could reach |
-| **PyTorch torchtriton** | Dec 2022 | Dependency confusion: public PyPI package squatted internal name; exfiltrated SSH keys | 2,700+ downloads in 5 days | Manifest pins source registry + content digest; registry switch detected |
+| **PyTorch torchtriton** | Dec 2022 | Dependency confusion: public PyPI package squatted internal name; exfiltrated SSH keys | 2,700+ downloads in 5 days | Another index in a lock or requirements file is a change to the recorded baseline; pip configuration outside the project is not read |
 | **Codecov Bash Uploader** | Jan-Apr 2021 | CI script modified to exfiltrate all env vars via `$(env)` | 29,000+ customers, undetected 2 months | A modified script no longer matches the recorded entry; the secret audit reports the variables the step could read |
 | **ua-parser-js** (npm) | Oct 2021 | npm account hijacked; cryptominer + credential stealer published | 7M+ weekly downloads | Digest pinning rejects unexpected content hash |
 | **event-stream** (npm) | Nov 2018 | Maintainer socially engineered; malicious transitive dependency added | 8M malicious installs over 2.5 months | Manifest locks full dependency tree; new transitive dep rejected |
@@ -375,11 +375,16 @@ about SCG's availability.
 | Ecosystem | Config files | Status |
 |---|---|---|
 | GitHub Actions | `.github/workflows/*.yml` with reusable workflows, job containers and services, and the repository's own actions they use | Implemented |
-| Docker | `Dockerfile`, `Dockerfile.*`, `*.dockerfile` | Implemented |
+| Docker | `Dockerfile`, `Containerfile`, `Dockerfile.*`, `*.dockerfile` | Implemented |
 | npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` | Implemented |
-| PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements.txt`, `requirements-*.txt` (only the pinned lines) | Implemented |
+| PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements*.txt` (only the pinned lines) | Implemented |
 | Go | `go.mod`, `go.sum` | Planned |
 | Helm | `Chart.yaml` | Planned |
+
+These files are read in the root of the project (`-root`). Lock files and
+Dockerfiles in subdirectories, and formats SCG does not read, are listed as not
+covered. An npm or pnpm lock file must demand the file npm published: another
+`sha512` is a finding, whatever address the package comes from.
 
 A lock file is the whole resolved tree; `requirements.txt` is not. It names
 what somebody asked for, not what pip installed, so a baseline built from it
@@ -422,7 +427,7 @@ make ci       # full: fmt + vet + build + race tests
 make cover    # coverage report
 ```
 
-Requirements: Go 1.26+
+Requirements: Go 1.27.5+
 
 ## Contributing
 

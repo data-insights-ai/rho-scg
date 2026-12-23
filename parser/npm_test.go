@@ -265,25 +265,44 @@ func TestNPMPackageParser_WhatIsNotFromTheRegistry(t *testing.T) {
 	v3 := `{"lockfileVersion":3,"packages":{"":{"name":"app"},
 		"packages/own":{"version":"1.0.0"},
 		"node_modules/own":{"resolved":"packages/own","link":true},
-		"node_modules/a":{"version":"1.0.0","resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"},
-		"node_modules/x/node_modules/a":{"version":"1.0.0"},
-		"node_modules/alias":{"name":"@s/real","version":"2.0.0","resolved":"https://mirror.example/npm/@s/real/-/real-2.0.0.tgz"},
-		"node_modules/evil":{"version":"1.0.0","resolved":"https://evil.example/a.tgz"},
-		"node_modules/g":{"version":"1.0.0","resolved":"git+ssh://git@github.com/o/g.git#abc"}}}`
+		"node_modules/a":{"version":"1.0.0","resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz","integrity":"sha512-a"},
+		"node_modules/a/node_modules/b":{"version":"1.0.0","inBundle":true},
+		"node_modules/alias":{"name":"@s/real","version":"2.0.0","resolved":"https://mirror.example/any.tgz","integrity":"sha512-r"},
+		"node_modules/old":{"version":"1.0.0","resolved":"https://registry.npmjs.org/old/-/old-1.0.0.tgz","integrity":"sha1-x"},
+		"node_modules/evil":{"version":"1.0.0","resolved":"https://evil.example/evil/-/evil-1.0.0.tgz"},
+		"node_modules/other":{"version":"1.0.0","resolved":"https://registry.npmjs.org/other/-/other-0.0.1.tgz"},
+		"node_modules/g":{"version":"1.0.0","resolved":"git+ssh://git@github.com/o/g.git#abcdef0"}}}`
 	v1 := `{"lockfileVersion":1,"dependencies":{
-		"a":{"version":"1.0.0","dependencies":{"alias":{"version":"npm:@s/real@2.0.0"}}},
-		"evil":{"version":"https://evil.example/a.tgz"},
-		"g":{"version":"git+ssh://git@github.com/o/g.git#abc"}}}`
+		"a":{"version":"1.0.0","integrity":"sha512-a","dependencies":{"alias":{"version":"npm:@s/real@2.0.0","integrity":"sha512-r"},"b":{"version":"1.0.0","bundled":true}}},
+		"old":{"version":"1.0.0","integrity":"sha1-x"},
+		"evil":{"version":"https://evil.example/evil/-/evil-1.0.0.tgz"},
+		"other":{"version":"1.0.0","resolved":"https://registry.npmjs.org/other/-/other-0.0.1.tgz"},
+		"g":{"version":"git+ssh://git@github.com/o/g.git#abcdef0"}}}`
 	for _, content := range []string{v3, v1} {
 		wf, err := NewNPMPackageParser().Parse("package-lock.json", []byte(content))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := referencesOf(wf); !slices.Equal(got, []string{"@s/real@2.0.0", "a@1.0.0"}) {
+		if got := referencesOf(wf); !slices.Equal(got, []string{"@s/real@2.0.0", "a@1.0.0", "b@1.0.0", "old@1.0.0"}) {
 			t.Errorf("packages = %q", got)
 		}
-		if got := rawOf(wf); !slices.Equal(got, []string{"evil@https://evil.example/a.tgz", "g@git+ssh://github.com/o/g.git#abc"}) {
+		if got := rawOf(wf); !slices.Equal(got, []string{
+			"evil@https://evil.example/evil/-/evil-1.0.0.tgz", "g@git+ssh://github.com/o/g.git#abcdef0",
+			"old@1.0.0", "other@https://registry.npmjs.org/other/-/other-0.0.1.tgz",
+		}) {
 			t.Errorf("not covered = %q", got)
 		}
+	}
+}
+
+// npm tells "link" from "Link", and takes the last of two equal keys. What it
+// installs must not depend on who reads the file.
+func TestNPMPackageParser_ReadsKeysAsNPMDoes(t *testing.T) {
+	wf, err := NewNPMPackageParser().Parse("package-lock.json", []byte(`{"packages":{"node_modules/evil":{"version":"1.0.0","integrity":"sha512-e","Link":true}}}`))
+	if err != nil || !slices.Equal(referencesOf(wf), []string{"evil@1.0.0"}) {
+		t.Errorf("%+v, %v", wf, err)
+	}
+	if _, err := NewNPMPackageParser().Parse("package-lock.json", []byte(`{"packages":{"node_modules/a":{"version":"1.0.0","version":"2.0.0"}}}`)); err == nil {
+		t.Error("a key given twice was accepted")
 	}
 }

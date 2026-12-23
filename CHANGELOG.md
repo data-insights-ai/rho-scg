@@ -19,8 +19,13 @@ A check no longer passes while something was not checked.
 - **Breaking:** wrong usage exits 64. It was 2, which means an SCG outage.
 - **Breaking:** a project file that cannot be read stops the check with exit 2
   instead of being left out with a warning.
-- **Breaking for importers:** `manifest.DetectDrift`, `MinLen`, the local
-  signers and `scoper.MatchSecrets` are gone; nothing used them.
+- **Breaking:** `scg audit` compares the project with the baseline as
+  `scg check` does, and exits 1 for a difference.
+- **Breaking for importers:** `manifest.DetectDrift`, `Signer`,
+  `SignLockfile`, `Ed25519Signer`, `NewEd25519Signer`, `Ed25519Verifier`,
+  `MinLen` and `scoper.MatchSecrets` are gone; nothing used them. The workflow
+  parser reports secrets in upper case, `*` for all secrets of a step, and steps
+  named `(job)` for what a job itself uses. Python names are normalised.
 - `scg check` reports drift even when other entries could not be verified.
 - The GitHub action installs the release it belongs to, also when it is pinned
   by commit; it no longer needs to write to `/usr/local/bin`.
@@ -30,10 +35,16 @@ A check no longer passes while something was not checked.
 - Workflows: reusable workflows, job containers and services, the repository's
   own actions, and every way to write a secret expression, also in the
   environment of a job or workflow.
-- Dockerfiles: `--platform`, build arguments with a default, continued lines,
-  `COPY --from`, `RUN --mount=from`, `# syntax=`, and `Dockerfile.*`.
-- `npm-shrinkwrap.json`, aliases in npm lock files, continued lines and
-  hashes in `requirements.txt`.
+- Dockerfiles are read as BuildKit reads them: `--platform`, build arguments
+  with a default, continued lines, here-documents, `ONBUILD`, `COPY --from`,
+  `RUN --mount=from` and `# syntax=`. `Containerfile` and `Dockerfile.*` too.
+- npm and pnpm lock files must demand the file npm published: another `sha512`
+  is a finding.
+- `npm-shrinkwrap.json`, aliases in npm lock files, all documents of
+  `pnpm-lock.yaml`, all groups of `Pipfile.lock`, `requirements*.txt` as pip
+  reads them.
+- Listed as not covered: packages from another index or address, lock files and
+  Dockerfiles in subdirectories, and formats that are not read.
 - `scg scope --job`, for steps of the same name in several jobs.
 - `--json`: `changes`, `not_covered`, `skipped` and the status
   `baseline_outdated`.
@@ -41,7 +52,8 @@ A check no longer passes while something was not checked.
 ### Fixed
 
 - Large projects failed above 500 dependencies; they are now sent in parts.
-- User names and passwords in dependency URLs are not written to the lockfile.
+- Credentials in dependency URLs are not written to the lockfile.
+- The outputs `status` and `exit-code` of the GitHub action were always empty.
 - A git worktree or submodule is recognised as a repository.
 - The SARIF schema address pointed to a page that does not exist.
 - `SCG_LOG_LEVEL` did nothing and is gone.

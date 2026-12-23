@@ -14,8 +14,12 @@ var (
 	expressionPattern = regexp.MustCompile(`(?s)\$\{\{(.*?)\}\}`)
 	// secretUsePattern matches secrets.NAME and secrets['NAME'] anywhere in an
 	// expression, and the bare word where all of them are passed on.
-	secretUsePattern = regexp.MustCompile(`\bsecrets\b(?:\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)|\s*\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\])?`)
+	secretUsePattern = regexp.MustCompile(`(?i)\bsecrets\b(?:\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)|\s*\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\])?`)
 )
+
+// maxSecretRefs is more than any real workflow has. Every step gets the secrets
+// of its job and workflow, so a small file could otherwise ask for millions.
+const maxSecretRefs = 50_000
 
 // AllSecrets is the name recorded where a step gets every secret at once, as
 // with toJSON(secrets) or secrets: inherit.
@@ -58,13 +62,20 @@ func (p *WorkflowParser) Parse(path string, content []byte) (*WorkflowFile, erro
 	}
 	// Pairs of key and value, in the order of the file: a map would number the
 	// steps differently on every run.
+	shared := secretNames(wf.Env)
 	for i := 0; i+1 < len(jobs.Content); i += 2 {
 		name := jobs.Content[i].Value
+		if name == "<<" {
+			return nil, fmt.Errorf("parse workflow %s: jobs merged from elsewhere are not read", path)
+		}
 		var job ghJob
 		if err := jobs.Content[i+1].Decode(&job); err != nil {
 			return nil, fmt.Errorf("parse workflow %s: job %s: %w", path, name, err)
 		}
-		c.job(name, job, secretNames(wf.Env, job.Env))
+		c.job(name, job, unique(slices.Concat(shared, secretNames(job.Env))))
+		if len(c.result.Secrets) > maxSecretRefs {
+			return nil, fmt.Errorf("parse workflow %s: more than %d uses of secrets", path, maxSecretRefs)
+		}
 	}
 	return c.result, nil
 }
@@ -86,7 +97,7 @@ func (p *WorkflowParser) ParseAction(path string, content []byte) (*WorkflowFile
 	case strings.HasPrefix(image, "docker://"):
 		c.jobLevel("action", func() { c.uses(image, jobStep, "action") })
 	case image != "":
-		c.unsupported("docker", image, "the image of a local action, built from its own Dockerfile, which is not read")
+		c.result.Dockerfile = image
 	}
 	c.steps("action", action.Runs.Steps, nil)
 	return c.result, nil
@@ -150,7 +161,7 @@ func (c *actionsCollector) steps(job string, steps []ghStep, inherited []string)
 func (c *actionsCollector) uses(uses, step, job string) {
 	switch {
 	case strings.Contains(uses, "${{"):
-		c.unsupported("github_action", uses, reasonExpression)
+		c.result.unsupported("github_action", uses, reasonExpression)
 	case strings.HasPrefix(uses, "./"), strings.HasPrefix(uses, "../"):
 		c.result.Local = append(c.result.Local, uses)
 	case strings.HasPrefix(uses, "docker://"):
@@ -158,7 +169,7 @@ func (c *actionsCollector) uses(uses, step, job string) {
 	default:
 		ref := parseActionRef(uses)
 		if ref == nil {
-			c.unsupported("github_action", uses, "no owner/repository@version could be read from it")
+			c.result.unsupported("github_action", uses, "no owner/repository@version could be read from it")
 			return
 		}
 		ref.StepName, ref.JobName = step, job
@@ -174,27 +185,30 @@ func (c *actionsCollector) image(image, job string) {
 
 func (c *actionsCollector) addImage(image, step, job string) {
 	if strings.Contains(image, "${{") {
-		c.unsupported("docker", image, reasonExpression)
+		c.result.unsupported("docker", image, reasonExpression)
 		return
 	}
 	ref, ok := parseImageRef(image)
 	if !ok {
-		c.unsupported("docker", image, "not an image reference")
+		c.result.unsupported("docker", image, "not an image reference")
 		return
 	}
 	ref.StepName, ref.JobName = step, job
 	c.result.Tools = append(c.result.Tools, ref)
 }
 
-func (c *actionsCollector) unsupported(ecosystem, raw, reason string) {
-	c.result.Unsupported = append(c.result.Unsupported, UnsupportedRef{Ecosystem: ecosystem, Raw: raw, Reason: reason})
-}
-
 func (c *actionsCollector) secrets(names []string, step, job string) {
-	slices.Sort(names)
-	for _, name := range slices.Compact(names) {
+	if len(c.result.Secrets) > maxSecretRefs {
+		return // refused by Parse
+	}
+	for _, name := range unique(names) {
 		c.result.Secrets = append(c.result.Secrets, SecretRef{Name: name, Source: "secrets", StepName: step, JobName: job})
 	}
+}
+
+func unique(names []string) []string {
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // parseActionRef parses owner/repo[/path]@version, or returns nil. An action in
@@ -224,7 +238,7 @@ func secretNames(values ...any) []string {
 		eachString(v, func(s string) {
 			for _, expr := range expressionPattern.FindAllStringSubmatch(s, -1) {
 				for _, m := range secretUsePattern.FindAllStringSubmatch(expr[1], -1) {
-					name := m[1] + m[2]
+					name := strings.ToUpper(m[1] + m[2]) // GitHub does not tell them apart
 					if name == "" {
 						name = AllSecrets
 					}

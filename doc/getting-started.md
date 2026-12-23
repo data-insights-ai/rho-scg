@@ -21,7 +21,7 @@ make build
 ./scg version
 ```
 
-Requirements: Go 1.26+
+Requirements: Go 1.27.5+
 
 ## First Run
 
@@ -73,14 +73,14 @@ If any dependency has drifted since you locked it, `scg check` exits with code 1
 
 ### 4. Scope secrets (optional but recommended)
 
-For steps that run third-party actions, add secret scoping:
+`scg scope` fails the job when a step could read a secret its tool must not see.
+It cannot take the secret away from a later step, so remove it from that step:
 
 ```yaml
-      - name: Scope secrets for Trivy
+      - name: Check the secrets Trivy would see
         run: scg scope --step trivy-scan
 
       - uses: aquasecurity/trivy-action@v1
-        # Trivy now runs without PYPI_API_TOKEN in its environment
 ```
 
 ## Updating Dependencies

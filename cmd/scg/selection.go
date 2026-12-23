@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/data-insights-ai/rho-scg/manifest"
 	"github.com/data-insights-ai/rho-scg/parser"
@@ -11,8 +13,9 @@ import (
 // selectionChange is one difference between what the project declares now
 // and what the reviewed baseline recorded.
 type selectionChange struct {
-	// Kind is "added", "removed", or "uncovered" for an added dependency
-	// that cannot be recorded with a digest.
+	// Kind is "added", "removed", "uncovered" for an added dependency that
+	// cannot be recorded with a digest, or "altered" for one whose lock file
+	// demands another artifact than the recorded one.
 	Kind string
 	// Ecosystem and Reference are the identity, together. A reference alone
 	// is not an identity: the same name can come from two ecosystems, and a
@@ -57,11 +60,11 @@ func compareSelection(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []
 		}
 	}
 
-	recorded := map[selectionKey]struct{}{}
+	recorded := map[selectionKey]string{}
 	for _, p := range lf.Pipelines {
 		for _, s := range p.Steps {
 			for _, t := range s.Tools {
-				recorded[selectionKey{t.Ecosystem, t.Reference}] = struct{}{}
+				recorded[selectionKey{t.Ecosystem, t.Reference}] = t.Hash
 			}
 		}
 	}
@@ -80,6 +83,19 @@ func compareSelection(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []
 					known[key] = true
 					changes = append(changes, selectionChange{Kind: "uncovered", Ecosystem: u.Ecosystem, Reference: u.Raw, Where: wf.Path, Reason: u.Reason})
 				}
+			}
+		}
+	}
+	altered := map[selectionKey]bool{}
+	for _, wf := range declared {
+		for _, tool := range wf.Tools {
+			key := selectionKey{tool.Ecosystem, tool.Reference}
+			if hash, ok := recorded[key]; ok && !altered[key] && otherArtifact(tool.Integrity, hash) {
+				altered[key] = true
+				changes = append(changes, selectionChange{
+					Kind: "altered", Ecosystem: tool.Ecosystem, Reference: tool.Reference, Where: wf.Path,
+					Reason: "the lock file demands a file with another digest than the published one",
+				})
 			}
 		}
 	}
@@ -107,4 +123,21 @@ func compareSelection(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []
 		return changes[i].Reference < changes[j].Reference
 	})
 	return changes
+}
+
+// otherArtifact reports whether an npm integrity accepts a file other than the
+// one with the published digest. npm uses the strongest algorithm given and
+// takes any of its digests, so each sha512 must be the published one.
+func otherArtifact(integrity, published string) bool {
+	if !strings.HasPrefix(published, "sha512-") {
+		return false // a version published before npm had sha512
+	}
+	known := strings.Fields(published)
+	for _, digest := range strings.Fields(integrity) {
+		digest, _, _ = strings.Cut(digest, "?")
+		if strings.HasPrefix(digest, "sha512-") && !slices.Contains(known, digest) {
+			return true
+		}
+	}
+	return false
 }

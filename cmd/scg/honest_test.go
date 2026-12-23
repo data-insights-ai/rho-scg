@@ -27,7 +27,7 @@ type project struct {
 
 func newProject(t *testing.T, files map[string]string) *project {
 	t.Helper()
-	p := &project{root: t.TempDir(), hash: "sha-one"}
+	p := &project{root: t.TempDir(), hash: "sha512-good"}
 	p.lock = filepath.Join(p.root, "scg.lock")
 	p.workflows = filepath.Join(p.root, ".github", "workflows")
 	for name, content := range files {

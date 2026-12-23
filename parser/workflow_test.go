@@ -219,7 +219,7 @@ func TestWorkflowParser_ParseAction(t *testing.T) {
 		t.Fatalf("docker: %+v, %v", wf, err)
 	}
 	wf, err = NewWorkflowParser().ParseAction("action.yml", []byte("runs: {using: docker, image: Dockerfile}"))
-	if err != nil || len(wf.Unsupported) != 1 {
+	if err != nil || wf.Dockerfile != "Dockerfile" {
 		t.Fatalf("own Dockerfile: %+v, %v", wf, err)
 	}
 }

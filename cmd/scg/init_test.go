@@ -348,7 +348,7 @@ func TestDoInit_EndToEnd(t *testing.T) {
 	}
 }
 
-func TestDiscoverLockfiles(t *testing.T) {
+func TestDiscoverProjectFiles(t *testing.T) {
 	dir := t.TempDir()
 	// Create lockfiles.
 	for _, name := range []string{"package-lock.json", "requirements.txt", "Dockerfile"} {
@@ -361,28 +361,37 @@ func TestDiscoverLockfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	paths := discoverLockfiles(dir)
+	paths, _, err := discoverProjectFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(paths) != 3 {
 		t.Fatalf("expected 3 lockfiles, got %d: %v", len(paths), paths)
 	}
 }
 
-func TestDiscoverLockfiles_Empty(t *testing.T) {
+func TestDiscoverProjectFiles_Empty(t *testing.T) {
 	dir := t.TempDir()
-	paths := discoverLockfiles(dir)
+	paths, _, err := discoverProjectFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(paths) != 0 {
 		t.Errorf("expected 0 lockfiles, got %d", len(paths))
 	}
 }
 
-func TestDiscoverLockfiles_NonexistentDir(t *testing.T) {
-	paths := discoverLockfiles("/nonexistent/path")
+func TestDiscoverProjectFiles_NonexistentDir(t *testing.T) {
+	paths, _, err := discoverProjectFiles("/nonexistent/path")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(paths) != 0 {
 		t.Errorf("expected 0 lockfiles for missing dir, got %d", len(paths))
 	}
 }
 
-func TestParseWithMultiParser(t *testing.T) {
+func TestParseProjectFiles(t *testing.T) {
 	dir := t.TempDir()
 
 	// Create a package-lock.json.
@@ -402,13 +411,7 @@ func TestParseWithMultiParser(t *testing.T) {
 		filepath.Join(dir, "requirements.txt"),
 	}
 
-	parsers := []parser.Parser{
-		parser.NewNPMPackageParser(),
-		parser.NewPyPIRequirementsParser(),
-		parser.NewDockerfileParser(),
-	}
-
-	results, err := parseWithMultiParser(parsers, paths)
+	results, err := parseProjectFiles(paths)
 	if err != nil {
 		t.Fatal(err)
 	}

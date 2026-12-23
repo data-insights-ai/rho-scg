@@ -46,7 +46,14 @@ func TestDoCheck_CleanRun(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("SCG_PLATFORM_URL", srv.URL)
 
-	if err := doCheck(context.Background(), quietLogger(), "", "", path, ""); err != nil {
+	workflows := filepath.Join(dir, ".github", "workflows")
+	if err := os.MkdirAll(workflows, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workflows, "ci.yml"), []byte("jobs: {a: {steps: [{uses: actions/checkout@v4}]}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := doCheck(context.Background(), quietLogger(), dir, workflows, path, ""); err != nil {
 		t.Fatalf("a clean lockfile must verify: %v", err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 
 	"github.com/data-insights-ai/rho-scg/internal/config"
 	"github.com/data-insights-ai/rho-scg/manifest"
@@ -38,22 +39,21 @@ type auditOutcome struct {
 	// tracked apart from findings: "nothing found" and "nothing checked"
 	// are different answers and must never print the same.
 	Skipped []string
+	// Selection and NotCovered are as in a check.
+	Selection  []selectionChange
+	NotCovered []parser.UnsupportedRef
 }
 
 func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lockfilePath string, resolvers map[resolver.Ecosystem]resolver.Resolver) (auditOutcome, error) {
 	var out auditOutcome
-	paths, err := discoverWorkflows(workflowDir)
+	workflows, err := readProject(resolveProjectRoot("", workflowDir), workflowDir)
 	if err != nil {
-		return out, err
+		return out, operational("read project: %w", err)
 	}
-
-	var workflows []*parser.WorkflowFile
-	if len(paths) > 0 {
-		workflows, err = parseWorkflows(parser.NewWorkflowParser(), paths)
-		if err != nil {
-			return out, err
-		}
-	} else {
+	for _, wf := range workflows {
+		out.NotCovered = append(out.NotCovered, wf.Unsupported...)
+	}
+	if !slices.ContainsFunc(workflows, func(wf *parser.WorkflowFile) bool { return wf.Type == "github_actions" }) {
 		out.Skipped = append(out.Skipped, "secret scoping: no workflow files under "+workflowDir)
 	}
 
@@ -69,6 +69,7 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 			return out, err
 		}
 		lockedEntries = countLockedTools(lf)
+		out.Selection = compareSelection(workflows, lf)
 
 		var driftWarnings []string
 		driftResults, driftWarnings, err = detectDriftWithPartialFailure(ctx, lf, resolvers, logger)
@@ -97,6 +98,9 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 	seen := make(map[use]bool)
 	missing := make(map[string]bool)
 	for _, wf := range workflows {
+		if wf.Type != "github_actions" {
+			continue // packages and images get no secrets of their own
+		}
 		for _, tool := range wf.Tools {
 			baseRef := extractBaseRef(tool.Reference)
 			this := use{wf.Path, tool.JobName, tool.StepName, tool.Ecosystem + ":" + baseRef}
@@ -145,11 +149,15 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 	out.Violations = violations
 
 	// Print report.
-	printAuditReport(os.Stdout, workflows, driftResults, violations, out.Skipped, lockedEntries)
+	if len(out.Selection) > 0 {
+		printSelectionChanges(os.Stdout, out.Selection)
+	}
+	printNotCovered(os.Stdout, workflows)
+	issues := len(driftResults) + len(violations) + len(out.Selection)
+	printAuditReport(os.Stdout, workflows, driftResults, violations, out.Skipped, lockedEntries, issues)
 
 	// A finding is reported before incompleteness: a confirmed drift or a
 	// secret violation stays a finding even when other items were skipped.
-	issues := len(driftResults) + len(violations)
 	if issues > 0 {
 		return out, fmt.Errorf("audit found %d issue(s)", issues)
 	}
@@ -177,7 +185,7 @@ func printAuditReport(
 	driftResults []manifest.DriftResult,
 	violations []auditViolation,
 	skipped []string,
-	lockedEntries int,
+	lockedEntries, issues int,
 ) {
 	outf(w, "\n  %s\n\n", bold("SCG Audit Report"))
 
@@ -222,7 +230,6 @@ func printAuditReport(
 		outln(w)
 	}
 
-	issues := len(driftResults) + len(violations)
 	switch {
 	case issues > 0:
 		outf(w, "  Result: %s (%d issue(s))\n\n", red(bold("FAIL")), issues)

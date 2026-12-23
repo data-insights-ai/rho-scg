@@ -136,9 +136,9 @@ treating it as a detection turns an SCG outage into a false alarm.
 | Ecosystem | Config files | Status |
 |---|---|---|
 | GitHub Actions | `.github/workflows/*.yml` with reusable workflows, job containers and services, and the repository's own actions they use | Implemented |
-| Docker | `Dockerfile`, `Dockerfile.*`, `*.dockerfile` | Implemented |
+| Docker | `Dockerfile`, `Containerfile`, `Dockerfile.*`, `*.dockerfile` | Implemented |
 | npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` | Implemented |
-| PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements.txt`, `requirements-*.txt` (only the pinned lines) | Implemented |
+| PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements*.txt` (only the pinned lines) | Implemented |
 | Go | `go.mod`, `go.sum` | Planned |
 | Helm | `Chart.yaml` | Planned |
 

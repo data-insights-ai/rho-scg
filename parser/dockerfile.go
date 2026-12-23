@@ -1,7 +1,9 @@
 package parser
 
 import (
+	"encoding/csv"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,161 +20,148 @@ func NewDockerfileParser() *DockerfileParser {
 
 // Supports reports whether this parser handles the given file path.
 func (p *DockerfileParser) Supports(path string) bool {
-	base := strings.ToLower(path)
-	return strings.HasSuffix(base, "dockerfile") ||
-		strings.Contains(base, "dockerfile.")
+	base := strings.ToLower(filepath.Base(path))
+	for _, name := range []string{"dockerfile", "containerfile"} {
+		if base == name || strings.HasPrefix(base, name+".") || strings.HasSuffix(base, "."+name) {
+			return true
+		}
+	}
+	return false
 }
 
 const dockerJob = "docker-build"
 
-var (
-	syntaxPattern    = regexp.MustCompile(`(?i)^#\s*syntax\s*=\s*(\S+)`)
-	copyFromPattern  = regexp.MustCompile(`(?i)\s--from=(\S+)`)
-	mountPattern     = regexp.MustCompile(`(?i)\s--mount=(\S+)`)
-	heredocPattern   = regexp.MustCompile(`<<-?\s*["']?([A-Za-z_][A-Za-z0-9_]*)["']?`)
-	variablePattern  = regexp.MustCompile(`\$(?:\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?-)([^}]*))?\}|([A-Za-z_][A-Za-z0-9_]*))`)
-	imageRefPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:-]*(@sha256:[a-fA-F0-9]+)?$`)
-	directivePattern = regexp.MustCompile(`^#\s*[A-Za-z]+\s*=`)
-)
+var imageRefPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:-]*(@sha256:[a-fA-F0-9]+)?$`)
 
 // Parse extracts the image references of a Dockerfile.
 func (p *DockerfileParser) Parse(path string, content []byte) (*WorkflowFile, error) {
+	instructions, escape, err := dockerfileInstructions(content)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
 	d := &dockerfile{
 		wf:     &WorkflowFile{Path: path, Type: "docker"},
+		escape: escape,
 		args:   map[string]string{},
 		stages: map[string]bool{},
 	}
-	lines := strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n")
-
-	// Directives stand before everything else.
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if !directivePattern.MatchString(line) {
-			break
-		}
-		if m := syntaxPattern.FindStringSubmatch(line); m != nil {
-			d.image(m[1], "syntax")
-		}
+	if syntax := dockerfileSyntax(content); syntax != "" {
+		d.image(syntax, syntax, "syntax")
 	}
-
-	for i := 0; i < len(lines); i++ {
-		line := strings.TrimSpace(lines[i])
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		for strings.HasSuffix(line, "\\") && i+1 < len(lines) {
-			i++
-			next := strings.TrimSpace(lines[i])
-			if next == "" || strings.HasPrefix(next, "#") {
-				continue // comments and empty lines do not end an instruction
-			}
-			line = strings.TrimSuffix(line, "\\") + " " + next
-		}
-		instruction, rest, _ := strings.Cut(strings.ReplaceAll(line, "\t", " "), " ")
-		switch strings.ToUpper(instruction) {
-		case "ARG":
-			d.arg(rest)
-		case "FROM":
-			d.from(rest)
-		case "COPY", "ADD":
-			if m := copyFromPattern.FindStringSubmatch(" " + rest); m != nil {
-				d.source(m[1])
-			}
-			i = skipHeredocs(lines, i, rest)
-		case "RUN":
-			for _, m := range mountPattern.FindAllStringSubmatch(" "+rest, -1) {
-				for option := range strings.SplitSeq(m[1], ",") {
-					if from, ok := strings.CutPrefix(option, "from="); ok {
-						d.source(from)
-					}
-				}
-			}
-			i = skipHeredocs(lines, i, rest)
-		}
+	for _, line := range instructions {
+		d.instruction(line)
 	}
 	return d.wf, nil
 }
 
-// skipHeredocs returns the last line of the here-documents an instruction opens.
-// Their text is a script, not instructions.
-func skipHeredocs(lines []string, at int, rest string) int {
-	for _, m := range heredocPattern.FindAllStringSubmatch(rest, -1) {
-		for end := at + 1; end < len(lines); end++ {
-			if strings.TrimSpace(lines[end]) == m[1] {
-				at = end
-				break
-			}
-		}
-	}
-	return at
-}
-
 type dockerfile struct {
-	wf *WorkflowFile
+	wf     *WorkflowFile
+	escape rune
 	// args are the defaults of the arguments declared before the first FROM.
 	args   map[string]string
 	stages map[string]bool
 	count  int
 }
 
+func (d *dockerfile) instruction(line string) {
+	name, args := cutInstruction(line)
+	flags, rest := dockerFlags(args, d.escape)
+	switch name {
+	case "ONBUILD": // runs in the build that starts from this image
+		d.instruction(args)
+	case "ARG":
+		d.arg(rest)
+	case "FROM":
+		d.from(rest)
+	case "COPY":
+		for _, flag := range flags {
+			from, ok := strings.CutPrefix(flag, "--from=")
+			if n, err := strconv.Atoi(from); ok && (err != nil || n < 0 || n >= d.count) {
+				d.source(from)
+			}
+		}
+	case "ADD":
+		for _, word := range dockerWords(rest, d.escape) {
+			if strings.Contains(word, "://") || strings.Contains(word, "git@") {
+				d.wf.unsupported("docker", word, "downloaded during the build; there is no recorded digest to compare with")
+			}
+		}
+	case "RUN":
+		for _, flag := range flags {
+			if mount, ok := strings.CutPrefix(flag, "--mount="); ok {
+				d.mount(mount)
+			}
+		}
+	}
+}
+
+// mount reads the comma-separated options of RUN --mount.
+func (d *dockerfile) mount(options string) {
+	fields, err := csv.NewReader(strings.NewReader(options)).Read()
+	if err != nil {
+		d.wf.unsupported("docker", "--mount="+options, "the options of this mount could not be read")
+		return
+	}
+	for _, field := range fields {
+		if key, from, _ := strings.Cut(field, "="); strings.EqualFold(key, "from") {
+			d.source(from)
+		}
+	}
+}
+
 func (d *dockerfile) arg(rest string) {
 	if d.count > 0 {
 		return // of a stage; FROM does not see it
 	}
-	for _, field := range strings.Fields(rest) {
-		if name, value, ok := strings.Cut(field, "="); ok {
-			d.args[name] = strings.Trim(value, `"'`)
+	for _, word := range dockerWords(rest, d.escape) {
+		name, value, ok := strings.Cut(word, "=")
+		if !ok {
+			continue
+		}
+		if value, ok = d.expand(value); ok {
+			d.args[name] = value
+		} else {
+			delete(d.args, name)
 		}
 	}
 }
 
 func (d *dockerfile) from(rest string) {
-	fields := strings.Fields(rest)
-	for len(fields) > 0 && strings.HasPrefix(fields[0], "--") {
-		fields = fields[1:] // --platform
-	}
-	if len(fields) == 0 {
-		d.unsupported("FROM", "names no image")
+	fields := dockerfileSpace.Split(strings.TrimSpace(rest), -1)
+	stage, alias := fmt.Sprintf("stage-%d", d.count), ""
+	d.count++
+	if len(fields) == 3 && strings.EqualFold(fields[1], "AS") {
+		alias = strings.ToLower(fields[2])
+		stage = fields[2]
+	} else if len(fields) != 1 || fields[0] == "" {
+		d.wf.unsupported("docker", "FROM "+rest, "no image could be read from it")
 		return
 	}
-	stage := fmt.Sprintf("stage-%d", d.count)
-	alias := ""
-	if len(fields) >= 3 && strings.EqualFold(fields[1], "AS") {
-		alias = fields[2]
-		stage = alias
+	image, ok := d.expand(fields[0])
+	switch {
+	case !ok:
+		d.wf.unsupported("docker", fields[0], "depends on a build argument without a default, so there is no fixed image to record")
+	case !d.stages[strings.ToLower(image)] && image != "scratch":
+		d.image(image, fields[0], stage)
 	}
-	image := strings.Trim(fields[0], `"'`)
-	if !d.stages[strings.ToLower(image)] && image != "scratch" {
-		d.image(image, stage)
-	}
-	d.count++
 	if alias != "" {
-		d.stages[strings.ToLower(alias)] = true
+		d.stages[alias] = true
 	}
 }
 
 // source records where COPY --from or a mount takes files from, unless that is
 // a stage of this file.
 func (d *dockerfile) source(from string) {
-	from = strings.Trim(from, `"'`)
-	if n, err := strconv.Atoi(from); (err == nil && n >= 0) || d.stages[strings.ToLower(from)] {
+	if from == "" || from == "scratch" || d.stages[strings.ToLower(from)] {
 		return
 	}
-	d.image(from, fmt.Sprintf("copy-%d", len(d.wf.Steps)))
+	d.image(from, from, fmt.Sprintf("copy-%d", len(d.wf.Steps)))
 }
 
-func (d *dockerfile) image(raw, step string) {
-	image, ok := d.expand(raw)
-	if !ok {
-		d.unsupported(raw, "depends on a build argument without a default, so there is no fixed image to record")
-		return
-	}
-	if d.stages[strings.ToLower(image)] || image == "scratch" {
-		return
-	}
+func (d *dockerfile) image(image, written, step string) {
 	ref, ok := parseImageRef(image)
 	if !ok {
-		d.unsupported(raw, "not an image reference")
+		d.wf.unsupported("docker", written, "not an image reference")
 		return
 	}
 	ref.StepName, ref.JobName = step, dockerJob
@@ -180,27 +169,12 @@ func (d *dockerfile) image(raw, step string) {
 	d.wf.Steps = append(d.wf.Steps, StepDef{Name: step, Job: dockerJob, Order: len(d.wf.Steps)})
 }
 
-func (d *dockerfile) unsupported(raw, reason string) {
-	d.wf.Unsupported = append(d.wf.Unsupported, UnsupportedRef{Ecosystem: "docker", Raw: raw, Reason: reason})
-}
-
-// expand puts in the defaults of the build arguments: what a build without
-// --build-arg uses.
+// expand resolves quotes and escapes and puts in the defaults of the build
+// arguments: what a build without --build-arg uses.
 func (d *dockerfile) expand(s string) (string, bool) {
-	known := true
-	out := variablePattern.ReplaceAllStringFunc(s, func(v string) string {
-		m := variablePattern.FindStringSubmatch(v)
-		value, set := d.args[m[1]+m[4]]
-		switch {
-		case set && (value != "" || m[2] != ":-"):
-			return value
-		case m[2] != "":
-			return m[3]
-		}
-		known = false
-		return ""
-	})
-	return out, known && !strings.Contains(out, "$")
+	lex := dockerLex{in: s, escape: d.escape, args: d.args}
+	out, _, err := lex.process(lexEnd, false, false)
+	return out, err == nil && !lex.unknown
 }
 
 // parseImageRef splits image[:tag][@digest]. The reference stays as written.

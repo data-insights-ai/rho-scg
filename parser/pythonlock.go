@@ -1,9 +1,13 @@
 package parser
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
+	"maps"
+	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -83,8 +87,20 @@ type pythonTOMLLock struct {
 		// Source is uv's; a registry source is a package from an index, an
 		// editable or virtual one is the project itself or a path checkout.
 		Source map[string]any `toml:"source"`
+		// Sdist and Wheels are uv's files, with their addresses.
+		Sdist  pythonFile   `toml:"sdist"`
+		Wheels []pythonFile `toml:"wheels"`
 	} `toml:"package"`
 }
+
+type pythonFile struct {
+	URL string `toml:"url"`
+}
+
+const (
+	reasonNotPyPI     = "not from PyPI (another index, a path, an address or version control), so it cannot be compared with PyPI"
+	reasonNoPyVersion = "the lock file states no version, so there is no artifact to record"
+)
 
 func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolRef, error) {
 	var lock pythonTOMLLock
@@ -99,21 +115,16 @@ func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolR
 		switch {
 		case name == "":
 			continue
-		case version == "":
-			// uv records the workspace member itself without a version.
-			// It is not a package anyone can fetch, so it is not a
-			// baseline entry and not a gap worth reporting either.
-			continue
 		case ownProject(pkg.Source):
 			// uv lists the project being locked, and a workspace lists its
 			// members. They are not dependencies and reporting them as
 			// gaps would be noise about your own code.
 			continue
-		case !fromPackageIndex(pkg.Source):
-			wf.Unsupported = append(wf.Unsupported, UnsupportedRef{
-				Ecosystem: "pypi", Raw: name + " " + version,
-				Reason: "not from a package index: a path, editable or version-control dependency cannot be verified against PyPI",
-			})
+		case !fromPyPI(pkg.Source) || !pypiFile(pkg.Sdist) || !all(pkg.Wheels, pypiFile):
+			wf.unsupported("pypi", strings.TrimSpace(name+" "+version+" "+sourceAddress(pkg.Source)), reasonNotPyPI)
+			continue
+		case version == "":
+			wf.unsupported("pypi", name, reasonNoPyVersion)
 			continue
 		}
 		ref := name + "@" + version
@@ -137,64 +148,89 @@ func ownProject(source map[string]any) bool {
 	return false
 }
 
-// fromPackageIndex reports whether a uv source is a package index. poetry
-// records no source table at all, and everything in a poetry.lock that has
-// a version is an index package, so an absent source means yes.
-func fromPackageIndex(source map[string]any) bool {
+// fromPyPI reports whether a package comes from PyPI. poetry records no source
+// table for those, so an absent source means yes.
+func fromPyPI(source map[string]any) bool {
 	if len(source) == 0 {
 		return true
 	}
-	for _, key := range []string{"registry", "pypi"} {
-		if _, ok := source[key]; ok {
-			return true
+	registry, _ := source["registry"].(string)
+	return len(source) == 1 && isPyPI(registry)
+}
+
+// isPyPI reports whether an index address is PyPI's own.
+func isPyPI(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && u.Scheme == "https" && u.Host == "pypi.org" && strings.TrimSuffix(u.Path, "/") == "/simple"
+}
+
+func pypiFile(f pythonFile) bool {
+	u, err := url.Parse(f.URL)
+	return f.URL == "" || err == nil && u.Scheme == "https" && u.Host == "files.pythonhosted.org"
+}
+
+func all[T any](list []T, ok func(T) bool) bool {
+	return !slices.ContainsFunc(list, func(e T) bool { return !ok(e) })
+}
+
+// sourceAddress names where a package comes from, for the reader and so that
+// another address is another entry.
+func sourceAddress(source map[string]any) string {
+	var parts []string
+	for _, key := range slices.Sorted(maps.Keys(source)) {
+		if v, ok := source[key].(string); ok {
+			parts = append(parts, v)
 		}
 	}
-	return false
-}
-
-// pipfileLock is Pipfile.lock: two maps of name to entry, one for runtime
-// and one for development.
-type pipfileLock struct {
-	Default map[string]pipfileEntry `json:"default"`
-	Develop map[string]pipfileEntry `json:"develop"`
-}
-
-type pipfileEntry struct {
-	// Version is written as a specifier, "==1.2.3".
-	Version string `json:"version"`
-	// Git, Path and File mark a dependency that is not from an index.
-	Git  string `json:"git"`
-	Path string `json:"path"`
-	File string `json:"file"`
+	return strings.Join(parts, " ")
 }
 
 func parsePipfileLock(path string, content []byte, wf *WorkflowFile) ([]ToolRef, error) {
-	var lock pipfileLock
+	// Besides _meta, every key is a group of packages: default, develop and the
+	// project's own categories.
+	var lock map[string]jsontext.Value
 	if err := json.Unmarshal(content, &lock); err != nil {
 		return nil, fmt.Errorf("parse python lockfile %s: %w", path, err)
 	}
+	var meta struct {
+		Sources []struct {
+			URL string `json:"url"`
+		} `json:"sources"`
+	}
+	if raw, ok := lock["_meta"]; ok {
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			return nil, fmt.Errorf("parse python lockfile %s: _meta: %w", path, err)
+		}
+	}
+	for _, source := range meta.Sources {
+		if !isPyPI(source.URL) {
+			wf.unsupported("pypi", "source "+source.URL, "packages may come from another index than PyPI, which they are compared with")
+		}
+	}
 	seen := make(map[string]bool)
 	var tools []ToolRef
-	for _, group := range []map[string]pipfileEntry{lock.Default, lock.Develop} {
-		for rawName, entry := range group {
+	for _, group := range slices.Sorted(maps.Keys(lock)) {
+		if group == "_meta" {
+			continue
+		}
+		var entries map[string]map[string]any
+		if err := json.Unmarshal(lock[group], &entries); err != nil {
+			return nil, fmt.Errorf("parse python lockfile %s: %s: %w", path, group, err)
+		}
+		for rawName, entry := range entries {
 			name := normalizePyPIName(rawName)
 			if name == "" {
 				continue
 			}
-			if entry.Git != "" || entry.Path != "" || entry.File != "" {
-				wf.Unsupported = append(wf.Unsupported, UnsupportedRef{
-					Ecosystem: "pypi", Raw: rawName,
-					Reason: "not from a package index: a path, file or version-control dependency cannot be verified against PyPI",
-				})
+			written, _ := entry["version"].(string)
+			if origin := pipfileOrigin(entry); origin != "" {
+				wf.unsupported("pypi", rawName+" "+origin, reasonNotPyPI)
 				continue
 			}
-			version := strings.TrimPrefix(strings.TrimSpace(entry.Version), "==")
+			version := strings.TrimPrefix(strings.TrimSpace(written), "==")
 			version = strings.TrimSpace(version)
 			if version == "" || strings.ContainsAny(version, "<>~!*") {
-				wf.Unsupported = append(wf.Unsupported, UnsupportedRef{
-					Ecosystem: "pypi", Raw: rawName + " " + entry.Version,
-					Reason: "no exact version: the lock file records a range, so there is no artifact to record",
-				})
+				wf.unsupported("pypi", rawName+" "+written, "no exact version: the lock file records a range, so there is no artifact to record")
 				continue
 			}
 			ref := name + "@" + version
@@ -206,6 +242,17 @@ func parsePipfileLock(path string, content []byte, wf *WorkflowFile) ([]ToolRef,
 		}
 	}
 	return tools, nil
+}
+
+// pipfileOrigin returns where an entry comes from if that is not an index.
+func pipfileOrigin(entry map[string]any) string {
+	for _, key := range []string{"git", "hg", "svn", "bzr", "path", "file", "url"} {
+		if v, ok := entry[key]; ok {
+			ref, _ := entry["ref"].(string)
+			return strings.TrimSuffix(fmt.Sprintf("%v#%s", v, ref), "#")
+		}
+	}
+	return ""
 }
 
 // normalizePyPIName applies PEP 503: names differing only in case or in

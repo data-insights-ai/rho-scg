@@ -302,6 +302,8 @@ func runAudit(ctx context.Context, args []string) error {
 		result.AuditDrift = jsonDrift(outcome.Drift)
 		result.Unverified = outcome.Unverified
 		result.Skipped = outcome.Skipped
+		result.Changes = jsonChanges(outcome.Selection)
+		result.NotCovered = jsonNotCovered(outcome.NotCovered)
 		for _, v := range outcome.Violations {
 			result.AuditViolations = append(result.AuditViolations, JSONViolation{Step: v.StepName, Secret: v.Secret, Pattern: v.Pattern, Reason: v.Reason})
 		}

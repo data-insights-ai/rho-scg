@@ -61,7 +61,7 @@ func doInit(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, 
 	if len(uniqueTools) == 0 {
 		return fmt.Errorf("no supported dependencies found in %q\n"+
 			"scg reads .github/workflows/*.yml, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, "+
-			"poetry.lock, uv.lock, Pipfile.lock, requirements*.txt and Dockerfile. "+
+			"poetry.lock, uv.lock, Pipfile.lock, requirements*.txt, Dockerfile and Containerfile. "+
 			"Run from your project root, or pass "+
 			"-root; an empty lockfile would claim a protection it does not give", root)
 	}
@@ -69,6 +69,14 @@ func doInit(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, 
 	resolved, err := resolveTools(ctx, logger, uniqueTools, resolvers)
 	if err != nil {
 		return err
+	}
+
+	for _, wf := range workflows {
+		for _, t := range wf.Tools {
+			if res := resolved[uniqueRef{Ecosystem: t.Ecosystem, Reference: t.Reference}]; res != nil && otherArtifact(t.Integrity, res.Hash) {
+				return fmt.Errorf("%s demands another file for %s than the one npm published (%s instead of %s); no baseline is recorded from it", wf.Path, t.Reference, t.Integrity, res.Hash)
+			}
+		}
 	}
 
 	lf := buildLockfile(workflows, resolved)
@@ -287,10 +295,8 @@ func pythonCoverageNote(workflows []*parser.WorkflowFile) string {
 		switch filepath.Base(wf.Path) {
 		case "poetry.lock", "uv.lock", "Pipfile.lock":
 			locked = true
-		case "requirements.txt":
-			requirements += len(wf.Tools)
 		default:
-			if strings.HasPrefix(filepath.Base(wf.Path), "requirements-") {
+			if strings.HasPrefix(filepath.Base(wf.Path), "requirements") {
 				requirements += len(wf.Tools)
 			}
 		}

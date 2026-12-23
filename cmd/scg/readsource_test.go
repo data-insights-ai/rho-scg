@@ -96,9 +96,9 @@ func TestReadSourceFile_ReadsRegularFileAndSymlink(t *testing.T) {
 	}
 }
 
-// discoverWorkflows must not hand a non-regular file to the reader at all, so
-// the error names the offending file instead of surfacing from deep in a parse.
-func TestDiscoverWorkflows_SkipsNonRegularFiles(t *testing.T) {
+// A workflow that is not a regular file is an error that names it: reading it
+// could hang, and leaving it out would pass a check that did not cover it.
+func TestDiscoverWorkflows_RefusesNonRegularFiles(t *testing.T) {
 	if _, err := exec.LookPath("mkfifo"); err != nil {
 		t.Skip("mkfifo unavailable")
 	}
@@ -110,16 +110,7 @@ func TestDiscoverWorkflows_SkipsNonRegularFiles(t *testing.T) {
 		t.Skipf("mkfifo failed: %v (%s)", err, out)
 	}
 
-	paths, err := discoverWorkflows(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range paths {
-		if strings.HasSuffix(p, "pipe.yml") {
-			t.Error("discovery returned a FIFO as a workflow file")
-		}
-	}
-	if len(paths) != 1 {
-		t.Errorf("discovered %v, want only real.yml", paths)
+	if _, err := discoverWorkflows(dir); err == nil || !strings.Contains(err.Error(), "pipe.yml") {
+		t.Errorf("err = %v, want one that names pipe.yml", err)
 	}
 }

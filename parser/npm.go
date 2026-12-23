@@ -1,10 +1,11 @@
 package parser
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -36,11 +37,9 @@ func (p *NPMPackageParser) Parse(path string, content []byte) (*WorkflowFile, er
 	}
 
 	c := &npmCollector{wf: wf, seen: map[string]bool{}}
-	if len(lf.Packages) > 0 {
-		c.packages(lf.Packages)
-	} else {
-		c.dependencies(lf.Dependencies)
-	}
+	// Version 2 has both maps: npm 7 and later read one, npm 6 the other.
+	c.packages(lf.Packages)
+	c.dependencies(lf.Dependencies, len(lf.Packages) > 0)
 	wf.sortUnsupported()
 	tools := c.tools
 
@@ -73,17 +72,40 @@ type npmCollector struct {
 	tools []ToolRef
 }
 
-const reasonNotNPM = "not from an npm registry (git, file or URL): there is no published version to compare with"
+const (
+	reasonNotNPM      = "not from an npm registry (git, file or URL): there is no published version to compare with"
+	reasonNoIntegrity = "the lock file states no sha512 of it, so it does not say which file is installed"
+)
 
-func (c *npmCollector) add(name, version string) {
-	if ref := name + "@" + version; !c.seen[ref] {
-		c.seen[ref] = true
-		c.tools = append(c.tools, makeNPMToolRef(name, version))
+var npmVersionPattern = regexp.MustCompile(`^[0-9][0-9A-Za-z.+-]*$`)
+
+// add records one version. Its integrity is compared with the published one, so
+// the address it is fetched from does not matter; without one the address must
+// be where the npm registry keeps this version.
+func (c *npmCollector) add(name, version, resolved, integrity string, bundled bool) {
+	declared := name + "@" + version
+	strong := strings.Contains(integrity, "sha512-")
+	if !npmVersionPattern.MatchString(version) || !strong && !bundled && !fromNPMRegistry(name, version, resolved) {
+		if resolved != "" {
+			declared = name + "@" + resolved
+		}
+		c.unsupported(declared, reasonNotNPM)
+		return
+	}
+	if !strong && !bundled {
+		c.unsupported(declared, reasonNoIntegrity)
+	}
+	if key := declared + " " + integrity; !c.seen[key] {
+		c.seen[key] = true
+		c.tools = append(c.tools, makeNPMToolRef(name, version, integrity))
 	}
 }
 
-func (c *npmCollector) unsupported(raw string) {
-	c.wf.Unsupported = append(c.wf.Unsupported, UnsupportedRef{Ecosystem: "npm", Raw: withoutUserInfo(raw), Reason: reasonNotNPM})
+func (c *npmCollector) unsupported(raw, reason string) {
+	if !c.seen["?"+raw] {
+		c.seen["?"+raw] = true
+		c.wf.unsupported("npm", raw, reason)
+	}
 }
 
 // packages reads the "packages" map of lockfile version 2 and 3.
@@ -96,31 +118,25 @@ func (c *npmCollector) packages(packages map[string]npmPkgEntry) {
 		if pkg.Name != "" {
 			name = pkg.Name // installed under an alias
 		}
-		switch {
-		case !fromNPMRegistry(name, pkg.Resolved):
-			c.unsupported(name + "@" + pkg.Resolved)
-		case pkg.Version == "":
-			c.unsupported(name)
-		default:
-			c.add(name, pkg.Version)
-		}
+		// A bundled package comes inside the tarball of the one that needs it.
+		c.add(name, pkg.Version, pkg.Resolved, pkg.Integrity, pkg.InBundle)
 	}
 }
 
-// fromNPMRegistry reports whether a tarball lies where npm registries, and the
-// mirrors of the public one, keep the named package. An empty address is one
-// npm left out (omit-lockfile-registry-resolved).
-func fromNPMRegistry(name, resolved string) bool {
+// fromNPMRegistry reports whether a tarball is the public registry's of this
+// version. An empty address is one npm left out
+// (omit-lockfile-registry-resolved).
+func fromNPMRegistry(name, version, resolved string) bool {
 	if resolved == "" {
 		return true
 	}
 	u, err := url.Parse(resolved)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") &&
-		strings.Contains(u.Path, "/"+name+"/-/")
+	return err == nil && u.Scheme == "https" && (u.Host == "registry.npmjs.org" || u.Host == "registry.yarnpkg.com") &&
+		u.Path == "/"+name+"/-/"+name[strings.LastIndex(name, "/")+1:]+"-"+version+".tgz"
 }
 
 // dependencies reads the nested "dependencies" map of lockfile version 1.
-func (c *npmCollector) dependencies(deps map[string]npmDepEntry) {
+func (c *npmCollector) dependencies(deps map[string]npmDepEntry, workspaces bool) {
 	for name, dep := range deps {
 		version := dep.Version
 		if alias, ok := strings.CutPrefix(version, "npm:"); ok {
@@ -128,12 +144,11 @@ func (c *npmCollector) dependencies(deps map[string]npmDepEntry) {
 				name, version = alias[:at], alias[at+1:]
 			}
 		}
-		if version == "" || strings.ContainsAny(version, ":/") {
-			c.unsupported(name + "@" + version)
-		} else {
-			c.add(name, version)
+		// The workspaces are links in "packages", and directories here.
+		if dir, ok := strings.CutPrefix(version, "file:"); !ok || !workspaces || strings.HasSuffix(dir, "gz") || strings.HasSuffix(dir, ".tar") {
+			c.add(name, version, dep.Resolved, dep.Integrity, dep.Bundled)
 		}
-		c.dependencies(dep.Dependencies)
+		c.dependencies(dep.Dependencies, workspaces)
 	}
 }
 
@@ -148,12 +163,13 @@ func extractNPMPackageName(key string) string {
 	return key[idx+len(prefix):]
 }
 
-func makeNPMToolRef(name, version string) ToolRef {
+func makeNPMToolRef(name, version, integrity string) ToolRef {
 	ref := ToolRef{
 		Ecosystem: "npm",
 		Reference: name + "@" + version,
 		Name:      name,
 		Version:   version,
+		Integrity: integrity,
 	}
 	// Extract owner for scoped packages (@scope/name).
 	if strings.HasPrefix(name, "@") {
@@ -173,14 +189,19 @@ type npmLockfile struct {
 
 // npmPkgEntry is a v2/v3 package entry.
 type npmPkgEntry struct {
-	Name     string `json:"name"`
-	Version  string `json:"version"`
-	Resolved string `json:"resolved"`
-	Link     bool   `json:"link"`
+	Name      string `json:"name"`
+	Version   string `json:"version"`
+	Resolved  string `json:"resolved"`
+	Integrity string `json:"integrity"`
+	Link      bool   `json:"link"`
+	InBundle  bool   `json:"inBundle"`
 }
 
 // npmDepEntry is a v1 dependency entry (may contain nested dependencies).
 type npmDepEntry struct {
 	Version      string                 `json:"version"`
+	Resolved     string                 `json:"resolved"`
+	Integrity    string                 `json:"integrity"`
+	Bundled      bool                   `json:"bundled"`
 	Dependencies map[string]npmDepEntry `json:"dependencies"`
 }

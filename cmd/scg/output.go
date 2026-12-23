@@ -59,7 +59,8 @@ func jsonDrift(results []manifest.DriftResult) []JSONDrift {
 }
 
 // JSONChange is a dependency added to or removed from the project since the
-// baseline was recorded. Kind is "added", "removed" or "uncovered".
+// baseline was recorded. Kind is "added", "removed", "uncovered"
+// or "altered".
 type JSONChange struct {
 	Kind      string `json:"kind"`
 	Ecosystem string `json:"ecosystem,omitempty"`

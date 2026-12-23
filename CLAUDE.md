@@ -31,7 +31,7 @@ make clean          # remove binary + coverage
 
 ## Stack
 
-- Go 1.26.1
+- Go 1.27.5
 - Module: `github.com/data-insights-ai/rho-scg`
 - Remote: `git@github.com:data-insights-ai/rho-scg.git`
 
@@ -57,6 +57,9 @@ parser/
   parser.go        Parser interface, ToolRef, SecretRef, WorkflowFile, UnsupportedRef
   workflow.go      GitHub Actions YAML parser
   dockerfile.go    Dockerfile parser: FROM, COPY --from, RUN --mount, # syntax
+  dockerlines.go   Instructions, continued lines and here-documents, as BuildKit cuts them
+  dockerlex.go     Quotes and variables, as BuildKit resolves them. Compare changes with
+                   its parser on random files: a difference can hide an image
   npm.go           package-lock.json, npm-shrinkwrap.json (v1/v2/v3)
   pnpm.go          pnpm-lock.yaml
   pypi.go          requirements.txt parser
@@ -146,14 +149,14 @@ internal/testutil  Test helpers
 - Coverage gate: `make cover-gate` (75% total; raise it, never lower it)
 - `make ci` runs fmt, vet, lint, build and race tests. `golangci-lint` must stay clean.
 
-## Current State (v0.1.32)
+## Current State (v0.7.0)
 
 - Commands: `init`, `check`, `update`, `scope`, `audit`, `watch`, `unwatch`, `watches`, `intel`, `login`, `logout`
 - The platform client reports the build in its User-Agent (`platform.Version` is set from `main.version`)
 - Signatures anchored to the pinned platform key; no local fallback
 - `check` deduplicates references, resolves concurrently (max 8), and reports
   stale platform data as unverified rather than clean
-- Exit codes 0/1/2; `--sarif` emits GitHub code-scanning findings
+- Exit codes 0/1/2/64; `--sarif` emits GitHub code-scanning findings
 - Atomic lockfile writes, size cap and schema validation on read
 - Platform client: retry with backoff, `Retry-After`, sentinel errors, User-Agent
 - Registry resolvers moved to the platform repo
