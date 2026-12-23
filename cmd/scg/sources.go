@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -37,11 +38,30 @@ func parserFor(name string) parser.Parser {
 var unreadFiles = []string{
 	"yarn.lock", "bun.lock", "bun.lockb", "pdm.lock", "pylock.toml", "go.sum", "Cargo.lock",
 	"Gemfile.lock", "composer.lock", "gradle.lockfile", "packages.lock.json",
-	"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml",
 }
 
-// ownDirectories hold other people's or generated files, not the project's.
-var ownDirectories = []string{"node_modules", "vendor", "venv", "__pycache__"}
+var composePattern = regexp.MustCompile(`(?i)^(?:docker-|podman-)?compose(?:[._-].*)?\.ya?ml$`)
+
+// declaresUnread reports whether a file declares dependencies scg does not read.
+func declaresUnread(path string) bool {
+	name := filepath.Base(path)
+	return slices.Contains(unreadFiles, name) || composePattern.MatchString(name) ||
+		filepath.Base(filepath.Dir(path)) == "requirements" && filepath.Ext(name) == ".txt"
+}
+
+// ownDirectories hold the version control's, installed or generated files, not
+// the project's.
+var ownDirectories = []string{
+	".git", ".hg", ".svn", "node_modules", "vendor", "venv", ".venv", ".tox", ".nox", ".direnv",
+	"__pycache__", ".cache", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".pnpm-store", ".terraform",
+}
+
+// isWorktree reports whether a directory is another checkout of the repository.
+// Git never commits a ".git", so nobody can hide a directory with one.
+func isWorktree(dir string) bool {
+	link, err := os.ReadFile(filepath.Join(dir, ".git")) // #nosec G304 -- a directory of the project
+	return err == nil && strings.Contains(filepath.ToSlash(string(link)), "/worktrees/")
+}
 
 // sourceExtensions end the names of files about Dockerfiles, not of templates.
 var sourceExtensions = []string{".dockerignore", ".go", ".js", ".ts", ".py", ".rb", ".rs", ".java", ".md", ".txt", ".html"}
@@ -51,8 +71,7 @@ const reasonSubdirectory = "in a subdirectory; check it with -root and a baselin
 // namedAfterDockerfile reports whether only the content tells if a file is a
 // Dockerfile: "Dockerfile.prod" is one, "dockerfile.go" seldom.
 func namedAfterDockerfile(name string) bool {
-	name = strings.ToLower(name)
-	return strings.HasPrefix(name, "dockerfile.") || strings.HasPrefix(name, "containerfile.")
+	return parser.NewDockerfileParser().Supports(name) && !strings.EqualFold(name, "Dockerfile") && !strings.EqualFold(name, "Containerfile")
 }
 
 // maxDirectoryEntries bounds the search below the root.
@@ -88,24 +107,31 @@ func readProject(root, workflowDir string) ([]*parser.WorkflowFile, error) {
 // the workflows, or other such actions, use.
 func readLocalActions(root string, files []*parser.WorkflowFile) ([]*parser.WorkflowFile, error) {
 	p := parser.NewWorkflowParser()
-	seen := map[string]bool{}
+	// One file can be read as more than one kind: an action.yml may lie among
+	// the workflows.
+	type source struct{ kind, path string }
+	seen := map[source]bool{}
 	for _, wf := range files {
-		seen[filepath.Clean(wf.Path)] = true
+		seen[source{"workflow", filepath.Clean(wf.Path)}] = true
 	}
 	for i := 0; i < len(files); i++ { // files grows
 		wf := files[i]
 		for _, use := range wf.Local {
-			path, parse := localUse(root, use, p)
+			kind, path := localUse(root, use)
 			if path == "" {
 				wf.Unsupported = append(wf.Unsupported, parser.UnsupportedRef{
 					Ecosystem: "github_action", Raw: use, Reason: "a local action or workflow that is not in the repository",
 				})
 				continue
 			}
-			if seen[path] {
+			if seen[source{kind, path}] {
 				continue
 			}
-			seen[path] = true
+			seen[source{kind, path}] = true
+			parse := p.Parse
+			if kind == "action" {
+				parse = p.ParseAction
+			}
 			content, err := readSourceFile(path)
 			if err != nil {
 				return nil, err
@@ -124,8 +150,8 @@ func readLocalActions(root string, files []*parser.WorkflowFile) ([]*parser.Work
 			wf.Unsupported = append(wf.Unsupported, parser.UnsupportedRef{
 				Ecosystem: "docker", Raw: filepath.ToSlash(path), Reason: "the Dockerfile of a local action, which is not in the repository",
 			})
-		} else if !seen[path] {
-			seen[path] = true
+		} else if !seen[source{"image", path}] {
+			seen[source{"image", path}] = true
 			content, err := readSourceFile(path)
 			if err != nil {
 				return nil, err
@@ -140,23 +166,23 @@ func readLocalActions(root string, files []*parser.WorkflowFile) ([]*parser.Work
 	return files, nil
 }
 
-// localUse finds the file behind "uses: ./…" and what parses it: a workflow, or
-// the action.yml in a directory, whatever its name.
-func localUse(root, use string, p *parser.WorkflowParser) (string, func(string, []byte) (*parser.WorkflowFile, error)) {
+// localUse finds the file behind "uses: ./…": a workflow, or the action.yml in a
+// directory, whatever its name.
+func localUse(root, use string) (kind, path string) {
 	rel := filepath.Clean(use)
 	if !filepath.IsLocal(rel) {
-		return "", nil
+		return "", ""
 	}
-	path := filepath.Join(root, rel)
+	path = filepath.Join(root, rel)
 	if ext := filepath.Ext(rel); (ext == ".yml" || ext == ".yaml") && isRegularFile(path) {
-		return path, p.Parse
+		return "workflow", path
 	}
 	for _, name := range []string{"action.yml", "action.yaml"} {
 		if action := filepath.Join(path, name); isRegularFile(action) {
-			return action, p.ParseAction
+			return "action", action
 		}
 	}
-	return "", nil
+	return "", ""
 }
 
 // resolveProjectRoot decides which directory holds the project. An explicit
@@ -242,30 +268,40 @@ func parseWorkflows(p parser.Parser, paths []string) ([]*parser.WorkflowFile, er
 // those that declare dependencies but are not read: other formats, and
 // everything in a subdirectory.
 func discoverProjectFiles(root string) (paths []string, notRead []*parser.WorkflowFile, err error) {
+	root = filepath.Clean(root)
+	real, err := filepath.EvalSymlinks(root) // the walk does not follow a link
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read project directory: %w", err)
+	}
 	entries := 0
-	err = filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
+	err = filepath.WalkDir(real, func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
-			if path == root && errors.Is(err, fs.ErrNotExist) {
-				return fs.SkipAll
-			}
 			return fmt.Errorf("read project directory: %w", err)
 		}
 		if entries++; entries > maxDirectoryEntries {
 			return operational("more than %d files under %s; pass the root of the project with -root", maxDirectoryEntries, root)
 		}
+		rel, err := filepath.Rel(real, path)
+		if err != nil {
+			return err
+		}
+		path = filepath.Join(root, rel)
 		name := e.Name()
 		if e.IsDir() {
-			if path != root && (strings.HasPrefix(name, ".") || slices.Contains(ownDirectories, name)) {
+			if rel != "." && (slices.Contains(ownDirectories, name) || isWorktree(path)) {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		parsed, unread := parserFor(name) != nil, slices.Contains(unreadFiles, name)
+		parsed, unread := parserFor(name) != nil, declaresUnread(rel)
 		if !parsed && !unread {
 			return nil
 		}
 		reason := "a format scg does not read"
-		switch inRoot := filepath.Dir(path) == filepath.Clean(root); {
+		switch inRoot := filepath.Dir(rel) == "."; {
 		case parsed && inRoot && !isRegularFile(path):
 			// Reading a named pipe or device hangs, and a contributor chooses
 			// what lies here.
@@ -293,10 +329,6 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 			return nil
 		case parsed:
 			reason = reasonSubdirectory
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
 		}
 		notRead = append(notRead, &parser.WorkflowFile{Path: path, Type: "unsupported", Unsupported: []parser.UnsupportedRef{{
 			Raw: filepath.ToSlash(rel), Reason: reason,

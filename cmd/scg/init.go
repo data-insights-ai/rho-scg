@@ -66,10 +66,25 @@ func doInit(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, 
 			"-root; an empty lockfile would claim a protection it does not give", root)
 	}
 
-	resolved, err := resolveTools(ctx, logger, uniqueTools, resolvers)
+	elsewhere := map[uniqueRef]bool{}
+	for _, wf := range workflows {
+		for _, t := range wf.Tools {
+			if t.Address != "" {
+				elsewhere[uniqueRef{Ecosystem: t.Ecosystem, Reference: t.Reference}] = true
+			}
+		}
+	}
+	resolved, private, err := resolveTools(ctx, logger, uniqueTools, elsewhere, resolvers)
 	if err != nil {
 		return err
 	}
+	moveUnprovable(workflows, func(tool parser.ToolRef, _ string) (string, bool) {
+		u := uniqueRef{Ecosystem: tool.Ecosystem, Reference: tool.Reference}
+		if private[u] {
+			return "", true
+		}
+		return resolved[u].Hash, false
+	})
 
 	for _, wf := range workflows {
 		for _, t := range wf.Tools {
@@ -78,13 +93,6 @@ func doInit(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, 
 			}
 		}
 	}
-
-	nameUnprovable(workflows, func(ecosystem, reference string) string {
-		if res := resolved[uniqueRef{Ecosystem: ecosystem, Reference: reference}]; res != nil {
-			return res.Hash
-		}
-		return ""
-	})
 
 	lf := buildLockfile(workflows, resolved)
 
@@ -173,13 +181,18 @@ func compareRefs(a, b uniqueRef) int {
 
 // resolveTools resolves every dependency via the platform, or says of all of
 // them that failed why. A digest the platform has not confirmed lately is no
-// baseline: check would refuse to compare with it.
-func resolveTools(ctx context.Context, logger *slog.Logger, tools []uniqueRef, resolvers map[resolver.Ecosystem]resolver.Resolver) (map[uniqueRef]*resolver.Resolution, error) {
-	resolved := make(map[uniqueRef]*resolver.Resolution, len(tools))
+// baseline: check would refuse to compare with it. One from elsewhere that the
+// platform does not know is private, which is no failure.
+func resolveTools(
+	ctx context.Context, logger *slog.Logger, tools []uniqueRef, elsewhere map[uniqueRef]bool, resolvers map[resolver.Ecosystem]resolver.Resolver,
+) (resolved map[uniqueRef]*resolver.Resolution, private map[uniqueRef]bool, err error) {
+	resolved, private = make(map[uniqueRef]*resolver.Resolution, len(tools)), map[uniqueRef]bool{}
 	results := resolveUnique(ctx, tools, resolvers, logger)
 	var errs []error
 	for _, u := range tools {
 		switch got := results[u]; {
+		case elsewhere[u] && errors.Is(got.err, platform.ErrNotFound):
+			private[u] = true
 		case got.err != nil:
 			errs = append(errs, fmt.Errorf("resolve %s: %w", u.Reference, got.err))
 		case got.stale:
@@ -188,7 +201,7 @@ func resolveTools(ctx context.Context, logger *slog.Logger, tools []uniqueRef, r
 			resolved[u] = got.resolution
 		}
 	}
-	return resolved, errors.Join(errs...)
+	return resolved, private, errors.Join(errs...)
 }
 
 // buildLockfile constructs a Lockfile from parsed workflows and resolved digests.

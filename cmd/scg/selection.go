@@ -49,16 +49,6 @@ type selectionKey struct{ ecosystem, reference string }
 // to it. A reviewed baseline only means something if it still describes the
 // project in front of you.
 func compareSelection(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []selectionChange {
-	current := map[selectionKey]string{}
-	for _, wf := range declared {
-		for _, tool := range wf.Tools {
-			key := selectionKey{tool.Ecosystem, tool.Reference}
-			if _, seen := current[key]; !seen {
-				current[key] = wf.Path
-			}
-		}
-	}
-
 	recorded := map[selectionKey]string{}
 	for _, p := range lf.Pipelines {
 		for _, s := range p.Steps {
@@ -68,24 +58,34 @@ func compareSelection(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []
 		}
 	}
 
-	nameUnprovable(declared, func(ecosystem, reference string) string {
-		return recorded[selectionKey{ecosystem, reference}]
-	})
+	known := map[selectionKey]bool{}
+	for _, p := range lf.Pipelines {
+		for _, n := range p.NotCovered {
+			known[selectionKey{n.Ecosystem, n.Declaration}] = true
+		}
+	}
 
 	var changes []selectionChange
 	if lf.Version >= 2 { // before, a baseline did not say what it left out
-		known := map[selectionKey]bool{}
-		for _, p := range lf.Pipelines {
-			for _, n := range p.NotCovered {
-				known[selectionKey{n.Ecosystem, n.Declaration}] = true
-			}
-		}
+		moveUnprovable(declared, func(tool parser.ToolRef, declaration string) (string, bool) {
+			hash, ok := recorded[selectionKey{tool.Ecosystem, tool.Reference}]
+			return hash, !ok && known[selectionKey{tool.Ecosystem, declaration}]
+		})
 		for _, wf := range declared {
 			for _, u := range wf.Unsupported {
 				if key := (selectionKey{u.Ecosystem, u.Raw}); !known[key] {
 					known[key] = true
 					changes = append(changes, selectionChange{Kind: "uncovered", Ecosystem: u.Ecosystem, Reference: u.Raw, Where: wf.Path, Reason: u.Reason})
 				}
+			}
+		}
+	}
+	current := map[selectionKey]string{}
+	for _, wf := range declared {
+		for _, tool := range wf.Tools {
+			key := selectionKey{tool.Ecosystem, tool.Reference}
+			if _, seen := current[key]; !seen {
+				current[key] = wf.Path
 			}
 		}
 	}
@@ -137,21 +137,26 @@ func otherArtifact(integrity, published string) bool {
 	})
 }
 
-// nameUnprovable adds to what is not covered: npm packages from another address
-// than the registry's, of versions so old that npm published no sha512 to compare
-// the lock file's with.
-func nameUnprovable(files []*parser.WorkflowFile, published func(ecosystem, reference string) string) {
+// moveUnprovable moves npm packages from another address than the registry's to
+// what is not covered: versions npm does not have, and those so old that npm
+// published no sha512 to compare the lock file's with.
+func moveUnprovable(files []*parser.WorkflowFile, published func(tool parser.ToolRef, declaration string) (hash string, private bool)) {
 	for _, wf := range files {
-		for _, t := range wf.Tools {
+		wf.Tools = slices.DeleteFunc(wf.Tools, func(t parser.ToolRef) bool {
 			if t.Address == "" {
-				continue
+				return false
 			}
-			if hash := published(t.Ecosystem, t.Reference); hash != "" && len(parser.SHA512Digests(hash)) == 0 {
-				wf.Unsupported = append(wf.Unsupported, parser.UnsupportedRef{
-					Ecosystem: t.Ecosystem, Raw: t.Reference + " from " + t.Address,
-					Reason: "npm published no sha512 of this version, so the file from this address cannot be compared",
-				})
+			u := parser.UnsupportedRef{Ecosystem: t.Ecosystem, Raw: t.Reference + " " + t.Integrity + " from " + t.Address}
+			switch hash, private := published(t, u.Raw); {
+			case private:
+				u.Reason = "npm does not have this version, so there is no published file to compare with"
+			case hash != "" && len(parser.SHA512Digests(hash)) == 0:
+				u.Reason = "npm published no sha512 of this version, so the file from this address cannot be compared"
+			default:
+				return false
 			}
-		}
+			wf.Unsupported = append(wf.Unsupported, u)
+			return true
+		})
 	}
 }

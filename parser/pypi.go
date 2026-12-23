@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // PyPIRequirementsParser parses requirements.txt files to extract Python dependencies.
@@ -22,13 +23,13 @@ func NewPyPIRequirementsParser() *PyPIRequirementsParser {
 // Supports reports whether this parser handles the given file path.
 func (p *PyPIRequirementsParser) Supports(path string) bool {
 	base := filepath.Base(path)
-	return strings.HasPrefix(base, "requirements") && strings.HasSuffix(base, ".txt")
+	return strings.Contains(base, "requirements") && strings.HasSuffix(base, ".txt")
 }
 
 var (
 	pipLineEnds       = regexp.MustCompile(`\r\n|[\r\v\f\x{1c}\x{1d}\x{1e}\x{85}\x{2028}\x{2029}]`)
 	pipCommentPattern = regexp.MustCompile(`(^|\s+)#.*$`)
-	pipCodingPattern  = regexp.MustCompile(`^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)`)
+	pipCodingPattern  = regexp.MustCompile(`coding[:=]\s*([-\w.]+)`)
 	pipNamePattern    = regexp.MustCompile(`^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*(.*)$`)
 	pipPinPattern     = regexp.MustCompile(`^\(?\s*={2,3}\s*([A-Za-z0-9.!+_-]+)\s*\)?$`)
 	pipRangePattern   = regexp.MustCompile(`^(?:$|\(?\s*[=<>!~])`)
@@ -93,8 +94,15 @@ func (p *PyPIRequirementsParser) Parse(path string, content []byte) (*WorkflowFi
 // comments removed.
 func pipLines(content []byte) ([]string, error) {
 	content = bytes.TrimPrefix(content, utf8BOM)
-	if bytes.HasPrefix(content, []byte{0xff, 0xfe}) || bytes.HasPrefix(content, []byte{0xfe, 0xff}) || bytes.IndexByte(content, 0) >= 0 {
+	if bytes.HasPrefix(content, []byte{0xff, 0xfe}) || bytes.HasPrefix(content, []byte{0xfe, 0xff}) || bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {
 		return nil, errors.New("not UTF-8")
+	}
+	for _, line := range bytes.SplitN(content, []byte("\n"), 3)[:min(2, bytes.Count(content, []byte("\n"))+1)] {
+		for _, m := range pipCodingPattern.FindAllSubmatch(line, -1) {
+			if name := strings.ToLower(string(m[1])); line[0] == '#' && name != "utf-8" && name != "utf8" && name != "ascii" {
+				return nil, fmt.Errorf("the text encoding %s is not read", name)
+			}
+		}
 	}
 	text := pipLineEnds.ReplaceAllString(string(content), "\n")
 	raw := strings.Split(text, "\n")
@@ -106,11 +114,7 @@ func pipLines(content []byte) ([]string, error) {
 		}
 		whole.Reset()
 	}
-	for i, line := range raw {
-		if m := pipCodingPattern.FindStringSubmatch(line); m != nil && i < 2 &&
-			!slices.Contains([]string{"utf-8", "utf8", "ascii", "us-ascii", "latin-1", "iso-8859-1"}, strings.ToLower(m[1])) {
-			return nil, fmt.Errorf("the text encoding %s is not read", m[1])
-		}
+	for _, line := range raw {
 		comment := strings.HasPrefix(strings.TrimSpace(line), "#")
 		if !comment && strings.HasSuffix(line, "\\") {
 			whole.WriteString(strings.Trim(line, "\\"))

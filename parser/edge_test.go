@@ -80,7 +80,7 @@ func TestDockerfileParser_ReadsAsTheBuilder(t *testing.T) {
 		"comment inside":    {"FROM a:1\nRUN x \\\n# FROM z\n\n y\nFROM b:1\n", "a:1 b:1"},
 		"argument":          {"ARG V=\"b:1\"\nFROM ${V}\nFROM ${W:-c:1}\n", "b:1 c:1"},
 		"flags":             {"FROM a:1\nCOPY --fr\"om\"=b:1 a b\nRUN --mount=type=bind,\"FROM=c:1\" x\n", "a:1 b:1 c:1"},
-		"onbuild":           {"FROM a:1\nONBUILD ONBUILD COPY --from=b:1 a b\n", "a:1 b:1"},
+		"onbuild":           {"FROM a:1\nONBUILD COPY --from=b:1 a b\n", "a:1 b:1"},
 		"stages":            {"FROM a:1 AS X\nFROM x\nCOPY --from=0 a b\nCOPY --from=x a b\nRUN --mount=from=scratch x\n", "a:1"},
 		"syntax":            {"#!/x\n# syntax=b:1 more\nFROM a:1\n", "b:1 a:1"},
 		"syntax in slashes": {"// syntax=b:1\nFROM a:1\n", "b:1 a:1"},
@@ -139,10 +139,13 @@ func TestDockerfileParser_AddVariables(t *testing.T) {
 		"ENV A=x\nARG A=https://e.example/x\nADD $A /to":         "https://e.example/x",
 		"ADD ${BASE:+https://e.example/x} /to":                   "https://e.example/x",
 		"ADD ${BASE:-https://e.example/x} /to":                   "https://e.example/x",
-		"ADD ${BASE:-x} /to":                                     "${BASE:-x} x",
-		"ENV A=$BASE/x\nADD $A /to":                              "$A /x",
-		"ENV A=$BASE/y\nENV B=$A\nADD $B /to":                    "$B /y",
+		"ADD ${BASE:-x} /to":                                     "${BASE:-x}" + mark("value", "x"),
+		"ENV A=$BASE/x\nADD $A /to":                              "$A" + mark("value", "/x"),
+		"ENV A=$BASE/y\nENV B=$A\nADD $B /to":                    "$B" + mark("value", "/y"),
 		"ENV A=x\nENV --unset A\nADD $A /to":                     "$A",
+		"ENV A=x\nONBUILD ADD $A /to\nENV A=https://e.example/x": "https://e.example/x",
+		"ENV A=$BASE\nADD ${A:-https://e.example/x} /to":         "https://e.example/x",
+		"ENV A=https://e.example/x\nADD ${A/x/y} /to":            "${A/x/y}https://e.example/x",
 		"ARG A\nADD $A /to":                                      "$A",
 	} {
 		wf, err := NewDockerfileParser().Parse("Dockerfile", []byte("FROM a:1 AS s\n"+in+"\n"))
@@ -156,5 +159,49 @@ func TestDockerfileParser_AddVariables(t *testing.T) {
 	}
 	if _, err := NewDockerfileParser().Parse("Dockerfile", []byte("ENV A=b\nARG A\nONBUILD ENV A=b\nFROM a b c d\nENV A=b\n")); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestWorkflowParser_BoundsAliases(t *testing.T) {
+	var env, jobs strings.Builder
+	for i := range 3000 {
+		fmt.Fprintf(&env, "  A%d: x\n", i)
+		fmt.Fprintf(&jobs, "  j%d: {env: *big}\n", i)
+	}
+	for name, in := range map[string]string{
+		"aliases": "env: &big\n" + env.String() + "jobs:\n" + jobs.String(),
+		"keys":    "env:\n" + strings.Repeat(env.String(), 4) + "jobs: {}\n",
+	} {
+		if _, err := NewWorkflowParser().Parse("ci.yml", []byte(in)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestDockerfileParser_BoundsNesting(t *testing.T) {
+	deep := strings.Repeat("${a:-", 50_000)
+	if wf, err := NewDockerfileParser().Parse("Dockerfile", []byte("FROM "+deep+"\n")); err != nil || len(wf.Unsupported) != 1 {
+		t.Errorf("%v", err)
+	}
+	if _, err := NewDockerfileParser().Parse("Dockerfile", []byte("FROM a\nRUN <<E "+deep+"\n")); err == nil {
+		t.Error("a here-document in doubt was accepted")
+	}
+}
+
+func TestPyPIFile(t *testing.T) {
+	for address, want := range map[string]bool{
+		"https://files.pythonhosted.org/a/zope.interface-5.0-cp311-cp311-linux_x86_64.whl": true,
+		"https://files.pythonhosted.org/a/zope_interface-5.0.tar.gz":                       true,
+		"https://files.pythonhosted.org/a/zope.interface-5.0.zip":                          true,
+		"https://files.pythonhosted.org/a/zope-interface-ext-5.0.tar.gz":                   false,
+		"https://files.pythonhosted.org/a/zope_interface-5.1-py3-none-any.whl":             false,
+		"https://files.pythonhosted.org.evil.example/zope_interface-5.0.tar.gz":            false,
+	} {
+		if got := pypiFile(address, "zope-interface", "5.0"); got != want {
+			t.Errorf("%s: %v", address, got)
+		}
+	}
+	if !sameVersion("1.0.0-beta1", "1.0.0b1") || sameVersion("1.0", "1.1") {
+		t.Error("versions")
 	}
 }

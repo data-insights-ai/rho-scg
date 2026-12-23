@@ -23,14 +23,10 @@ func NewDockerfileParser() *DockerfileParser {
 
 // Supports reports whether this parser handles the given file path.
 func (p *DockerfileParser) Supports(path string) bool {
-	base := strings.ToLower(filepath.Base(path))
-	for _, name := range []string{"dockerfile", "containerfile"} {
-		if base == name || strings.HasPrefix(base, name+".") || strings.HasSuffix(base, "."+name) {
-			return true
-		}
-	}
-	return false
+	return dockerfileNamePattern.MatchString(filepath.Base(path))
 }
+
+var dockerfileNamePattern = regexp.MustCompile(`(?i)^(?:.*[._-])?(?:docker|container)file(?:[._-].*)?$`)
 
 // IsDockerfile reports whether a file with such a name can be built. The name
 // alone does not say: dockerfile.go may be source code about Dockerfiles, and
@@ -70,6 +66,7 @@ func (p *DockerfileParser) Parse(path string, content []byte) (*WorkflowFile, er
 	for _, line := range instructions {
 		d.instruction(line)
 	}
+	d.endStage()
 	if d.count > maxDockerStages {
 		return nil, fmt.Errorf("parse %s: more than %d stages", path, maxDockerStages)
 	}
@@ -93,9 +90,10 @@ type dockerfile struct {
 type dockerStage struct {
 	base      *dockerStage
 	variables map[string]string
-	// onbuild is where ONBUILD instructions run: after this stage, in the one
-	// built on it.
-	onbuild *dockerStage
+	// triggers are the ONBUILD instructions. They run after this stage, in the
+	// one built on it; onbuild holds the variables then.
+	triggers []string
+	onbuild  *dockerStage
 }
 
 func newDockerStage(base *dockerStage) *dockerStage {
@@ -121,14 +119,8 @@ func (d *dockerfile) instruction(line string) {
 	name, args := cutInstruction(line)
 	flags, rest := dockerFlags(args, d.escape)
 	switch name {
-	case "ONBUILD": // runs in the build that starts from this image
-		stage := d.stage
-		if stage.onbuild == nil {
-			stage.onbuild = newDockerStage(stage)
-		}
-		d.stage = stage.onbuild
-		d.instruction(args)
-		d.stage = stage
+	case "ONBUILD":
+		d.stage.triggers = append(d.stage.triggers, args)
 	case "ARG":
 		d.arg(rest)
 	case "ENV":
@@ -165,7 +157,10 @@ func (d *dockerfile) add(rest string) {
 		case remoteSourcePattern.MatchString(source):
 			d.wf.unsupported("docker", source, "downloaded during the build; there is no recorded digest to compare with")
 		case !known:
-			d.wf.unsupported("docker", strings.TrimSpace(word+" "+source), "depends on a variable without a value here, which may be an address")
+			if source != "" { // what is known of it, which may hold a password
+				word += mark("value", source)
+			}
+			d.wf.unsupported("docker", word, "depends on a variable without a value here, which may be an address")
 		}
 	}
 }
@@ -173,6 +168,25 @@ func (d *dockerfile) add(rest string) {
 // remoteSourcePattern finds addresses and git repositories, also as git's
 // "host:path" and docker's "github.com/…".
 var remoteSourcePattern = regexp.MustCompile(`://|^github\.com/|^[^/]*@[^/]*:|^[\w.-]+\.[\w.-]+:`)
+
+// endStage runs the triggers of the current stage. The builder kept them as text
+// and reads them without the directives of this file.
+func (d *dockerfile) endStage() {
+	stage, escape := d.stage, d.escape
+	if len(stage.triggers) == 0 {
+		return
+	}
+	stage.onbuild = newDockerStage(stage)
+	d.stage, d.escape = stage.onbuild, '\\'
+	for _, trigger := range stage.triggers {
+		if name, _ := cutInstruction(trigger); name == "ONBUILD" || name == "FROM" {
+			d.wf.unsupported("docker", "ONBUILD "+trigger, "the builder refuses this trigger")
+			continue
+		}
+		d.instruction(trigger)
+	}
+	d.stage, d.escape = stage, escape
+}
 
 // mount reads the comma-separated options of RUN --mount.
 func (d *dockerfile) mount(options string) {
@@ -238,6 +252,7 @@ func (d *dockerfile) global(name string) (string, bool) {
 func (d *dockerfile) from(rest string) {
 	fields := dockerfileSpace.Split(strings.TrimSpace(rest), -1)
 	stage, alias := fmt.Sprintf("stage-%d", d.count), ""
+	d.endStage()
 	d.count++
 	d.stage = newDockerStage(nil)
 	if len(fields) == 3 && strings.EqualFold(fields[1], "AS") {

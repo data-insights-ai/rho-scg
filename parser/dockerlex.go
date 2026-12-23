@@ -18,7 +18,12 @@ var platformArgs = map[string]bool{
 	"TARGETSTAGE": true,
 }
 
-var errDockerWord = errors.New("not a valid word")
+var (
+	errDockerWord  = errors.New("not a valid word")
+	errDockerDepth = errors.New("variables nested too deeply")
+)
+
+const maxDockerDepth = 100
 
 // dockerLex reads one line.
 type dockerLex struct {
@@ -31,6 +36,8 @@ type dockerLex struct {
 	// open says that a variable without a value here may still have one, from
 	// the image a stage is built on.
 	open bool
+	// depth counts variables inside the defaults of others.
+	depth int
 	// put counts the bytes put in for variables, which may double at each
 	// assignment.
 	put int
@@ -86,7 +93,10 @@ func (w *wordList) char(r rune) {
 // process reads up to stop, which it consumes, and returns the text and its
 // words. preserve doubles escapes in quoted text, for patterns.
 func (l *dockerLex) process(stop rune, rawEscapes, preserve bool) (string, []string, error) {
-	defer func(was bool) { l.rawEscapes = was }(l.rawEscapes)
+	if l.depth++; l.depth > maxDockerDepth {
+		return "", nil, errDockerDepth
+	}
+	defer func(was bool) { l.rawEscapes = was; l.depth-- }(l.rawEscapes)
 	l.rawEscapes = rawEscapes
 	var text strings.Builder
 	var words wordList
@@ -223,7 +233,12 @@ func (l *dockerLex) dollar() (string, error) {
 		}
 		replacement, _, err := l.process('}', true, false)
 		l.unknown = true // not computed here
-		return "${" + name + "/" + pattern + "/" + replacement + "}", err
+		text := "${" + name + "/" + pattern + "/" + replacement + "}"
+		if err == nil && l.lookup != nil {
+			value, _ := l.lookup(name)
+			text += l.bounded(value)
+		}
+		return text, err
 	}
 	orEmpty := modifier == ":"
 	if orEmpty {
@@ -242,8 +257,14 @@ func (l *dockerLex) dollar() (string, error) {
 		return "${" + name + modifier + word + "}", nil
 	}
 	value, set := l.lookup(name)
-	if !set && l.open || strings.Contains(value, unknownValue) {
+	if !set && l.open {
 		l.unknown = true
+	}
+	if strings.Contains(value, unknownValue) {
+		l.unknown = true
+		if kind == "-" { // either may be used
+			return l.bounded(value) + word, nil
+		}
 	}
 	set = set && (value != "" || !orEmpty)
 	switch {

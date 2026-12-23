@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -107,18 +108,18 @@ func (c *npmCollector) add(name, version, resolved, integrity string, bundled bo
 	}
 }
 
-// SHA512Digests returns the sha512 digests of an integrity as npm reads it: the
-// strongest algorithm counts, any of its digests will do, and what is not
-// understood is skipped.
+var integrityPattern = regexp.MustCompile(`^[a-z0-9]+-[A-Za-z0-9+/=]+(?: [a-z0-9]+-[A-Za-z0-9+/=]+)*$`)
+
+// SHA512Digests returns the sha512 digests of an integrity. npm uses the
+// strongest algorithm and accepts any of its digests. Anything npm does not write
+// itself states nothing: npm might read it differently.
 func SHA512Digests(integrity string) []string {
-	var digests []string
-	for _, digest := range strings.Fields(integrity) {
-		digest, _, _ = strings.Cut(digest, "?")
-		if strings.HasPrefix(digest, "sha512-") && digest != "sha512-" {
-			digests = append(digests, digest)
-		}
+	if !integrityPattern.MatchString(integrity) {
+		return nil
 	}
-	return digests
+	return slices.DeleteFunc(strings.Fields(integrity), func(digest string) bool {
+		return !strings.HasPrefix(digest, "sha512-")
+	})
 }
 
 func (c *npmCollector) unsupported(raw, reason string) {

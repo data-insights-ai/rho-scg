@@ -23,6 +23,7 @@ import (
 type project struct {
 	root, lock, workflows string
 	hash                  string
+	private               string // a name the platform does not know
 }
 
 func newProject(t *testing.T, files map[string]string) *project {
@@ -35,6 +36,10 @@ func newProject(t *testing.T, files map[string]string) *project {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/v1/resolve/") || r.Method != http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		if p.private != "" && strings.Contains(r.URL.Path, p.private) {
 			http.NotFound(w, r)
 			return
 		}

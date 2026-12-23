@@ -43,8 +43,9 @@ A check no longer passes while something was not checked.
 - `npm-shrinkwrap.json`, aliases in npm lock files, all documents of
   `pnpm-lock.yaml`, all groups of `Pipfile.lock`, `requirements*.txt` as pip
   reads them.
-- Listed as not covered: packages from another index or address, lock files and
-  Dockerfiles in subdirectories, and formats that are not read.
+- Listed as not covered: packages from another index or address, private npm
+  packages (they made `scg init` fail), lock files and Dockerfiles in
+  subdirectories, and formats that are not read.
 - `scg scope --job`, for steps of the same name in several jobs.
 - `--json`: `changes`, `not_covered`, `skipped` and the status
   `baseline_outdated`.

@@ -20,7 +20,7 @@ func TestPyPIRequirementsParser_Supports(t *testing.T) {
 		{"package-lock.json", false},
 		{"Dockerfile", false},
 		{".github/workflows/ci.yml", false},
-		{"my-requirements.txt", false},
+		{"my-requirements.txt", true},
 		{"requirements.in", false},
 	}
 

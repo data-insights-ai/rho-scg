@@ -48,7 +48,7 @@ func (p *WorkflowParser) Supports(path string) bool {
 // Parse extracts tool and secret references from a GitHub Actions workflow file.
 func (p *WorkflowParser) Parse(path string, content []byte) (*WorkflowFile, error) {
 	var wf ghWorkflow
-	if err := yaml.Unmarshal(content, &wf); err != nil {
+	if err := decodeYAML(content, &wf); err != nil {
 		return nil, fmt.Errorf("parse workflow %s: %w", path, err)
 	}
 	c := &actionsCollector{result: &WorkflowFile{Path: path, Type: "github_actions"}}
@@ -62,7 +62,7 @@ func (p *WorkflowParser) Parse(path string, content []byte) (*WorkflowFile, erro
 	}
 	// Pairs of key and value, in the order of the file: a map would number the
 	// steps differently on every run.
-	shared := secretNames(wf.Env)
+	shared, handedOn := secretNames(wf.Env), 0
 	for i := 0; i+1 < len(jobs.Content); i += 2 {
 		name := jobs.Content[i].Value
 		if name == "<<" {
@@ -72,8 +72,12 @@ func (p *WorkflowParser) Parse(path string, content []byte) (*WorkflowFile, erro
 		if err := jobs.Content[i+1].Decode(&job); err != nil {
 			return nil, fmt.Errorf("parse workflow %s: job %s: %w", path, name, err)
 		}
-		c.job(name, job, unique(slices.Concat(shared, secretNames(job.Env))))
-		if len(c.result.Secrets) > maxSecretRefs {
+		inherited := slices.Concat(shared, secretNames(job.Env))
+		handedOn += len(inherited)
+		if handedOn <= maxSecretRefs {
+			c.job(name, job, unique(inherited))
+		}
+		if handedOn > maxSecretRefs || len(c.result.Secrets) > maxSecretRefs {
 			return nil, fmt.Errorf("parse workflow %s: more than %d uses of secrets", path, maxSecretRefs)
 		}
 	}
@@ -89,7 +93,7 @@ func (p *WorkflowParser) ParseAction(path string, content []byte) (*WorkflowFile
 			Steps []ghStep `yaml:"steps"`
 		} `yaml:"runs"`
 	}
-	if err := yaml.Unmarshal(content, &action); err != nil {
+	if err := decodeYAML(content, &action); err != nil {
 		return nil, fmt.Errorf("parse action %s: %w", path, err)
 	}
 	c := &actionsCollector{result: &WorkflowFile{Path: path, Type: "github_actions"}}

@@ -77,54 +77,47 @@ func (p *PythonLockParser) Parse(path string, content []byte) (*WorkflowFile, er
 	return wf, nil
 }
 
-// pythonTOMLLock is the shape poetry.lock and uv.lock share: an array of
-// package tables, each with a name and a version. uv.lock also lists the
-// project being locked, which has no registry source and is skipped.
-type pythonTOMLLock struct {
-	Package []struct {
-		Name    string `toml:"name"`
-		Version string `toml:"version"`
-		// Source is uv's; a registry source is a package from an index, an
-		// editable or virtual one is the project itself or a path checkout.
-		Source map[string]any `toml:"source"`
-		// Sdist and Wheels are uv's files, with their addresses.
-		Sdist  pythonFile   `toml:"sdist"`
-		Wheels []pythonFile `toml:"wheels"`
-	} `toml:"package"`
-}
-
-type pythonFile struct {
-	URL string `toml:"url"`
-}
-
 const (
 	reasonNotPyPI     = "not from PyPI (another index, a path, an address or version control), so it cannot be compared with PyPI"
 	reasonNoPyVersion = "the lock file states no version, so there is no artifact to record"
 )
 
+// parsePythonTOMLLock reads what poetry.lock and uv.lock share: an array of
+// package tables, each with a name and a version. The keys are read as they are:
+// a struct would also take "Package" for "package", which the tools ignore.
 func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolRef, error) {
-	var lock pythonTOMLLock
+	var lock map[string]any
 	if err := toml.Unmarshal(content, &lock); err != nil {
 		return nil, fmt.Errorf("parse python lockfile %s: %w", path, err)
 	}
-	seen := make(map[string]bool, len(lock.Package))
-	tools := make([]ToolRef, 0, len(lock.Package))
-	for _, pkg := range lock.Package {
-		name := normalizePyPIName(pkg.Name)
-		version := strings.TrimSpace(pkg.Version)
+	packages, ok := tomlTables(lock["package"])
+	if !ok {
+		return nil, fmt.Errorf("parse python lockfile %s: package is not a list of tables", path)
+	}
+	seen := make(map[string]bool, len(packages))
+	tools := make([]ToolRef, 0, len(packages))
+	for _, pkg := range packages {
+		written, _ := pkg["name"].(string)
+		version, _ := pkg["version"].(string)
+		source, isTable := pkg["source"].(map[string]any)
+		name := normalizePyPIName(written)
 		switch {
 		case name == "":
-			continue
-		case ownProject(pkg.Source):
+			return nil, fmt.Errorf("parse python lockfile %s: a package without a name", path)
+		case ownProject(source):
 			// uv lists the project being locked, and a workspace lists its
 			// members. They are not dependencies and reporting them as
 			// gaps would be noise about your own code.
 			continue
-		case !fromPyPI(pkg.Source) || !pypiFile(pkg.Sdist) || !all(pkg.Wheels, pypiFile):
-			wf.unsupported("pypi", strings.TrimSpace(name+" "+version+" "+sourceAddress(pkg.Source)), reasonNotPyPI)
+		case pkg["source"] != nil && !isTable || !fromPyPI(source):
+			wf.unsupported("pypi", strings.TrimSpace(name+" "+version+" "+sourceAddress(source)), reasonNotPyPI)
 			continue
 		case version == "":
 			wf.unsupported("pypi", name, reasonNoPyVersion)
+			continue
+		}
+		if address, ok := otherPyPIFile(name, version, pkg); ok {
+			wf.unsupported("pypi", name+" "+version+" "+address, "the lock file takes it from a file that is not PyPI's of this name and version")
 			continue
 		}
 		ref := name + "@" + version
@@ -142,10 +135,54 @@ func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolR
 func ownProject(source map[string]any) bool {
 	for _, key := range []string{"editable", "virtual", "workspace"} {
 		if _, ok := source[key]; ok {
-			return true
+			return len(source) == 1 // beside another key, uv may use that one
 		}
 	}
 	return false
+}
+
+// tomlTables returns an array of tables, in either way TOML writes one.
+func tomlTables(value any) ([]map[string]any, bool) {
+	switch list := value.(type) {
+	case nil:
+		return nil, true
+	case []map[string]any:
+		return list, true
+	case []any:
+		var tables []map[string]any
+		for _, entry := range list {
+			table, ok := entry.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			tables = append(tables, table)
+		}
+		return tables, true
+	}
+	return nil, false
+}
+
+// otherPyPIFile returns the address of a file uv would install although it is
+// not PyPI's of this package. uv itself compares only the version.
+func otherPyPIFile(name, version string, pkg map[string]any) (string, bool) {
+	files, ok := tomlTables(pkg["wheels"])
+	if sdist, isTable := pkg["sdist"].(map[string]any); isTable {
+		files = append(files, sdist)
+	} else if pkg["sdist"] != nil {
+		ok = false
+	}
+	if !ok {
+		return "files that could not be read", true
+	}
+	for _, file := range files {
+		for key, value := range file {
+			address, isText := value.(string)
+			if key == "path" || key == "url" && (!isText || !pypiFile(address, name, version)) {
+				return fmt.Sprint(value), true
+			}
+		}
+	}
+	return "", false
 }
 
 // fromPyPI reports whether a package comes from PyPI. poetry records no source
@@ -164,13 +201,33 @@ func isPyPI(address string) bool {
 	return err == nil && u.Scheme == "https" && u.Host == "pypi.org" && strings.TrimSuffix(u.Path, "/") == "/simple"
 }
 
-func pypiFile(f pythonFile) bool {
-	u, err := url.Parse(f.URL)
-	return f.URL == "" || err == nil && u.Scheme == "https" && u.Host == "files.pythonhosted.org"
+// pypiFile reports whether an address is PyPI's of a file of this version.
+func pypiFile(address, name, version string) bool {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.Host != "files.pythonhosted.org" {
+		return false
+	}
+	file := u.Path[strings.LastIndex(u.Path, "/")+1:]
+	if wheel, ok := strings.CutSuffix(file, ".whl"); ok {
+		parts := strings.Split(wheel, "-")
+		return len(parts) >= 5 && normalizePyPIName(parts[0]) == name && sameVersion(parts[1], version)
+	}
+	for _, extension := range []string{".tar.gz", ".zip", ".tar.bz2", ".tgz", ".tar.xz"} {
+		if sdist, ok := strings.CutSuffix(file, extension); ok {
+			rest, ok := strings.CutPrefix(normalizePyPIName(sdist), name+"-")
+			return ok && sameVersion(rest, version)
+		}
+	}
+	return false
 }
 
-func all[T any](list []T, ok func(T) bool) bool {
-	return !slices.ContainsFunc(list, func(e T) bool { return !ok(e) })
+var versionWords = strings.NewReplacer("alpha", "a", "beta", "b", "preview", "rc", "pre", "rc", "c", "rc", "rc", "rc",
+	".", "", "-", "", "_", "", "+", "")
+
+// sameVersion compares the spelling of a file name with that of the lock file:
+// "1.0.0-beta1" is "1.0.0b1".
+func sameVersion(a, b string) bool {
+	return versionWords.Replace(strings.ToLower(a)) == versionWords.Replace(strings.ToLower(b))
 }
 
 // sourceAddress names where a package comes from, for the reader and so that

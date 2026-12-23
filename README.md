@@ -384,7 +384,12 @@ about SCG's availability.
 These files are read in the root of the project (`-root`). Lock files and
 Dockerfiles in subdirectories, and formats SCG does not read, are listed as not
 covered. An npm or pnpm lock file must demand the file npm published: another
-`sha512` is a finding, whatever address the package comes from.
+`sha512` is a finding, whatever address the package comes from. A private npm
+package is listed as not covered.
+
+What is not covered is written to `scg.lock` as the file declares it, without
+user names, passwords and queries. A token in the path of an address, as some
+private registries use, cannot be recognised: do not commit those.
 
 A lock file is the whole resolved tree; `requirements.txt` is not. It names
 what somebody asked for, not what pip installed, so a baseline built from it

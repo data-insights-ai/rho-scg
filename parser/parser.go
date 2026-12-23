@@ -119,6 +119,7 @@ func (wf *WorkflowFile) unsupported(ecosystem, raw, reason string) {
 
 var (
 	urlPattern      = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://\S+`)
+	userPattern     = regexp.MustCompile(`(^|[\s/@])([^\s/:@]+:[^\s@]+)@(\S*)`)
 	fragmentPattern = regexp.MustCompile(`^(?:[0-9a-f]{7,64}|(?:egg|semver|subdirectory|commit)[=:][A-Za-z0-9._^~<>=*/-]+)$`)
 )
 
@@ -126,7 +127,7 @@ var (
 // not covered is written to scg.lock, which is committed. Everything else that is
 // left out leaves a mark that changes with it: two addresses never look the same.
 func withoutCredentials(s string) string {
-	return urlPattern.ReplaceAllStringFunc(s, func(raw string) string {
+	s = urlPattern.ReplaceAllStringFunc(s, func(raw string) string {
 		scheme, rest, _ := strings.Cut(raw, "://")
 		end := strings.IndexAny(rest, "/\\?#")
 		if end < 0 {
@@ -140,7 +141,8 @@ func withoutCredentials(s string) string {
 		// element belongs to a scoped package.
 		if _, port, hasPort := strings.Cut(host, ":"); hasPort || !strings.Contains(host, ".") {
 			for at := len(path) - 1; at > 0; at-- {
-				if path[at] == '@' && (path[at-1] != '/' || strings.Trim(port, "0123456789") != "") {
+				next, _, _ := strings.Cut(path[at+1:], "/")
+				if path[at] == '@' && (path[at-1] != '/' || strings.Trim(port, "0123456789") != "" || strings.Contains(next, ".")) {
 					marks = mark("before", host+path[:at])
 					host, path = path[at+1:], ""
 					break
@@ -158,6 +160,13 @@ func withoutCredentials(s string) string {
 			marks += mark("fragment", fragment)
 		}
 		return scheme + "://" + address + marks
+	})
+	// What is no proper URL: "user:password@host".
+	return userPattern.ReplaceAllStringFunc(s, func(found string) string {
+		if m := userPattern.FindStringSubmatch(found); !strings.HasPrefix(m[3], "sha256:") {
+			return m[1] + strings.TrimPrefix(mark("before", m[2]), "?") + "@" + m[3]
+		}
+		return found
 	})
 }
 

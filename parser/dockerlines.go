@@ -201,7 +201,10 @@ type heredocEnd struct {
 // heredocEnds lists the lines that end the here-documents of an instruction.
 func heredocEnds(instruction string) ([]heredocEnd, error) {
 	lex := dockerLex{in: instruction, escape: '\\', rawQuotes: true}
-	_, words, _ := lex.process(lexEnd, true, false) // no words, no here-documents
+	_, words, err := lex.process(lexEnd, true, false)
+	if errors.Is(err, errDockerDepth) {
+		return nil, err // the builder may see here-documents in it
+	}
 	var ends []heredocEnd
 	for _, word := range words {
 		m := heredocPattern.FindStringSubmatch(word)
