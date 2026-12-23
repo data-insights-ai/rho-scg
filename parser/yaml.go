@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 )
@@ -51,11 +52,9 @@ func boundYAML(node *yaml.Node, budget *int, depth int) error {
 
 // yamlMapping returns the values of a mapping by key, without decoding them. No
 // value is an empty mapping; a key that occurs twice or merges another mapping
-// is refused.
+// is refused, and so is an alias: a few bytes could stand for a large value, and
+// a changed value would hide behind its name.
 func yamlMapping(node *yaml.Node) (map[string]*yaml.Node, error) {
-	if node != nil && node.Alias != nil {
-		node = node.Alias
-	}
 	if node == nil || node.Kind == yaml.ScalarNode && node.Tag == "!!null" {
 		return nil, nil
 	}
@@ -65,9 +64,6 @@ func yamlMapping(node *yaml.Node) (map[string]*yaml.Node, error) {
 	values := make(map[string]*yaml.Node, len(node.Content)/2)
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key := node.Content[i]
-		if key.Alias != nil {
-			key = key.Alias
-		}
 		if key.Kind != yaml.ScalarNode || key.Tag == "!!merge" {
 			return nil, fmt.Errorf("line %d: a key that is no text", key.Line)
 		}
@@ -77,4 +73,8 @@ func yamlMapping(node *yaml.Node) (map[string]*yaml.Node, error) {
 		values[key.Value] = node.Content[i+1]
 	}
 	return values, nil
+}
+
+func hasAlias(node *yaml.Node) bool {
+	return node != nil && (node.Kind == yaml.AliasNode || slices.ContainsFunc(node.Content, hasAlias))
 }

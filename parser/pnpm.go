@@ -118,6 +118,9 @@ func pnpmPackages(document *yaml.Node) (map[string]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if hasAlias(top["packages"]) {
+		return nil, errors.New("packages: an alias, which pnpm does not write")
+	}
 	nodes, err := yamlMapping(top["packages"])
 	if err != nil {
 		return nil, fmt.Errorf("packages: %w", err)
@@ -148,9 +151,6 @@ type yamlText string
 
 // yamlValue returns text as a string and anything else as yamlText.
 func yamlValue(node *yaml.Node) (any, error) {
-	if node.Alias != nil {
-		node = node.Alias
-	}
 	if node.Kind == yaml.ScalarNode {
 		if node.ShortTag() == "!!str" {
 			return node.Value, nil

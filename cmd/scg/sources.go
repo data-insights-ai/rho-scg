@@ -335,13 +335,14 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 			// Reading a named pipe or device hangs, and a contributor chooses
 			// what lies here.
 			return operational("%s is not a regular file", path)
+		case unread: // whatever else its name or content looks like
 		case parsed && namedAfterDockerfile(name) && isRegularFile(path):
 			content, err := readSourceFile(path)
 			if err != nil {
 				return err
 			}
 			isDockerfile := parser.IsDockerfile(content)
-			if !isDockerfile && !unread && slices.Contains(sourceExtensions, strings.ToLower(filepath.Ext(name))) {
+			if !isDockerfile && slices.Contains(sourceExtensions, strings.ToLower(filepath.Ext(name))) {
 				return nil
 			}
 			if !isDockerfile {

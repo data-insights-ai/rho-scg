@@ -21,6 +21,7 @@ var platformArgs = map[string]bool{
 var (
 	errDockerWord  = errors.New("not a valid word")
 	errDockerDepth = errors.New("variables nested too deeply")
+	errDockerCost  = errors.New("the values of variables are too large")
 )
 
 const maxDockerDepth = 100
@@ -205,6 +206,9 @@ func (l *dockerLex) quoted(preserve bool) (string, error) {
 
 // dollar reads a variable: $name, ${name} or ${name} with a modifier.
 func (l *dockerLex) dollar() (string, error) {
+	if l.put > maxExpanded {
+		return "", errDockerCost // refused by Parse
+	}
 	l.next()
 	if l.peek() != '{' {
 		name := l.name()
