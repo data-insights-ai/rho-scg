@@ -371,7 +371,7 @@ func TestClient_PaymentRequired(t *testing.T) {
 	defer srv.Close()
 	c := NewClient(srv.URL, "scg_test")
 	_, err := c.PrivateIntel(context.Background(), 5)
-	if !errors.Is(err, ErrNotEntitled) || !strings.Contains(err.Error(), "Enterprise feature") || !strings.Contains(err.Error(), "#plans") {
+	if !errors.Is(err, ErrNotEntitled) || !strings.Contains(err.Error(), "Enterprise feature") || !strings.Contains(err.Error(), "#pricing") {
 		t.Fatalf("402 with body: %v", err)
 	}
 	_, err = c.ListWatches(context.Background(), "")

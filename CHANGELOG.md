@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-25
+
+### Removed
+
+- **Breaking:** `scg login --password` and `SCG_PASSWORD`. People sign in at the
+  datAInsights accounts platform, which gives a command line no password to use.
+  Without a browser, `scg login --no-browser` prints a link to open on another
+  machine; CI uses `SCG_API_KEY`.
+
+### Fixed
+
+- `scg login` names the organization instead of its id, and a refusal for lack
+  of a plan links to the prices.
+
 ## [0.9.0] - 2026-12-24
 
 ### Added

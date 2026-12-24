@@ -91,7 +91,7 @@ runs:
         # The release this file belongs to. github.action_ref would be a commit
         # hash for everybody who pins the action by one, as they should, and no
         # release is named after a hash. The release workflow checks this line.
-        SCG_DEFAULT_VERSION: v0.9.0
+        SCG_DEFAULT_VERSION: v0.10.0
       run: |
         set -euo pipefail
 

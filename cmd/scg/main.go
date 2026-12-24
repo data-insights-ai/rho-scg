@@ -281,8 +281,8 @@ Commands:
   watch     Upload scg.lock so the platform watches its tools for drift (per repository)
   unwatch   Stop watching this repository (--repo NAME, or --all)
   watches   List what your organization watches
-  login     Sign this machine in to your SCG organization (opens the browser;
-            --password --email ADDR for a machine that has neither browser nor mail)
+  login     Sign this machine in to your SCG organization;
+            --no-browser prints a link to open on another one
   logout    Forget the key stored by login
   version   Print version information
 
@@ -300,8 +300,6 @@ Environment:
   SCG_LOCKFILE       Default for --lockfile
   SCG_WORKFLOW_DIR   Default for --workflows
   SCG_PLATFORM_URL   Platform URL (default: https://scg.data-insights.ai)
-  SCG_PASSWORD       Password for scg login --password, so no secret reaches the
-                     shell history or a process listing
 
 Examples:
   scg init                          # scan and lock all dependencies

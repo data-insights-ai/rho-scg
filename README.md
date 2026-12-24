@@ -41,12 +41,12 @@ jobs:
       - uses: actions/checkout@v4
 
       # Verify all dependencies before anything runs
-      - uses: data-insights-ai/rho-scg@v0.9.0
+      - uses: data-insights-ai/rho-scg@v0.10.0
         with:
           mode: check
 
       # Scope secrets before each sensitive step
-      - uses: data-insights-ai/rho-scg@v0.9.0
+      - uses: data-insights-ai/rho-scg@v0.10.0
         with:
           mode: scope
           step-name: trivy-scan
@@ -318,7 +318,7 @@ The SCG Platform at `scg.data-insights.ai` continuously crawls and pre-computes 
 | `scg unwatch [--repo NAME \| --all]` | Stop watching a repository, or every repository | 0 |
 | `scg watches [--json]` | List watched repositories and tools | 0 |
 | `scg intel [--watched\|--private] [--stix]` | Drift and burst events: the public feed, only your watched tools, or your organization's private feed | 0 |
-| `scg login` / `scg logout` | Sign this machine in to your organization by browser, or with `--password --email ADDR` on a machine that has neither browser nor mail (stores a key, owner-only), or forget it | 0 |
+| `scg login` / `scg logout` | Sign this machine in to your organization by browser; `--no-browser` prints a link to open on another machine (stores a key, owner-only), or forget it | 0 |
 | `scg version` | Print version | 0 |
 
 `--json` on `init`, `check`, `scope`, `audit` and `watches` prints a structured
@@ -349,7 +349,6 @@ Zero-config by default. Optional environment variables:
 | Variable | Default | Purpose |
 |---|---|---|
 | `SCG_API_KEY` | (none) | API key of your organization; without it `scg login` credentials are used, else anonymous (25 dependency resolutions an hour per address) |
-| `SCG_PASSWORD` | (none) | Password for `scg login --password`, so no secret reaches the shell history or a process listing |
 | `SCG_REPO` | (detected) | Repository name for `watch`, e.g. `github.com/acme/app` |
 | `SCG_PLATFORM_URL` | `https://scg.data-insights.ai` | Platform API endpoint |
 | `SCG_LOCKFILE` | `scg.lock` | Lockfile path |

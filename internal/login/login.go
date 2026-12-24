@@ -3,6 +3,7 @@ package login
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,7 +45,7 @@ func Device(ctx context.Context, client *http.Client, base string, noBrowser boo
 		ExpiresAt       string `json:"expires_at"`
 		Interval        int    `json:"interval"`
 	}
-	if err := postJSON(ctx, client, base+"/v1/device", "", nil, &start); err != nil {
+	if err := postJSON(ctx, client, base+"/v1/device", nil, &start); err != nil {
 		return fmt.Errorf("could not start the sign-in: %w", err)
 	}
 	// The opener of the system starts whatever program an address belongs to.
@@ -73,12 +74,13 @@ func Device(ctx context.Context, client *http.Client, base string, noBrowser boo
 		}
 		var got struct {
 			Organization string `json:"organization"`
+			Name         string `json:"organization_name"`
 			Key          struct {
 				Token  string `json:"token"`
 				Prefix string `json:"prefix"`
 			} `json:"key"`
 		}
-		err := postJSON(ctx, client, base+"/v1/device/token", "", map[string]string{"device_code": start.DeviceCode}, &got)
+		err := postJSON(ctx, client, base+"/v1/device/token", map[string]string{"device_code": start.DeviceCode}, &got)
 		var pending *httpError
 		switch {
 		case errors.As(err, &pending) && pending.status == 428:
@@ -88,14 +90,15 @@ func Device(ctx context.Context, client *http.Client, base string, noBrowser boo
 		case err != nil:
 			return fmt.Errorf("sign-in failed: %w", err)
 		}
+		name := cmp.Or(got.Name, got.Organization)
 		path, err := config.SaveCredentials(config.Credentials{
-			APIKey: got.Key.Token, Organization: got.Organization, PlatformURL: base,
+			APIKey: got.Key.Token, Organization: name, PlatformURL: base,
 			KeyPrefix: got.Key.Prefix, SavedAt: time.Now().UTC(),
 		})
 		if err != nil {
 			return fmt.Errorf("signed in, but the key could not be stored: %w", err)
 		}
-		_, _ = fmt.Fprintf(out, "\nSigned in to %s. Key %s… stored in %s (owner-only).\n", got.Organization, got.Key.Prefix, path)
+		_, _ = fmt.Fprintf(out, "\nSigned in to %s. Key %s… stored in %s (owner-only).\n", name, got.Key.Prefix, path)
 		_, _ = fmt.Fprintln(out, "scg uses it from now on; SCG_API_KEY in the environment still takes precedence, so CI is unchanged.")
 		return nil
 	}
@@ -134,7 +137,7 @@ func (e *httpError) Error() string {
 
 // postJSON sends a JSON body (nil for none) and decodes a JSON response;
 // non-2xx statuses become *httpError with the server's message.
-func postJSON(ctx context.Context, client *http.Client, url, session string, body, out any) error {
+func postJSON(ctx context.Context, client *http.Client, url string, body, out any) error {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -149,9 +152,6 @@ func postJSON(ctx context.Context, client *http.Client, url, session string, bod
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "scg/"+config.Version)
-	if session != "" {
-		req.Header.Set("X-Session-Token", session)
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

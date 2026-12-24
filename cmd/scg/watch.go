@@ -128,7 +128,7 @@ func runWatches(ctx context.Context, args []string) error {
 		return nil
 	}
 	if *repoFlag == "" {
-		report.Printf(os.Stdout, "%s watches %d tools in %d repositories", list.Organization, list.Total, len(list.Repos))
+		report.Printf(os.Stdout, "Your organization watches %d tools in %d repositories", list.Total, len(list.Repos))
 		if list.RepoLimit > 0 {
 			report.Printf(os.Stdout, " (plan limit: %d)", list.RepoLimit)
 		}

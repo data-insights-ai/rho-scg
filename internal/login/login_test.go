@@ -47,7 +47,7 @@ func devicePlatform(t *testing.T, pendingPolls int, finalStatus int) *httptest.S
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"organization": "acme", "key": map[string]string{"token": "scg_test_key", "prefix": "scg_test"},
+				"organization": "0f7c", "organization_name": "Acme GmbH", "key": map[string]string{"token": "scg_test_key", "prefix": "scg_test"},
 			})
 		default:
 			http.NotFound(w, r)
@@ -66,13 +66,13 @@ func TestLogin_StoresTheKeyAfterApproval(t *testing.T) {
 	if err := Device(context.Background(), srv.Client(), srv.URL, true, &out); err != nil {
 		t.Fatalf("login: %v\n%s", err, out.String())
 	}
-	for _, want := range []string{"ABCD-1234", "Signed in to acme", "scg_test…"} {
+	for _, want := range []string{"ABCD-1234", "Signed in to Acme GmbH", "scg_test…"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
 	}
 	creds, err := config.LoadCredentials()
-	if err != nil || creds.APIKey != "scg_test_key" || creds.PlatformURL != srv.URL || creds.Organization != "acme" {
+	if err != nil || creds.APIKey != "scg_test_key" || creds.PlatformURL != srv.URL || creds.Organization != "Acme GmbH" {
 		t.Fatalf("stored credentials = %+v, %v", creds, err)
 	}
 

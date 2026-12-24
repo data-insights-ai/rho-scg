@@ -430,7 +430,7 @@ func (e *entitlementError) Error() string {
 	if e.message == "" {
 		return ErrNotEntitled.Error()
 	}
-	return e.message + " (see https://scg.data-insights.ai/account#plans)"
+	return e.message + " (see https://scg.data-insights.ai/#pricing)"
 }
 
 func (e *entitlementError) Unwrap() error { return ErrNotEntitled }
