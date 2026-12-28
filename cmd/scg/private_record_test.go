@@ -128,7 +128,7 @@ func TestHook_PrivateInAnotherRepository(t *testing.T) {
 	}
 	// Where it cannot tell the directory it asks, also about what would be fine here.
 	t.Setenv("DIR", here)
-	for _, command := range []string{"cd \"$DIR\" && npm i @acme/ui", "cd ~/shop && npm i @acme/ui", "npm i --prefix $DIR @acme/ui", "cd - && npx @acme/ui"} {
+	for _, command := range []string{"cd \"$DIR\" && npm i @acme/ui", "cd " + here + " & npm i @acme/ui", "npm i --prefix $DIR @acme/ui", "cd - && npx @acme/ui"} {
 		a.heard = nil
 		if got := a.hook(elsewhere, command); !strings.Contains(got, `"ask"`) || !strings.Contains(got, "which policy applies") {
 			t.Errorf("%s: %s", command, got)

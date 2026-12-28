@@ -41,8 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scg check` ends with exit code 2 before it asks about any package if `.scg.yaml` cannot
   be read, because it can declare private ones. If only the policy of the organization is
   missing, it still compares the digests: exit code 1 for what was found, else 2.
-- `scg hook` asks if it cannot tell the directory a command installs into, as after
-  `cd "$DIR"` or `cd ~/shop`: it does not know which policy applies there.
 
 Older versions of `scg` refuse a `.scg.yaml` with `private`.
 

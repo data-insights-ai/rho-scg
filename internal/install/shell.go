@@ -5,7 +5,8 @@ import (
 	"strings"
 )
 
-const subshell, subshellEnd = "(", ")"
+// What split puts between commands, where it matters to the directory.
+const subshell, subshellEnd, background, pipe, otherwise = "(", ")", "&", "|", "||"
 
 // split cuts a shell command into its simple commands, each as words without
 // their quotes. Redirections, comments and here-documents are left out. What
@@ -98,13 +99,28 @@ func split(command string) [][]string {
 			endCommand()
 			for ; len(heredoc) > 0; heredoc = heredoc[1:] {
 				n := hereLength(s[i+1:], heredoc[0])
-				if len(out) > 0 && isShell(out[len(out)-1]) {
+				last := len(out) - 1
+				for last > 0 && slices.Contains([]string{subshellEnd, background, pipe}, out[last][0]) {
+					last--
+				}
+				if last >= 0 && isShell(out[last]) {
 					inner(s[i+1 : i+1+n])
 				}
 				i += n
 			}
-		case c == ';' || c == '|' || c == '&' && !strings.HasPrefix(s[i:], "&>"):
+		case strings.HasPrefix(s[i:], "&&"), c == ';':
 			endCommand()
+			if c == '&' {
+				i++
+			}
+		case c == '|' || c == '&' && !strings.HasPrefix(s[i:], "&>"):
+			endCommand()
+			operator := string(c)
+			if strings.HasPrefix(s[i:], otherwise) {
+				operator = otherwise
+				i++
+			}
+			out = append(out, []string{operator})
 		case c == '(' || c == ')':
 			endCommand()
 			out = append(out, []string{string(c)})

@@ -293,6 +293,10 @@ func TestHook_InAnotherRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Nobody is asked about a package if the directory is not known.
+	if answers := (advise.Advisor{}).Advise(t.Context(), install.Commands("cd $DIR && npm i good", root)); len(answers) != 1 || answers[0].Action != policy.Ask {
+		t.Errorf("%+v", answers)
+	}
 	for _, tt := range []struct{ dir, command, want string }{
 		{"lax", "npm i fresh", ""},
 		{"lax", "cd ../strict && npm i fresh", "deny"},
@@ -305,6 +309,8 @@ func TestHook_InAnotherRepository(t *testing.T) {
 		{"strict", "cd ../lax && npm i fresh", ""},
 		{"strict", "(cd ../lax && npm i good) && npm i fresh", "deny"},
 		{".", "cd strict && cd web && npm i fresh", "deny"},
+		{"lax", "cd \"$DIR\" && npm i good", "ask"},
+		{"strict", "cd ../lax & npm i good", "ask"},
 	} {
 		in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": filepath.Join(root, tt.dir), "tool_input": map[string]string{"command": tt.command}})
 		var out bytes.Buffer

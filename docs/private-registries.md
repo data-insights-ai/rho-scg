@@ -53,8 +53,8 @@ A registry that states no `sha512` (GitLab states a SHA-1 only) gives SCG nothin
 compare with: these packages are listed as not covered.
 
 `scg hook` applies the `.scg.yaml` of the directory a command installs into
-(`cd ../shop && npm i @acme/ui`, `--prefix`). Where it cannot tell the directory, as after
-`cd "$DIR"` or `cd ~/shop`, it asks you and sends no name to the platform.
+(`cd ../shop && npm i @acme/ui`, `--prefix`). Where it cannot tell the directory for sure, as
+after `cd "$DIR"`, it asks you and sends no name to the platform.
 
 ## Credentials
 
