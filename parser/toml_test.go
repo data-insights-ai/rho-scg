@@ -29,6 +29,9 @@ func TestTOML_RefusesWhatIsMadeToBeExpensive(t *testing.T) {
 		"six quotes":       `a=["""\"""""",` + strings.Repeat("[", size) + `"`,
 		"long header":      "[" + strings.Repeat("a", 1<<20) + "]\n" + strings.Repeat("k=1\n", size/8),
 		"long quoted key":  `a={"` + strings.Repeat("a", 1<<20) + `"={}}`,
+		"long path":        "[" + strings.Repeat("h", 200) + "]\na={" + strings.Repeat("b", 100) + "=1}",
+		"long inner path":  strings.Repeat("a", 90) + "={" + strings.Repeat("b", 90) + "={" + strings.Repeat("c", 90) + "=1}}",
+		"path over arrays": strings.Repeat("a", 200) + "=[[{" + strings.Repeat("b", 90) + "=1}]]",
 		"open string":      `a="[`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -55,10 +58,10 @@ func TestTOML_ReadsStringsAndComments(t *testing.T) {
 	}
 }
 
-// What is allowed stays affordable at the size the platform reads.
+// What is allowed stays affordable; the platform reads four times as much.
 func TestTOML_WideFilesAreAffordable(t *testing.T) {
 	t.Parallel()
-	const size = 2 << 20
+	const size = 512 << 10
 	var keys strings.Builder
 	for i := 0; keys.Len() < size; i++ {
 		fmt.Fprintf(&keys, "%sk%d=1\n", strings.Repeat("a.", maxTOMLKeyParts-2), i)

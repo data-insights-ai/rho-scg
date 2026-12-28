@@ -15,8 +15,8 @@ const (
 	// maxTOMLKeyParts is how many parts a dotted key may have: they cost
 	// quadratic time, 40 KB of them almost a minute.
 	maxTOMLKeyParts = 16
-	// maxTOMLKey is how long a key or header may be: the library keeps the whole
-	// path of every key, so one long header above many keys fills the memory.
+	// maxTOMLKey is how long a key may be together with its header and the tables
+	// it lies in: the library keeps this whole path for every key.
 	maxTOMLKey = 256
 )
 
@@ -38,8 +38,10 @@ func checkTOML(content []byte) error {
 // scanTOML also returns how deep the file is nested.
 func scanTOML(content []byte, most int) (deepest int, err error) {
 	depth, dots := 0, 0
-	start := 0     // of the key, if this is one
-	value := false // behind an equals sign, until its line or array ends
+	start := 0       // of the key, if this is one
+	header := 0      // length of the last header
+	path := []int{0} // lengths of the paths of the keys that lead to each depth
+	value := false   // behind an equals sign, until its line or array ends
 	for i := 0; i < len(content); i++ {
 		switch c := content[i]; c {
 		case '#':
@@ -60,16 +62,23 @@ func scanTOML(content []byte, most int) (deepest int, err error) {
 				start = i + 1
 			}
 			depth++
+			path = append(path[:depth], path[depth-1])
 			if deepest = max(deepest, depth); depth > most {
 				return deepest, errors.New("nested too deeply")
 			}
 		case ']', '}':
-			if !value && i-start > maxTOMLKey {
-				return deepest, errors.New("a key that is too long")
+			if !value {
+				if header = i - start; header > maxTOMLKey {
+					return deepest, errors.New("a key that is too long")
+				}
 			}
 			depth = max(0, depth-1)
 		case '=':
-			if i-start > maxTOMLKey {
+			above := header
+			if depth > 0 {
+				above = path[depth-1]
+			}
+			if path[depth] = above + i - start; path[depth] > maxTOMLKey {
 				return deepest, errors.New("a key that is too long")
 			}
 			dots, value = 0, true
