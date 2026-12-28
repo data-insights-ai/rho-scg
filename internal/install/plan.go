@@ -222,6 +222,9 @@ func readLock(dir, name string) ([]Package, error) {
 	for _, u := range file.Unsupported {
 		out = append(out, Package{Ecosystem: api.EcoNPM, Raw: u.Raw, Unclear: u.Reason})
 	}
+	for _, e := range file.Unclear {
+		out = append(out, Package{Ecosystem: api.EcoNPM, Raw: e.Raw, Unclear: e.Reason, Entry: e})
+	}
 	return out, nil
 }
 

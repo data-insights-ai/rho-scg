@@ -34,6 +34,7 @@ GitHub Actions cannot be declared.
 | The lock file demands another file than your registry has, for example one from npmjs under the same name | exit code 1, in `check`, `audit`, `init` and `update`; `scg add` refuses it (rule `other_file`) |
 | The lock file takes a package declared private from the public npm registry, whatever its digest and also if your registry states none | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` refuses it. Not if you declare the public registry itself as `registry` |
 | The lock file has no `sha512` for a package declared private and takes it from another host than the declared registry, or does not say from where. Files and directories of the project are listed as not covered | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` does not install it |
+| An entry of `package-lock.json` or `pnpm-lock.yaml`, also of a public package, is in a form SCG does not know exactly (see below) | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` does not install it |
 | The lock file has a version that your registry does not have | exit code 1: `check` reports it as not in the baseline, `update` does not record it, `scg add` asks (rule `not_found`) |
 | Your registry has another file under a recorded version | exit code 1, like every drift |
 | `.scg.yaml` names another registry than the one the package was recorded from | exit code 1; nobody is asked before `scg update` |
@@ -58,6 +59,21 @@ are the same, the package is listed as not covered. If they differ, the exit cod
 one is missing or can be read in two ways (`..`, `%2F`, a query), the package is not verified: the
 exit code is 2 and nothing is recorded. pnpm often leaves the address out; set
 `lockfile-include-tarball-url=true` in its configuration for such a registry.
+
+## Lock files SCG reads with private packages
+
+Whoever opens a pull request writes the lock file, and could have SCG read another name or
+address than npm or pnpm. If you declare private npm packages, SCG therefore accepts only entries
+that have known keys, one name, an exact version and one address. Among others it refuses:
+
+- a digest beside an address npm does not compare it for: a git repository, a directory, or a
+  file on `github.com`, `bitbucket.org` or, without `/-/` in its path, `gitlab.com`
+- git addresses of the form `git@host:user/project`
+- lock files of pnpm 5 and older
+- a private package installed under another name, another package installed under a private
+  name, and a private package that comes inside another one (`bundleDependencies`)
+
+Without private npm packages nothing of this applies.
 
 ## Credentials
 

@@ -57,7 +57,15 @@ func (p *PNPMLockParser) Parse(path string, content []byte) (*WorkflowFile, erro
 		if err != nil {
 			return nil, fmt.Errorf("parse pnpm lockfile %s: %w", path, err)
 		}
-		for key, resolution := range packages {
+		opaque := map[string]string{}
+		for key, entry := range packages {
+			resolution := entry.resolution
+			stated, field, address, doubt := entry.read(key)
+			if doubt != "" {
+				c.unclear(UnclearEntry{Raw: strings.TrimSpace(key + " " + sourceAddress(resolution)), Reason: doubt})
+			} else if !pnpmKey.MatchString(key) {
+				opaque[key] = stated
+			}
 			name, version, ok := splitPNPMKey(key)
 			integrity, _ := resolution["integrity"].(string)
 			tarball, _ := resolution["tarball"].(string)
@@ -67,14 +75,18 @@ func (p *PNPMLockParser) Parse(path string, content []byte) (*WorkflowFile, erro
 				return k != "integrity" && k != "tarball"
 			})
 			if !ok || integrity == "" || !fromRegistry {
-				address := tarball
-				if directory, _ := resolution["directory"].(string); len(resolution) == 2 && resolution["type"] == "directory" {
-					address = "file:" + directory
-				}
-				c.unsupported(strings.TrimSpace(key+" "+sourceAddress(resolution)), version, address, reasonNotNPM)
+				c.unsupported(strings.TrimSpace(key+" "+sourceAddress(resolution)), stated, field, address, reasonNotNPM)
 				continue
 			}
+			count := len(c.wf.Unsupported)
 			c.add(name, version, tarball, integrity, false)
+			if len(c.wf.Unsupported) > count {
+				u := &c.wf.Unsupported[count]
+				u.Name, u.Version = stated, field // the key may contain an address
+			}
+		}
+		for _, dependencies := range pnpmDependencies(&document) {
+			c.pnpmAliases(dependencies, opaque)
 		}
 	}
 	tools := c.tools
@@ -115,9 +127,9 @@ func splitPNPMKey(key string) (name, version string, ok bool) {
 	return name, version, true
 }
 
-// pnpmPackages reads the resolutions under "packages" of a document. The yaml package would compare
+// pnpmPackages reads the entries under "packages" of a document. The yaml package would compare
 // each of their keys with all others, which takes minutes for a large project.
-func pnpmPackages(document *yaml.Node) (map[string]map[string]any, error) {
+func pnpmPackages(document *yaml.Node) (map[string]pnpmEntry, error) {
 	if document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
 		return nil, nil
 	}
@@ -132,7 +144,7 @@ func pnpmPackages(document *yaml.Node) (map[string]map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("packages: %w", err)
 	}
-	packages := make(map[string]map[string]any, len(nodes))
+	packages := make(map[string]pnpmEntry, len(nodes))
 	for key, node := range nodes {
 		entry, err := yamlMapping(node)
 		if err != nil {
@@ -148,9 +160,51 @@ func pnpmPackages(document *yaml.Node) (map[string]map[string]any, error) {
 				return nil, err
 			}
 		}
-		packages[key] = resolution
+		packages[key] = pnpmEntry{keys: entry, name: yamlString(entry["name"]), version: yamlString(entry["version"]), resolution: resolution}
 	}
 	return packages, nil
+}
+
+// pnpmDependencies are the mappings that say which package is installed under which name.
+func pnpmDependencies(document *yaml.Node) (out []*yaml.Node) {
+	if document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
+		return nil
+	}
+	kinds := []string{"dependencies", "devDependencies", "optionalDependencies"}
+	collect := func(node *yaml.Node) {
+		fields, err := yamlMapping(node)
+		if err != nil {
+			out = append(out, node) // which is reported
+		}
+		for _, kind := range kinds {
+			if fields[kind] != nil {
+				out = append(out, fields[kind])
+			}
+		}
+	}
+	top := document.Content[0]
+	collect(top)
+	fields, _ := yamlMapping(top)
+	for _, group := range []string{"importers", "packages", "snapshots"} {
+		entries, err := yamlMapping(fields[group])
+		if err != nil {
+			out = append(out, fields[group])
+		}
+		for _, entry := range entries {
+			collect(entry)
+		}
+	}
+	return out
+}
+
+func yamlString(node *yaml.Node) string {
+	if node == nil {
+		return ""
+	}
+	if node.Kind != yaml.ScalarNode {
+		return " " // no name and no version
+	}
+	return node.Value
 }
 
 // yamlText is a value that is no text, as the file writes it.

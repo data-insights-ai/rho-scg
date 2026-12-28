@@ -176,6 +176,7 @@ func (r *Registries) Changes(changes []selection.Change) []selection.Change {
 // findForeign notes the private packages a lock file takes from the public registry,
 // whatever is known of their digest, and those without a digest that it takes from
 // another host than the declared one: somebody else's may have taken their place.
+// It also notes the entries that are unclear: one may be private and not look so.
 func (r *Registries) findForeign(files []*parser.WorkflowFile) {
 	note := func(ecosystem, reference, where, reason string) {
 		c := selection.Change{Kind: "altered", Ecosystem: ecosystem, Reference: reference, Where: where, Reason: "declared private, but the lock file " + reason}
@@ -191,35 +192,38 @@ func (r *Registries) findForeign(files []*parser.WorkflowFile) {
 				note(t.Ecosystem, t.Reference, wf.Path, fromPublic)
 			}
 		}
-		for _, u := range wf.Unsupported {
-			if u.Ecosystem != string(api.EcoNPM) || u.Local {
-				continue
+		for _, e := range wf.Unclear {
+			if r.Refuses(e) {
+				r.foreign = append(r.foreign, selection.Change{Kind: "altered", Ecosystem: string(api.EcoNPM), Reference: e.Raw, Where: wf.Path, Reason: notPlain + e.Reason})
 			}
-			name := nameOf(u.Raw)
-			registry, private := r.rules.PrivateRegistry(u.Ecosystem, name)
+		}
+		for _, u := range wf.Unsupported {
+			if u.Name == "" || u.Local {
+				continue // no package of npm, or unclear
+			}
+			registry, private := r.rules.PrivateRegistry(u.Ecosystem, u.Name)
 			host := parser.HostOf(registry)
 			switch {
 			case !private || parser.PublicNPM(u.Host) && parser.PublicNPM(host):
 			case parser.PublicNPM(u.Host):
-				note(u.Ecosystem, name, wf.Path, fromPublic)
+				note(u.Ecosystem, u.Name, wf.Path, fromPublic)
 			case registry != "" && u.Host != host:
-				note(u.Ecosystem, name, wf.Path, "does not take it from the declared registry, and has no digest to compare")
+				note(u.Ecosystem, u.Name, wf.Path, "does not take it from the declared registry, and has no digest to compare")
 			}
 		}
 	}
 }
 
-// nameOf is the name in a declaration of npm that is not covered: name@address, or as
-// pnpm writes it, /name@version address.
-func nameOf(declaration string) string {
-	name, _, _ := strings.Cut(strings.TrimPrefix(declaration, "/"), " ")
-	scope := strings.HasPrefix(name, "@")
-	name, _, _ = strings.Cut(strings.TrimPrefix(name, "@"), "@")
-	parts := strings.Split(name, "/") // old versions of pnpm write name/version
-	if scope {
-		return "@" + strings.Join(parts[:min(len(parts), 2)], "/")
+const notPlain = "not clear which package it is, which matters since " + policy.FileName + " declares private ones: "
+
+// Refuses reports whether an entry of a lock file that is unclear matters: if there are
+// private packages of npm it could be one of them.
+func (r *Registries) Refuses(e parser.UnclearEntry) bool {
+	npm := string(api.EcoNPM)
+	if e.Name != "" {
+		return r.Has(npm, e.Name) || r.Has(npm, e.Installed)
 	}
-	return parts[0]
+	return slices.ContainsFunc(r.rules.Private, func(p policy.Private) bool { return strings.HasPrefix(p.Package, npm+":") })
 }
 
 // Foreign is the finding that a lock file takes a private package from elsewhere, nil if
@@ -388,8 +392,8 @@ func (r *Registries) CompareAddresses(ctx context.Context, files []*parser.Workf
 			}
 		}
 		for _, u := range wf.Unsupported {
-			if u.Ecosystem == string(api.EcoNPM) && !u.Local {
-				compare(nameOf(u.Raw), u.Version, u.File)
+			if u.Name != "" && !u.Local {
+				compare(u.Name, u.Version, u.File)
 			}
 		}
 	}
