@@ -4,7 +4,6 @@
 
 - **Name:** Supply Chain Guardian
 - **Short name:** scg
-- **Version:** 0.1.2
 - **Description:** Prevents CI/CD supply chain attacks by enforcing dependency integrity (digest pinning) and secret least-privilege (scoped environment variables).
 - **License:** Apache-2.0
 - **Repository:** https://github.com/data-insights-ai/rho-scg
@@ -70,7 +69,7 @@ SCG is designed to be consumed in multiple ways — not just as a CLI for humans
 Any tool, script, or agent can invoke `scg` as a subprocess and interpret exit codes + stdout. This is the simplest integration path. Exit code 0 = clean, 1 = finding, 2 = SCG could not complete (not a finding; retry).
 
 ### As a CI step
-GitHub Action (`data-insights-ai/rho-scg@v0.10.0`), GitLab CI template (planned), or raw `curl | sh` in any CI system.
+GitHub Action (`data-insights-ai/rho-scg@v0.11.0`), GitLab CI template (planned), or raw `curl | sh` in any CI system.
 
 ### Via the SCG Platform API
 `GET /v1/resolve/{ecosystem}/{ref}`, `GET /v1/profile/{ecosystem}/{tool}`, `POST /v1/check` (server-side batch check; the CLI verifies locally against `/v1/resolve` and does not use it). REST API with JSON responses. Requires `SCG_API_KEY`.
@@ -155,17 +154,7 @@ SCG models dependencies as a temporal knowledge graph:
 - **Nodes:** Tool, Digest, Step, Secret, Pipeline, Profile, SecretPattern
 - **Key relationship:** `RESOLVES_TO` (Tool -> Digest) is temporal — carries ValidFrom/ValidTo timestamps enabling drift detection over time
 
-## Current Status (v0.1.24)
-
-- Commands: `init`, `check`, `update`, `scope`, `audit`, `watch`, `unwatch`, `watches`, `intel`, `login`, `logout`
-- Both layers through the platform — no local resolvers, no tokens needed:
-  - `scg check` → `/v1/resolve` (hash verification)
-  - `scg scope` → `/v1/profile` (secret scoping)
-- Platform: 32,000+ tools, 30 security profiles
-- 119 tests + 4 fuzz targets, race clean
-
 ## Limitations
 
 - Go and Helm ecosystems not yet implemented
-- 30 security profiles (expanding)
 - Lockfiles are signed by the platform and verified against the platform key compiled into the CLI; a signature by any other key is rejected

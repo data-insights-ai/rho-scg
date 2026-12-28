@@ -54,7 +54,7 @@ tag that was moved:
 
 ```yaml
 - uses: actions/checkout@v4        # pin this one too
-- uses: data-insights-ai/rho-scg@v0.10.0
+- uses: data-insights-ai/rho-scg@v0.11.0
   with:
     mode: check
 ```
@@ -62,7 +62,7 @@ tag that was moved:
 Put it before the steps it should guard. GitHub has already fetched the actions of
 the job by then: to run only recorded commits, pin them or use GitHub's own
 [lock file for actions](https://github.blog/changelog/2026-10-28-github-actions-workflow-lockfiles-are-generally-available),
-`.github/workflows/actions.lock`. From v0.11.0 on, SCG reads that file and compares
+`.github/workflows/actions.lock`. SCG reads that file and compares
 the actions in it, including those that other actions use.
 
 ### Before a package is installed
@@ -79,16 +79,16 @@ gets the same check with `scg hook`, other AI agents with `scg mcp`, and
 
 ## Which attacks this is about
 
-| What happened | What SCG compares |
+| What happened | What SCG says |
 |---|---|
-| **tj-actions/changed-files** and **reviewdog/action-setup** (March 2025): existing tags were moved to malicious commits that read CI secrets | The tag resolves to another commit than recorded; `scg audit` names the secrets a step did not need |
-| **ua-parser-js** (October 2021): new versions published with a stolen npm account | A dependency the record does not have; how the version was published |
-| **event-stream** (November 2018): a new maintainer added a malicious dependency | A dependency the record does not have |
-| **torchtriton** (December 2022): a public package took the name of an internal one | Another source than recorded in the lock file |
+| **tj-actions/changed-files** (March 2025): existing tags were moved to a malicious commit that read CI secrets | The tag resolves to another commit than recorded; the commit is on no branch; `scg audit` names the secrets a step did not need |
+| **chalk** and **debug** (September 2025): a phished maintainer's account replaced 19 packages | One account published for many projects at once |
+| **axios** (March 2026): a stolen token, and a dependency made for the attack | Not from the project's usual build; brings in a days-old package |
+| **ultralytics** 8.3.41 (December 2024): the project's own build was manipulated | Only that the version is new |
 
-This says which comparison applies to which kind of attack. None of them was
-replayed against SCG yet, and a project that accepted the malicious version into its
-record would not be warned by a comparison.
+[scg.data-insights.ai/attacks](https://scg.data-insights.ai/attacks) has the whole list of
+harmful releases we replayed, with those SCG would have missed. A comparison with your
+record does not warn a project that accepted the malicious version into it.
 
 ## Commands
 

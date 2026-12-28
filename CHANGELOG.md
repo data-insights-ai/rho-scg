@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-28
+
 ### Added
 
 - `scg add` checks packages of npm and PyPI before they are installed, and installs
@@ -16,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.scg.yaml`, the policy of a repository: which findings are a question and which
   a refusal, the minimum age of a version, and exceptions with a reason.
   `scg check` applies it too; without the file it answers as before.
+- New notices: a version brings in a package that is only days old
+  (`new_dependency`), one account published for many projects at once
+  (`publisher_burst`), an action's commit is on no branch (`off_branch`).
 - `resolver.Resolution.PublishedAt`, `api.BatchItem.Code` and `api.CodeNotFound`.
 - `scg init` and `scg check` read `.github/workflows/actions.lock`, which GitHub's
   `gh actions-lock` writes: the actions that other actions use are recorded and
