@@ -39,6 +39,9 @@ func Create(
 	ctx context.Context, logger *slog.Logger, root, path string, workflows []*parser.WorkflowFile, registries *private.Registries, resolvers map[api.Ecosystem]resolver.Resolver, signer Signer,
 ) (*Baseline, error) {
 	registries.Exclude(workflows)
+	if err := registries.Foreign(); err != nil {
+		return nil, fmt.Errorf("no baseline is recorded: %w", err)
+	}
 	resolvers = registries.Wrap(resolvers)
 	uniqueTools := Tools(workflows)
 	logger.Info("found dependencies", "tools", len(uniqueTools))
@@ -63,6 +66,9 @@ func Create(
 	}
 	resolved, uncovered, err := resolveTools(ctx, logger, uniqueTools, elsewhere, resolvers)
 	if err != nil {
+		return nil, err
+	}
+	if err := registries.CompareAddresses(ctx, workflows); err != nil {
 		return nil, err
 	}
 	selection.MoveUnprovable(workflows, func(tool parser.ToolRef, _ string) (hash, reason string) {
@@ -141,7 +147,7 @@ func resolveTools(
 		case elsewhere[u] && errors.Is(got.Err, platform.ErrNotFound):
 			uncovered[u] = "npm does not have this version, so there is no published file to compare with"
 		case errors.Is(got.Err, private.ErrNoDigest):
-			uncovered[u] = "its private registry states no sha512, so there is nothing to compare with"
+			uncovered[u] = private.NoDigest
 		case got.Err != nil:
 			errs = append(errs, fmt.Errorf("resolve %s: %w", u.Reference, got.Err))
 		case got.Stale:

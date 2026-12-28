@@ -31,6 +31,12 @@ var (
 	dockerPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*(/\*)?$`)
 	hostPattern   = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])(:[0-9]+)?$`)
 	pathPattern   = regexp.MustCompile(`^(/[A-Za-z0-9~_@-][A-Za-z0-9~._@-]*)*/?$`)
+	// clearReference are references whose name can be told without doubt, in small letters.
+	clearReference = map[string]*regexp.Regexp{
+		string(api.EcoNPM):    regexp.MustCompile(`^(@[a-z0-9~._-]+/)?[a-z0-9~._-]+(@[a-z0-9~._+-]*)?$`),
+		string(api.EcoPyPI):   regexp.MustCompile(`^[a-z0-9._-]+(@[a-z0-9._+!-]*)?$`),
+		string(api.EcoDocker): regexp.MustCompile(`^[a-z0-9._-]+(:[0-9]+)?(/[a-z0-9._-]+)*(:[a-z0-9._-]+)?(@[a-z0-9]+:[a-f0-9]+)?$`),
+	}
 )
 
 func readPrivate(entries []Private) ([]Private, error) {
@@ -40,7 +46,7 @@ func readPrivate(entries []Private) ([]Private, error) {
 	out := make([]Private, 0, len(entries))
 	for i, p := range entries {
 		eco, name, _ := strings.Cut(p.Package, ":")
-		p.ecosystem, p.name = eco, privateName(eco, name)
+		p.ecosystem, p.name = eco, PlainName(eco, name)
 		pattern, known := map[string]*regexp.Regexp{string(api.EcoNPM): npmPattern, string(api.EcoPyPI): pypiPattern, string(api.EcoDocker): dockerPattern}[eco]
 		if !known || !pattern.MatchString(p.name) {
 			return nil, fmt.Errorf("private entry %d: package %q is not like npm:@acme/*, npm:acme-tool, pypi:acme-* or docker:registry.acme.example/*", i+1, p.Package)
@@ -82,10 +88,10 @@ func registryAddress(address string) (string, error) {
 	return u.Scheme + "://" + host + strings.TrimSuffix(u.Path, "/") + "/", nil
 }
 
-// privateName brings a name, or the beginning of a declaration, into the form in
-// which names are compared. Unlike the registries it takes no notice of case: a
+// PlainName brings a name, or the beginning of a declaration, into the form in
+// which names are compared, without a version. Unlike the registries it takes no notice of case: a
 // name that is only spelled differently must not reach the platform.
-func privateName(ecosystem, s string) string {
+func PlainName(ecosystem, s string) string {
 	s = strings.ToLower(s)
 	switch ecosystem {
 	case string(api.EcoNPM):
@@ -114,20 +120,23 @@ func privateName(ecosystem, s string) string {
 	return s
 }
 
-// PrivateRegistry says whether a name, a reference or a declaration is about a
-// package the repository declares private, and at which registry scg may read it:
-// none if it cannot. The first entry that matches counts.
-func (p Policy) PrivateRegistry(ecosystem, declaration string) (registry string, private bool) {
-	if len(p.Private) == 0 {
-		return "", false
-	}
-	for word := range strings.FieldsSeq(declaration) { // a declaration that is not covered may have several
-		name := privateName(ecosystem, word)
-		for _, e := range p.Private {
-			if e.ecosystem == ecosystem && (name == e.name || e.all && strings.HasPrefix(name, e.name)) {
-				return e.Registry, true
-			}
+// PrivateRegistry says whether a name or a reference is about a package the
+// repository declares private, and at which registry scg may read it: none if it
+// cannot. The first entry that matches counts.
+//
+// Anything else than name@version could contain a private name anywhere, as an
+// address does. In an ecosystem with private packages it counts as private.
+func (p Policy) PrivateRegistry(ecosystem, reference string) (registry string, private bool) {
+	name := PlainName(ecosystem, reference)
+	declares := false
+	for _, e := range p.Private {
+		if e.ecosystem != ecosystem {
+			continue
+		}
+		declares = true
+		if name == e.name || e.all && strings.HasPrefix(name, e.name) {
+			return e.Registry, true
 		}
 	}
-	return "", false
+	return "", declares && !clearReference[ecosystem].MatchString(strings.ToLower(reference))
 }

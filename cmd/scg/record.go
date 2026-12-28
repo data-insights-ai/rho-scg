@@ -151,6 +151,7 @@ func sameReport(sent []byte, signed record.Report) bool {
 // dir, what is known. Private packages are counted, and named only if nameAll.
 func reportOf(out checkOutcome, dir string, nameAll bool, checked error) record.Report {
 	unnamed := func(ecosystem, declaration string) bool { return !nameAll && out.Private(ecosystem, declaration) }
+	hides := !nameAll && out.HidesUncovered
 	r := record.Report{
 		ToolVersion: version, CheckedAt: time.Now().UTC().Truncate(time.Second), Result: out.result(checked),
 		LockfileSHA256: out.LockfileSHA256, Policies: out.Policies.Named(), Entries: []record.Entry{},
@@ -192,9 +193,9 @@ func reportOf(out checkOutcome, dir string, nameAll bool, checked error) record.
 		r.Unnamed = append(r.Unnamed, fmt.Sprintf("%s not named: %d verified, %d changed, %d not verified.",
 			counted(n, "private package of the lockfile is", "private packages of the lockfile are"), hidden[record.StatusVerified], hidden[record.StatusChanged], hidden[record.StatusUnchecked]))
 	}
-	differences, notCovered := 0, map[lookup.Ref]bool{}
+	differences := 0
 	for _, c := range out.Selection {
-		if unnamed(c.Ecosystem, c.Reference) {
+		if unnamed(c.Ecosystem, c.Reference) || c.Kind == "uncovered" && hides {
 			differences++
 			continue
 		}
@@ -205,18 +206,16 @@ func reportOf(out checkOutcome, dir string, nameAll bool, checked error) record.
 		}
 		r.Undeclared = append(r.Undeclared, text)
 	}
-	for _, u := range out.NotCovered {
-		if unnamed(u.Ecosystem, u.Raw) {
-			notCovered[lookup.Ref{Ecosystem: u.Ecosystem, Reference: u.Raw}] = true
-			continue
+	if !hides {
+		for _, u := range out.NotCovered {
+			r.NotCovered = append(r.NotCovered, within(dir, u.Raw)+": "+u.Reason)
 		}
-		r.NotCovered = append(r.NotCovered, within(dir, u.Raw)+": "+u.Reason)
 	}
 	if differences > 0 {
-		r.Unnamed = append(r.Unnamed, counted(differences, "difference between project and lockfile concerns a private package", "differences between project and lockfile concern private packages")+", not named here.")
+		r.Unnamed = append(r.Unnamed, counted(differences, "difference between project and lockfile is", "differences between project and lockfile are")+" not named, because of private packages.")
 	}
-	if n := len(notCovered); n > 0 {
-		r.Unnamed = append(r.Unnamed, counted(n, "private package that is not covered is", "private packages that are not covered are")+" not named.")
+	if n := len(out.NotCovered); n > 0 && hides {
+		r.Unnamed = append(r.Unnamed, counted(n, "declaration that is not covered is", "declarations that are not covered are")+" not named: any of them can contain a private name.")
 	}
 	return r
 }

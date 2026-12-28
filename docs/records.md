@@ -62,12 +62,15 @@ It does not prove
   comes from `.git`, else from `GITHUB_SHA` or `CI_COMMIT_SHA`.
 - Packages that `.scg.yaml` declares private are not named. `unnamed` says how many the
   record leaves out, how many of them were verified, changed or not verified, and how
-  many differences and uncovered declarations concern them. If you need them by name, for
+  many differences between project and lockfile concern them. If there are private packages,
+  no declaration that is not covered is named, only their number: it can contain a private
+  name in an address or an option. If you need them by name, for
   an SBOM made from the record, add `--record-private` (`record-private: 'true'` in the
   action): their names, versions and digests are then sent to the platform and stored in
   the record. A lockfile with private packages only gets a record only that way.
-- Everything else is sent as it is declared: the names of public packages, declarations
-  that are not covered, with their addresses but without credentials, and the paths of files.
+- Everything else is sent as it is declared: the names of public packages, without private
+  packages also the declarations that are not covered, with their addresses but without
+  credentials, and the paths of files.
 - The digest of the lockfile is that of `scg.lock` as it lies in the repository. That file
   contains the digest of `scg.private.lock`, but no name from it.
 - If `.scg.yaml` cannot be read, nobody knows which names are private: there is no record.

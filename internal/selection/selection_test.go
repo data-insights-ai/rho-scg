@@ -82,3 +82,12 @@ func TestCompareSelection_EcosystemIsPartOfTheIdentity(t *testing.T) {
 		t.Fatalf("changes = %+v, want the pypi addition and the npm removal", changes)
 	}
 }
+
+// Also one from the registry's own address stays in the report.
+func TestMoveUnprovable_WithoutAnAddress(t *testing.T) {
+	file := &parser.WorkflowFile{Tools: []parser.ToolRef{{Ecosystem: "npm", Reference: "a@1.0.0", Integrity: "sha512-aA=="}}}
+	MoveUnprovable([]*parser.WorkflowFile{file}, func(parser.ToolRef, string) (hash, reason string) { return "", "no digest" })
+	if len(file.Tools) != 0 || len(file.Unsupported) != 1 || file.Unsupported[0].Raw != "a@1.0.0 sha512-aA==" {
+		t.Errorf("%+v", file)
+	}
+}

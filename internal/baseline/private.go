@@ -29,8 +29,9 @@ func PrivateFile(path string) string {
 }
 
 const (
-	privateType   = "private"
-	privateReason = "private packages are recorded in this file, so that the platform does not see their names"
+	// PrivateType is the pipeline in scg.lock that stands for the file.
+	PrivateType   = "private"
+	privateReason = "private packages, and with them all that is not covered, are recorded in this file, so that the platform does not see their names"
 )
 
 // privateRecord is the content of that file.
@@ -72,13 +73,15 @@ func split(lf *manifest.Lockfile, registries *private.Registries, file string) (
 				own.Steps = append(own.Steps, manifest.StepEntry{Name: s.Name, Job: s.Job, Order: s.Order, Tools: hidden})
 			}
 		}
-		p.NotCovered = slices.DeleteFunc(p.NotCovered, func(n manifest.NotCoveredEntry) bool {
-			if !registries.Has(n.Ecosystem, n.Declaration) {
-				return false
+		if registries.HidesUncovered() {
+			for _, n := range p.NotCovered {
+				if registries.Has(n.Ecosystem, n.Declaration) {
+					n.Reason = private.Mark + n.Reason
+				}
+				own.NotCovered = append(own.NotCovered, n)
 			}
-			own.NotCovered = append(own.NotCovered, n)
-			return true
-		})
+			p.NotCovered = nil
+		}
 		if len(own.Steps) > 0 || len(own.NotCovered) > 0 {
 			r.Pipelines = append(r.Pipelines, own)
 		}
@@ -91,7 +94,7 @@ func split(lf *manifest.Lockfile, registries *private.Registries, file string) (
 		return nil, err
 	}
 	lf.Pipelines = append(lf.Pipelines, manifest.PipelineEntry{
-		Path: filepath.Base(file), Type: privateType, Steps: []manifest.StepEntry{},
+		Path: filepath.Base(file), Type: PrivateType, Steps: []manifest.StepEntry{},
 		NotCovered: []manifest.NotCoveredEntry{{Declaration: digest, Reason: privateReason}},
 	})
 	return r, nil
@@ -101,7 +104,7 @@ func split(lf *manifest.Lockfile, registries *private.Registries, file string) (
 func join(lf *manifest.Lockfile, file string) error {
 	var wanted []string
 	lf.Pipelines = slices.DeleteFunc(lf.Pipelines, func(p manifest.PipelineEntry) bool {
-		if p.Type != privateType {
+		if p.Type != PrivateType {
 			return false
 		}
 		digest := ""

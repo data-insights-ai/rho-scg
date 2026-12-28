@@ -29,9 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   platform is asked about none of them. A public package that takes the place of a
   private one is a finding in `scg check` and refused by `scg add`
   ([docs/private-registries.md](docs/private-registries.md)).
-- `scg.private.lock` records the private packages, so that the platform does not see
-  their names when it signs `scg.lock`. Commit both files.
-- `policy.Policy.Private`, `SHA256` and `PrivateRegistry`, `policy.Facts.Registry`. `policy.Read`, which
+- `scg.private.lock` records the private packages and, beside them, all that is not
+  covered, so that the platform does not see private names when it signs `scg.lock`.
+  Commit both files.
+- `policy.Policy.Private`, `SHA256` and `PrivateRegistry`, `policy.PlainName`, `policy.Facts.Registry`. `parser.ToolRef.Host` and `File`,
+  `Version`, `Host`, `File` and `Local` of `parser.UnsupportedRef`, `parser.HostOf`, `FileOf` and `PublicNPM`. `policy.Read`, which
   reads the policy of an organization, refuses `private`.
 - `changes[].kind` in the JSON output can be `moved`: the package belongs to another
   registry than the one it was recorded from.

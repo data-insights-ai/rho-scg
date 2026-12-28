@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 
+	"github.com/data-insights-ai/rho-scg/internal/baseline"
+	"github.com/data-insights-ai/rho-scg/internal/config"
 	"github.com/data-insights-ai/rho-scg/internal/fault"
 	"github.com/data-insights-ai/rho-scg/internal/private"
 	"github.com/data-insights-ai/rho-scg/internal/project"
@@ -49,7 +53,17 @@ func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, jobN
 		return out, fault.Operationalf("read policy: %w", err)
 	}
 	client := newClient()
-	client.Private = private.New(rules, root).Has
+	registries := private.New(rules, root)
+	// What was private when it was recorded stays so.
+	lockfile := config.Load().LockfilePath
+	if _, statErr := os.Stat(lockfile); !errors.Is(statErr, fs.ErrNotExist) {
+		lf, err := baseline.Read(lockfile)
+		if err != nil {
+			return out, err
+		}
+		registries.Remember(lf)
+	}
+	client.Private = registries.Has
 
 	baseRef := scope.BaseRef(stepTool.Reference)
 	profile, err := client.FetchProfile(ctx, stepTool.Ecosystem, baseRef)

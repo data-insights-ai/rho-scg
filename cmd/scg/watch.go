@@ -79,9 +79,10 @@ func onlyPublic(lf *manifest.Lockfile, dir string) error {
 	if err != nil {
 		return fault.Operationalf("read policy: %w", err)
 	}
-	has := private.New(rules, dir).Has
+	registries := private.New(rules, dir)
+	has := registries.Has
 	for _, p := range lf.Pipelines {
-		named := slices.ContainsFunc(p.NotCovered, func(n manifest.NotCoveredEntry) bool { return has(n.Ecosystem, n.Declaration) })
+		named := registries.HidesUncovered() && len(p.NotCovered) > 0 && p.Type != baseline.PrivateType
 		for _, s := range p.Steps {
 			named = named || slices.ContainsFunc(s.Tools, func(t manifest.ToolEntry) bool { return has(t.Ecosystem, t.Reference) })
 		}

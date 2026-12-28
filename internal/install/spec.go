@@ -27,6 +27,8 @@ type Package struct {
 	Integrity, Address string
 	// Dir is where a command of Commands would install it, as far as that is known.
 	Dir string
+	// Public: the lock file names a host of the public npm registry for it.
+	Public bool
 }
 
 // Reference is how the platform names it. Its version must be exact.

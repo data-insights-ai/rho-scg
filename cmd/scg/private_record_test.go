@@ -26,7 +26,7 @@ func TestRecord_PrivatePackages(t *testing.T) {
 	if got.Result != record.ResultPassed || got.LockfileSHA256 != lock || len(got.Entries) != 2 || len(got.Problems) != 0 {
 		t.Errorf("%+v", got)
 	}
-	if want := []string{"1 private package of the lockfile is not named: 1 verified, 0 changed, 0 not verified.", "1 private package that is not covered is not named."}; !slices.Equal(got.Unnamed, want) {
+	if want := []string{"1 private package of the lockfile is not named: 1 verified, 0 changed, 0 not verified.", "1 declaration that is not covered is not named: any of them can contain a private name."}; !slices.Equal(got.Unnamed, want) {
 		t.Errorf("%q", got.Unnamed)
 	}
 	var shown bytes.Buffer
@@ -71,9 +71,13 @@ func TestRecord_OnlyPrivatePackages(t *testing.T) {
 func TestRecord_PackagesNoLongerDeclared(t *testing.T) {
 	a := newAcme(t)
 	a.lock(acmeUI, acmeOld, leftPad)
-	a.write("requirements.txt", "acme-lib==1.0\n")
+	a.write("requirements.txt", "acme-lib==1.0\nAcme_Other>=2\n")
+	a.write("Dockerfile", "FROM registry.acme.example/base:$V\n")
 	a.wants(ExitClean, "", "init")
 	a.write(policy.FileName, "version: 1")
+	// Also in another version, or in a form that names it somewhere.
+	a.write("requirements.txt", "acme-lib==2.0\nacme-other==3\n-e git+https://git.example/x#egg=acme-x\n")
+	a.write("Dockerfile", "FROM registry.acme.example/base:2\nCOPY --from=registry.acme.example/$V x y\n")
 	a.lock(strings.ReplaceAll(acmeUI, "1.0.0", "1.1.0"), acmeOld, leftPad)
 	a.wants(ExitFinding, "@acme/ui@1.1.0", "check", "--record")
 	a.platformHeardNothing()
@@ -149,4 +153,18 @@ func (a *acme) hook(dir, command string) string {
 		a.t.Error(err)
 	}
 	return out.String()
+}
+
+// A declaration that only may contain a private name does not make the public package
+// of that name private.
+func TestPrivatePackages_PublicOneAlsoWithoutVersion(t *testing.T) {
+	a := newAcme(t)
+	a.write("requirements.txt", "httpx==0.28.1\n")
+	a.write("requirements-dev.txt", "httpx>=0.28\n")
+	a.wants(ExitClean, "", "init")
+	a.wants(ExitClean, "", "check", "--record")
+	if got := a.sent[0]; !slices.ContainsFunc(got.Entries, func(e record.Entry) bool { return e.Reference == "httpx@0.28.1" }) || len(got.NotCovered) != 0 || !strings.Contains(strings.Join(got.Unnamed, " "), "1 declaration") {
+		t.Errorf("%+v", got)
+	}
+	a.platformHeardNothing()
 }

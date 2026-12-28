@@ -56,6 +56,8 @@ type checkOutcome struct {
 	// Private reports whether a name or a declaration is about a private package.
 	// It is nil if that is not known; then no name may leave this machine.
 	Private func(ecosystem, declaration string) bool
+	// HidesUncovered: what is not covered can contain a private name.
+	HidesUncovered bool
 }
 
 // found: something is wrong with the dependencies, whatever else was not checked.
@@ -86,7 +88,7 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 	}
 	registries := private.New(policies.OfRepository(), root)
 	registries.Remember(lf)
-	out.Private = registries.Has
+	out.Private, out.HidesUncovered = registries.Has, registries.HidesUncovered()
 
 	// 2. Compare what the project declares now with what was reviewed.
 	//

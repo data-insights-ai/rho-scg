@@ -67,7 +67,11 @@ func (p *PNPMLockParser) Parse(path string, content []byte) (*WorkflowFile, erro
 				return k != "integrity" && k != "tarball"
 			})
 			if !ok || integrity == "" || !fromRegistry {
-				c.unsupported(strings.TrimSpace(key+" "+sourceAddress(resolution)), reasonNotNPM)
+				address := tarball
+				if directory, _ := resolution["directory"].(string); len(resolution) == 2 && resolution["type"] == "directory" {
+					address = "file:" + directory
+				}
+				c.unsupported(strings.TrimSpace(key+" "+sourceAddress(resolution)), version, address, reasonNotNPM)
 				continue
 			}
 			c.add(name, version, tarball, integrity, false)
