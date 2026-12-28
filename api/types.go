@@ -71,7 +71,13 @@ type BatchRef struct {
 type BatchItem struct {
 	ResolveResponse
 	Error string `json:"error,omitempty"`
+	// Code is CodeNotFound if the registry does not have the reference, as
+	// opposed to one it could not be asked about.
+	Code string `json:"code,omitempty"`
 }
+
+// CodeNotFound is the code of an answer about something that does not exist.
+const CodeNotFound = "not_found"
 
 // ProfileResponse is the platform's response for a profile request.
 type ProfileResponse struct {

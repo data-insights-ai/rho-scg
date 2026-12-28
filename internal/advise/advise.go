@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -13,6 +14,7 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/install"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
 	"github.com/data-insights-ai/rho-scg/internal/policy"
+	"github.com/data-insights-ai/rho-scg/parser"
 )
 
 // Platform is what is asked.
@@ -44,9 +46,6 @@ type Advisor struct {
 	Again time.Duration
 }
 
-// notFound is how the platform's batch says that a registry has no such version.
-const notFound = "tool not found"
-
 // Advise answers for every package, in their order. Nothing that goes wrong is
 // an error of its own: it stands in the answers it concerns.
 func (a Advisor) Advise(ctx context.Context, packages []install.Package) []Answer {
@@ -55,7 +54,7 @@ func (a Advisor) Advise(ctx context.Context, packages []install.Package) []Answe
 	for i, p := range packages {
 		out[i] = Answer{Package: p, Ecosystem: string(p.Ecosystem), Reference: p.Raw}
 		if p.Unclear != "" {
-			out[i].uncheck(p.Unclear)
+			out[i].Uncheck(p.Unclear)
 			continue
 		}
 		if !p.Exact() {
@@ -64,17 +63,17 @@ func (a Advisor) Advise(ctx context.Context, packages []install.Package) []Answe
 				name = p.Reference()
 			}
 			version, err := a.Platform.Newest(ctx, string(p.Ecosystem), name)
-			if errors.Is(err, platform.ErrNotFound) {
+			if errors.Is(err, platform.ErrNoPackage) {
 				out[i].Verdict = a.Policy.Judge(policy.Facts{Ecosystem: string(p.Ecosystem), Reference: p.Name, NotFound: true}, time.Now())
 				continue
 			}
 			if err != nil {
-				out[i].uncheck("SCG could not say which version is the newest: " + err.Error())
+				out[i].Uncheck("SCG could not say which version is the newest: " + err.Error())
 				continue
 			}
 			p.Version = version
 			if !p.Exact() {
-				out[i].uncheck(fmt.Sprintf("the newest version is called %q, which SCG cannot look up", version))
+				out[i].Uncheck(fmt.Sprintf("the newest version is called %q, which SCG cannot look up", version))
 				continue
 			}
 			out[i].Package = p
@@ -111,18 +110,22 @@ func (a Advisor) resolve(ctx context.Context, out []Answer, indexes []int) (unkn
 	for n, i := range indexes {
 		item, ok := found[refs[n]]
 		facts := policy.Facts{Ecosystem: out[i].Ecosystem, Reference: out[i].Reference, PublishedAt: item.PublishedAt, Notices: cleaned(item.Notices)}
+		same, comparable := sameFile(out[i].Package, item.Hash)
+		facts.OtherFile = comparable && !same
 		switch {
 		case !ok && err != nil:
-			out[i].uncheck("SCG could not check it: " + err.Error())
+			out[i].Uncheck("SCG could not check it: " + err.Error())
 		case !ok:
-			out[i].uncheck("SCG gave no answer for it")
-		case item.Error == notFound:
+			out[i].Uncheck("SCG gave no answer for it")
+		case item.Code == api.CodeNotFound:
 			facts.NotFound = true
 			out[i].judge(a.Policy, facts, now)
 		case item.Error != "":
-			out[i].uncheck("SCG could not check it: " + item.Error)
+			out[i].Uncheck("SCG could not check it: " + item.Error)
 		case item.Stale:
-			out[i].uncheck("its registry could not be asked just now; what SCG knows is too old to rely on")
+			out[i].Uncheck("its registry could not be asked just now; what SCG knows is too old to rely on")
+		case !comparable && out[i].Package.Address != "":
+			out[i].Uncheck("it comes from " + out[i].Package.Address + ", without a digest to compare")
 		default:
 			out[i].Hash, out[i].PublishedAt = item.Hash, item.PublishedAt
 			out[i].judge(a.Policy, facts, now)
@@ -134,11 +137,48 @@ func (a Advisor) resolve(ctx context.Context, out []Answer, indexes []int) (unkn
 	return unknown
 }
 
+// sameFile compares what the lock file demands with what the registry published.
+func sameFile(p install.Package, published string) (same, comparable bool) {
+	if p.Integrity == "" {
+		return false, false
+	}
+	demanded, known := parser.SHA512Digests(p.Integrity), parser.SHA512Digests(published)
+	if len(demanded) == 0 || len(known) == 0 {
+		return p.Integrity == published, p.Integrity == published
+	}
+	for _, d := range demanded {
+		if !slices.Contains(known, d) {
+			return false, true
+		}
+	}
+	return true, true
+}
+
 func (a *Answer) judge(p policy.Policy, f policy.Facts, now time.Time) {
 	a.Verdict, a.Unchecked = p.Judge(f, now), ""
 }
 
-func (a *Answer) uncheck(why string) {
+// Compare changes the answer if p, the package as it would be installed, is
+// another file than the one the answer is about.
+func (a *Answer) Compare(rules policy.Policy, p install.Package) {
+	switch same, comparable := sameFile(p, a.Hash); {
+	case p.Unclear != "":
+		a.Uncheck(p.Unclear)
+	case comparable && !same:
+		other := rules.Judge(policy.Facts{Ecosystem: a.Ecosystem, Reference: a.Reference, PublishedAt: a.PublishedAt, OtherFile: true}, time.Now())
+		for _, r := range other.Reasons {
+			if r.Rule == policy.RuleOtherFile {
+				a.Reasons = append(a.Reasons, r)
+				a.Action = policy.Worse(a.Action, r.Action)
+			}
+		}
+	case !comparable && p.Address != "":
+		a.Uncheck("it comes from " + p.Address + ", without a digest to compare")
+	}
+}
+
+// Uncheck takes the answer back: why says what stands against it.
+func (a *Answer) Uncheck(why string) {
 	a.Verdict, a.Unchecked = policy.Verdict{Action: policy.Ask}, why
 }
 

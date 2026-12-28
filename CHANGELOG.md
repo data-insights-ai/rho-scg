@@ -10,12 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `scg add` checks packages of npm and PyPI before they are installed, and installs
-  the versions it checked. `scg hook` does so for the install commands of Claude
+  the versions it checked. With npm and pnpm it compares the files the install would
+  take with the published ones. `scg hook` does so for the install commands of Claude
   Code, `scg mcp` for other AI agents.
 - `.scg.yaml`, the policy of a repository: which findings are a question and which
   a refusal, the minimum age of a version, and exceptions with a reason.
   `scg check` applies it too; without the file it answers as before.
-- `resolver.Resolution.PublishedAt`.
+- `resolver.Resolution.PublishedAt`, `api.BatchItem.Code` and `api.CodeNotFound`.
 - `scg init` and `scg check` read `.github/workflows/actions.lock`, which GitHub's
   `gh actions-lock` writes: the actions that other actions use are recorded and
   compared too. A project that has one needs `scg init` once more.

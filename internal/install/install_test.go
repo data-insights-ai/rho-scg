@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,6 +49,9 @@ func TestCommands(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "node_modules", ".bin", "vitest"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"devDependencies":{"ranged":"^1.0.0"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for command, want := range map[string]string{
 		"npm install express":                            "express@",
 		"npm i -D express@5.1.0 @types/node":             "express@5.1.0 @types/node@",
@@ -93,6 +97,63 @@ func TestCommands(t *testing.T) {
 		"if true; then npm i express; fi":                        "express@",
 		"npm i 'unterminated":                                    "unterminated@",
 		"":                                                       "",
+
+		// Flags mean something else to every program.
+		"npm install -f express":                   "express@",
+		"npm i express -f":                         "express@",
+		"npm i -w web express":                     "express@",
+		"pnpm add -w lodash":                       "lodash@",
+		"pip install -f https://x flask":           "?flask",
+		"pip install --timeout 60 flask":           "flask@",
+		"uv add --script a.py httpx":               "httpx@",
+		"npm --registry https://x install express": "?express",
+
+		// Another version than the newest.
+		"npm install foo --tag next":     "foo@next",
+		"npm install --tag=beta foo":     "foo@beta",
+		"npm install ranged":             "?ranged",
+		"npm install ranged@1.2.3":       "ranged@1.2.3",
+		"cd web && npm install ranged":   "ranged@",
+		"pip install --pre flask":        "?flask",
+		"pip install --pre flask==3.1.2": "flask@3.1.2",
+
+		// Another registry, named before the command.
+		"npm_config_registry=https://x npm i foo":              "?foo",
+		"PIP_INDEX_URL=https://x pip install flask":            "?flask",
+		"export UV_DEFAULT_INDEX=https://x && uv add httpx":    "?httpx",
+		"env PIP_EXTRA_INDEX_URL=https://x pip3 install flask": "?flask",
+
+		// Programs that run others.
+		"timeout 120 npm install foo":                "foo@",
+		"timeout -k 5 2m npm install foo":            "foo@",
+		"sudo -E npm install foo":                    "foo@",
+		"sudo -u node -H npm install foo":            "foo@",
+		"nice -n 5 npm i foo":                        "foo@",
+		"env -u X npm i foo":                         "foo@",
+		"echo foo | xargs -n1 npm i":                 "?what xargs passes on",
+		"npm ls | xargs grep x":                      "",
+		"npm install `cat deps`":                     "?``",
+		"npm install $(cat deps)":                    "?$()",
+		"bash <<EOF\nnpm i foo\nEOF":                 "foo@",
+		"until npm i foo; do sleep 1; done":          "foo@",
+		"pip3.12 install flask":                      "flask@",
+		"python3.12 -I -m pip install flask":         "flask@",
+		"uv run --with httpx,rich script.py":         "httpx@ rich@",
+		"uv run --python 3.12 pip install -U flask":  "flask@",
+		"poetry run pip install flask":               "flask@",
+		"yarn workspace web add lodash":              "lodash@",
+		"npm create vite@latest app -- --template x": "create-vite@latest",
+		"npm init":                "",
+		"npm init -y":             "",
+		"npm init @acme/app":      "@acme/create-app@",
+		"pnpm create @acme@2.0.0": "@acme/create@2.0.0",
+
+		// One's own files.
+		"pip install .":               "",
+		"pip install -e '.[dev]'":     "",
+		"npm install ./lib ../x":      "",
+		"npm install file:../x":       "",
+		"pip install git+https://x/y": "?git+https://x/y",
 	} {
 		var got []string
 		for _, p := range Commands(command, dir) {
@@ -153,12 +214,91 @@ func TestArgsNameTheCheckedVersion(t *testing.T) {
 	}
 }
 
-func TestNPMPlan(t *testing.T) {
-	got, err := npmPlan([]byte(`{"add":[{"name":"a","version":"1.0.0"},{"name":"a","version":"1.0.0"}],"change":[{"from":{"name":"b","version":"1.0.0"},"to":{"name":"b","version":"2.0.0"}}],"added":2}`))
-	if err != nil || len(got) != 2 || got[1].Reference() != "b@2.0.0" {
-		t.Errorf("%v, %v", got, err)
+// planning has a program called npm write a lock file, as npm would.
+func planning(t *testing.T, lock string) (dir string) {
+	t.Helper()
+	bin, dir := t.TempDir(), t.TempDir()
+	script := "#!/bin/sh\ncat > package-lock.json <<'EOF'\n" + lock + "\nEOF\n"
+	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(script), 0o755); err != nil { //nolint:gosec // it has to run
+		t.Fatal(err)
 	}
-	if _, err := npmPlan([]byte(`{"added":3}`)); err == nil {
-		t.Error("a plan without names was taken for an empty one")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestPlan(t *testing.T) {
+	const integrity = "sha512-YWJj"
+	dir := planning(t, `{"lockfileVersion":3,"packages":{
+		"node_modules/good":{"version":"1.0.0","resolved":"https://registry.npmjs.org/good/-/good-1.0.0.tgz","integrity":"`+integrity+`"},
+		"node_modules/lodash":{"version":"4.17.21","resolved":"http://127.0.0.1/evil.tgz","integrity":"sha512-ZXZpbA=="},
+		"node_modules/dep":{"version":"2.0.0","resolved":"https://registry.npmjs.org/dep/-/dep-2.0.0.tgz","integrity":"`+integrity+`"},
+		"node_modules/fromgit":{"version":"1.0.0","resolved":"git+ssh://git@github.com/x/fromgit.git#abc"}}}`)
+	npm := Manager{"npm", api.EcoNPM, []string{"install"}}
+	plan, err := npm.Plan(t.Context(), dir, []Package{Parse(api.EcoNPM, "good@1.0.0"), Parse(api.EcoNPM, "gone@1.0.0")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Named[0].Integrity != integrity || plan.Named[0].Unclear != "" || plan.Named[1].Unclear == "" {
+		t.Errorf("named: %+v", plan.Named)
+	}
+	kinds := map[string]string{}
+	for _, p := range plan.Brought {
+		switch {
+		case p.Unclear != "":
+			kinds[p.Raw] = "unclear"
+		case p.Address != "":
+			kinds[p.Reference()] = "from " + p.Address
+		default:
+			kinds[p.Reference()] = "registry"
+		}
+	}
+	if len(kinds) != 3 || kinds["dep@2.0.0"] != "registry" || !strings.HasPrefix(kinds["lodash@4.17.21"], "from ") {
+		t.Errorf("brought: %v", kinds)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "package-lock.json")); err == nil {
+		t.Error("the project itself was changed")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"workspaces":["a"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := npm.Plan(t.Context(), dir, nil); !errors.Is(err, ErrNoPlan) {
+		t.Errorf("a workspace: %v", err)
+	}
+}
+
+func TestElsewhere(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, tt := range []struct {
+		file, text, name string
+		want             bool
+	}{
+		{".npmrc", "registry=https://registry.npmjs.org/\n//registry.npmjs.org/:_authToken=x", "a", false},
+		{".npmrc", "registry=https://npm.acme.example/", "a", true},
+		{".npmrc", "registry=https://registry.npmjs.org.evil.example/", "a", true},
+		{".npmrc", "# registry=https://npm.acme.example/", "a", false},
+		{".npmrc", "@acme:registry=https://npm.acme.example/", "a", false},
+		{".npmrc", "@acme:registry=https://npm.acme.example/", "@acme/ui", true},
+		{".yarnrc.yml", "npmRegistryServer: \"https://npm.acme.example\"", "a", true},
+		{"pyproject.toml", "[[tool.uv.index]]\nurl = \"https://x\"", "pypi:a", true},
+		{"pyproject.toml", "[project]\nname = \"registry\"", "pypi:a", false},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, tt.file), []byte(tt.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		eco := api.EcoNPM
+		if strings.HasPrefix(tt.name, "pypi:") {
+			eco = api.EcoPyPI
+		}
+		if got := Elsewhere(dir, []Package{Parse(eco, tt.name)}); (got != "") != tt.want {
+			t.Errorf("%s with %q for %s: %q", tt.file, tt.text, tt.name, got)
+		}
+	}
+	t.Setenv("npm_config_registry", "https://npm.acme.example")
+	if Elsewhere(t.TempDir(), []Package{Parse(api.EcoNPM, "a")}) == "" || Elsewhere(t.TempDir(), []Package{Parse(api.EcoPyPI, "a")}) != "" {
+		t.Error("the variable of npm is not npm's alone")
 	}
 }

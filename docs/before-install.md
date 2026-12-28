@@ -21,11 +21,22 @@ scg add --dry-run express        # only checks
 ```
 
 It uses the package manager the project's lock file belongs to (npm, pnpm, yarn, bun,
-uv, poetry). With a key and npm, the packages an install would bring along are
-checked too. Without a key, or with another manager, it says that they were not.
+uv, poetry).
+
+A name proves nothing about the file: a dependency from any address may call itself
+`lodash@4.17.21`. With npm and pnpm, SCG therefore has the package manager write its lock
+file in a temporary copy of the project first, and compares the digests in it with
+those the public registry published. The packages the install brings along are checked
+the same way with a key; without one, SCG only names those that do not come from the
+public registry.
+
+The others, and workspaces, cannot say beforehand what they would install. There SCG
+asks if a setting names another registry, and says that the dependencies were not
+checked. `scg check` compares them with your record afterwards.
 
 Exit codes: 0 allowed (and installed), 1 refused or left to a person, 2 not checked,
-64 wrong usage. `--json` prints the answer and installs nothing.
+64 wrong usage. `--json` prints the answer and installs nothing; its field
+`dependencies` says whether what the packages bring along was checked.
 
 ## In Claude Code
 
@@ -46,6 +57,13 @@ Before a command such as `npm install`, `pnpm add`, `npx`, `pip install`, `uv ad
 goes on as it would have; otherwise it asks you, or refuses, with the reason. If SCG
 cannot be reached, it asks.
 
+It also asks where it cannot tell which file or version would be installed: a name
+from a variable, another registry in the command, `--pre`, or a package that
+`package.json` already holds to a range. It checks the named packages by name and
+version, not their dependencies or the project's registry settings; `scg add` does.
+Updates (`npm update`) and installs from the lock file name nothing and pass; `scg check`
+is for those.
+
 It reads commands as people and agents usually write them. An agent that wants to
 get around it can, and it can edit the policy as well: protect `.scg.yaml` with a
 code owner. `scg check` in CI looks at what was really installed.
@@ -62,7 +80,7 @@ input and output:
 ## The policy
 
 `.scg.yaml` at the root of the repository. Without it, versions younger than three days
-and everything unusual are a question, and nothing is refused.
+and everything unusual are a question, and only `other_file` is refused.
 
 ```yaml
 version: 1
@@ -76,6 +94,7 @@ rules:                     # allow, ask or block; what is not named stays at ask
   file_added: block        # a file was added after the release
   yanked: block            # withdrawn by its maintainers
   not_found: block         # the public registry does not have it
+  other_file: block        # the install would take another file than the published one
   unknown_history: ask     # how it was published is not known
 exceptions:
   - package: npm:left-pad@1.3.0   # or npm:left-pad for every version
@@ -84,8 +103,13 @@ exceptions:
     until: 2027-03-31             # the last day; leave it out for no end
 ```
 
+An exception names `npm`, `pypi`, `github_action` or `docker` and an exact version or
+none; ranges are refused. The file is looked for from the current directory up to the
+root of the repository; without a repository, in the current directory only.
+
 `scg check` applies it as well: a recorded version that a rule blocks fails the check
-with exit code 1, one that asks is listed. A policy that cannot be read, or names a
+with exit code 1, one that asks is listed. One the registry does not have was not
+verified: exit code 2, whatever the policy says. A policy that cannot be read, or names a
 rule that does not exist, stops the check with exit code 2.
 
 SCG knows how a version was published for npm and PyPI. npm tells more: PyPI does not

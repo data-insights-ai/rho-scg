@@ -41,6 +41,9 @@ type Document struct {
 
 	// Advice is what add found out about each package.
 	Advice []advise.Answer `json:"advice,omitempty"`
+	// Dependencies says whether what the packages bring along was checked too:
+	// "checked", or why not.
+	Dependencies string `json:"dependencies,omitempty"`
 
 	// Scope fields
 	Tool          string            `json:"tool,omitempty"`

@@ -2,15 +2,14 @@ package install
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 
 	"github.com/data-insights-ai/rho-scg/api"
+	"github.com/data-insights-ai/rho-scg/internal/repo"
 )
 
 // Manager is the package manager of a project.
@@ -43,7 +42,7 @@ var ErrNoManager = errors.New("no package.json, pyproject.toml or lock file here
 // Detect finds the package manager of the project in dir, of one ecosystem or,
 // if eco is empty, of the only one there is.
 func Detect(dir string, eco api.Ecosystem) (Manager, error) {
-	dirs := upwards(dir)
+	dirs := repo.Upwards(dir)
 	var found []Manager
 	for _, m := range managers {
 		if eco != "" && m.Ecosystem != eco || slices.ContainsFunc(found, func(f Manager) bool { return f.Ecosystem == m.Ecosystem }) {
@@ -65,25 +64,6 @@ func Detect(dir string, eco api.Ecosystem) (Manager, error) {
 	return Manager{}, errors.New("this project has npm and Python packages; say which with --ecosystem npm or --ecosystem pypi")
 }
 
-// upwards is dir and the directories above it, up to the root of the repository;
-// dir alone if there is none.
-func upwards(dir string) []string {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return []string{dir}
-	}
-	var out []string
-	for d := abs; ; d = filepath.Dir(d) {
-		out = append(out, d)
-		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
-			return out
-		}
-		if filepath.Dir(d) == d {
-			return []string{abs}
-		}
-	}
-}
-
 // Args are the arguments that install exactly the versions that were checked.
 func (m Manager) Args(packages []Package) []string {
 	args := slices.Clone(m.add)
@@ -98,54 +78,6 @@ func (m Manager) Args(packages []Package) []string {
 		}
 	}
 	return args
-}
-
-// Brings lists the packages an install would add or change, without installing
-// anything. ok is false for a manager that cannot tell.
-func (m Manager) Brings(ctx context.Context, dir string, packages []Package) (brought []Package, ok bool, err error) {
-	if m.Name != "npm" {
-		return nil, false, nil
-	}
-	args := append(m.Args(packages), "--dry-run", "--json", "--ignore-scripts", "--no-audit", "--no-fund")
-	cmd := exec.CommandContext(ctx, "npm", args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		if exit, isExit := errors.AsType[*exec.ExitError](err); isExit {
-			return nil, false, fmt.Errorf("npm could not work out what it would install: %w\n%s", err, exit.Stderr)
-		}
-		return nil, false, err
-	}
-	brought, err = npmPlan(out)
-	return brought, err == nil, err
-}
-
-func npmPlan(out []byte) ([]Package, error) {
-	type entry struct{ Name, Version string }
-	var plan struct {
-		Add    []entry `json:"add"`
-		Change []struct {
-			To entry `json:"to"`
-		} `json:"change"`
-		Added int `json:"added"`
-	}
-	if err := json.Unmarshal(out, &plan); err != nil {
-		return nil, fmt.Errorf("npm's plan: %w", err)
-	}
-	if plan.Added > 0 && len(plan.Add) == 0 {
-		return nil, errors.New("this npm does not list what it would install; version 10 or newer does")
-	}
-	entries := plan.Add
-	for _, c := range plan.Change {
-		entries = append(entries, c.To)
-	}
-	var all []Package
-	for _, e := range entries {
-		if p := parseNPM(e.Name + "@" + e.Version); !slices.Contains(all, p) {
-			all = append(all, p)
-		}
-	}
-	return all, nil
 }
 
 // Run installs, with the terminal of the caller.

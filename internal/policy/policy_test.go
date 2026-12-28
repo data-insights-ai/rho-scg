@@ -29,6 +29,7 @@ rules: {recent: block, new_publisher: block, install_script: allow}
 exceptions:
   - {package: "npm:left-pad@1.3.0", rule: new_publisher, reason: known, until: 2026-12-28}
   - {package: "npm:@acme/ui", rule: recent, reason: ours}
+  - {package: "pypi:Zope.Interface@7.0", rule: yanked, reason: ours}
   - {package: "npm:gone", rule: new_publisher, reason: known, until: 2026-12-27}
 `)
 	facts := func(ref string, published time.Time, kinds ...string) Facts {
@@ -57,7 +58,9 @@ exceptions:
 		"accepted for another rule":     {strict, facts("left-pad@1.3.0", old, api.NoticeUnsigned), Ask, 1},
 		"accepted in every version":     {strict, facts("@acme/ui@9.0.0", now), Allow, 1},
 		"accepted until yesterday":      {strict, facts("gone@1.0.0", old, api.NoticeNewPublisher), Block, 1},
+		"a name in another spelling":    {strict, Facts{Ecosystem: "pypi", Reference: "zope-interface@7.0", PublishedAt: old, Notices: []api.Notice{{Kind: api.NoticeYanked}}}, Allow, 1},
 		"an action has no such history": {Default(), Facts{Ecosystem: "github_action", Reference: "a/b@v1"}, Allow, 0},
+		"another file":                  {Default(), Facts{Ecosystem: "npm", Reference: "a@1.0.0", PublishedAt: old, OtherFile: true}, Block, 1},
 		"no such package":               {Default(), Facts{Ecosystem: "npm", Reference: "expresss", NotFound: true}, Ask, 1},
 	} {
 		if v := tt.p.Judge(tt.f, now); v.Action != tt.want || len(v.Reasons) != tt.why {
@@ -69,14 +72,17 @@ exceptions:
 // What is misspelled and ignored would protect nobody.
 func TestRead_RefusesWhatItDoesNotUnderstand(t *testing.T) {
 	for text, want := range map[string]string{
-		"":                                         "empty",
-		"minimum_age: 3d":                          "version",
-		"version: 2":                               "version",
-		"version: 1\nminimum_agee: 3d":             "minimum_agee",
-		"version: 1\nminimum_age: 3 days":          "3d, 2w",
-		"version: 1\nrules: {yankd: block}":        "yankd",
-		"version: 1\nrules: {yanked: deny}":        "deny",
-		"version: 1\nexceptions: [{package: npm}]": "ecosystem:name",
+		"":                                  "empty",
+		"minimum_age: 3d":                   "version",
+		"version: 2":                        "version",
+		"version: 1\nminimum_agee: 3d":      "minimum_agee",
+		"version: 1\nminimum_age: 3 days":   "3d, 2w",
+		"version: 1\nrules: {yankd: block}": "yankd",
+		"version: 1\n---\nrules: {yanked: block}":                                                "more than one",
+		"version: 1\nexceptions: [{package: 'nmp:x', rule: yanked, reason: x}]":                  "ecosystem:name",
+		"version: 1\nexceptions: [{package: 'npm:x@^1', rule: yanked, reason: x}]":               "ecosystem:name",
+		"version: 1\nrules: {yanked: deny}":                                                      "deny",
+		"version: 1\nexceptions: [{package: npm}]":                                               "ecosystem:name",
 		"version: 1\nexceptions: [{package: 'npm:a', rule: yanked}]":                             "reason",
 		"version: 1\nexceptions: [{package: 'npm:a', rule: nope, reason: x}]":                    "nope",
 		"version: 1\nexceptions: [{package: 'npm:a', rule: yanked, reason: x, until: tomorrow}]": "date",
@@ -107,6 +113,25 @@ func TestFind(t *testing.T) {
 	write(repo, "version: 1\nminimum_age: 1w")
 	if p, err := Find(below); err != nil || p.Path != filepath.Join(repo, FileName) || p.MinimumAge != 7*24*time.Hour {
 		t.Errorf("at the root of the repository: %+v, %v", p, err)
+	}
+	alone := filepath.Join(root, "alone")
+	if err := os.Mkdir(alone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := Find(alone); err != nil || p.Path != "" {
+		t.Errorf("a policy above a directory without a repository: %+v, %v", p, err)
+	}
+	if err := os.Symlink("nowhere", filepath.Join(alone, FileName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Find(alone); err == nil {
+		t.Error("a link that leads nowhere was taken for no policy")
+	}
+	if err := os.Rename(filepath.Join(alone, FileName), filepath.Join(alone, ".scg.yml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Find(alone); err == nil {
+		t.Error("a misnamed policy was ignored")
 	}
 	write(repo, "version: 9")
 	if _, err := Find(below); err == nil {

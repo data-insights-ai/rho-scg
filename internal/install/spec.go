@@ -20,6 +20,11 @@ type Package struct {
 	// Raw is what was written; Unclear why nothing can be said about it.
 	Raw     string
 	Unclear string
+	// Local is a directory or file of one's own.
+	Local bool
+	// Integrity is what a lock file demands of the file, as npm writes it.
+	// Address is where it comes from, if not from where the registry keeps it.
+	Integrity, Address string
 }
 
 // Reference is how the platform names it. Its version must be exact.
@@ -56,8 +61,18 @@ func Parse(eco api.Ecosystem, raw string) Package {
 	return parseNPM(raw)
 }
 
+func isLocal(raw string) bool {
+	path := strings.TrimPrefix(raw, "file:")
+	return path == "." || strings.HasPrefix(path, "./") || strings.HasPrefix(path, "../") || strings.HasPrefix(path, "/") || strings.HasPrefix(path, "~/") ||
+		path == ".." || strings.HasPrefix(path, ".[") || path != raw
+}
+
 func parseNPM(raw string) Package {
 	p := Package{Ecosystem: api.EcoNPM, Raw: raw}
+	if p.Local = isLocal(raw); p.Local {
+		p.Unclear = notRegistry
+		return p
+	}
 	spec := strings.TrimPrefix(raw, "npm:")
 	// alias@npm:name@version installs name under another one.
 	if alias, target, ok := strings.Cut(spec, "@npm:"); ok {
@@ -79,6 +94,10 @@ func parseNPM(raw string) Package {
 
 func parsePyPI(raw string) Package {
 	p := Package{Ecosystem: api.EcoPyPI, Raw: raw}
+	if p.Local = isLocal(raw); p.Local {
+		p.Unclear = notRegistry
+		return p
+	}
 	spec, _, _ := strings.Cut(strings.TrimPrefix(raw, "pypi:"), ";") // a condition for an environment
 	spec = strings.TrimSpace(spec)
 	if strings.ContainsAny(spec, "/\\:") || strings.HasPrefix(spec, ".") {

@@ -30,6 +30,8 @@ type mcpAnswer struct {
 	// Policy is the file that decided, empty for the defaults.
 	Policy   string          `json:"policy,omitempty"`
 	Packages []advise.Answer `json:"packages"`
+	// Dependencies: an agent must not take an answer for more than it is.
+	Dependencies string `json:"dependencies"`
 }
 
 func mcpServer(client *platform.Client) mcp.Server {
@@ -99,5 +101,5 @@ func checkPackages(ctx context.Context, client *platform.Client, raw json.RawMes
 	}
 	answers := advisor.Advise(ctx, packages)
 	action, _ := advise.Strictest(answers)
-	return mcpAnswer{Action: action, Policy: advisor.Policy.Path, Packages: answers}, nil
+	return mcpAnswer{Action: action, Policy: advisor.Policy.Path, Packages: answers, Dependencies: "not checked: only the named packages were looked at; scg add checks more"}, nil
 }

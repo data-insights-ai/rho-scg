@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/data-insights-ai/rho-scg/api"
+	"github.com/data-insights-ai/rho-scg/internal/repo"
 )
 
 // FileName is the policy of a repository, at its root.
@@ -50,15 +52,19 @@ const (
 	RuleNotFound = "not_found"
 	// RuleUnknownHistory: how the version was published is not known.
 	RuleUnknownHistory = "unknown_history"
+	// RuleOtherFile: the install would take another file than the public registry
+	// has under this name and version.
+	RuleOtherFile = "other_file"
 )
 
-// defaults are the rules of a repository without a policy: nothing is refused,
-// and a person hears of everything unusual. The rule for a young version is
+// defaults are the rules of a repository without a policy: only a file that is
+// not the published one is refused, and a person hears of everything unusual. The rule for a young version is
 // called like the platform's notice about it.
 func defaults() map[string]Action {
 	return map[string]Action{
 		api.NoticeRecent: Ask, api.NoticeNewPublisher: Ask, api.NoticeProvenanceLost: Ask, api.NoticeInstallScript: Ask,
 		api.NoticeUnsigned: Ask, api.NoticeFileAdded: Ask, api.NoticeYanked: Ask, RuleNotFound: Ask, RuleUnknownHistory: Ask,
+		RuleOtherFile: Block,
 	}
 }
 
@@ -91,35 +97,37 @@ func Default() Policy { return Policy{MinimumAge: defaultMinimumAge, Rules: defa
 // Find reads the policy of the repository that dir lies in, the default if it
 // has none.
 func Find(dir string) (Policy, error) {
-	dir, err := filepath.Abs(dir)
-	if err != nil {
-		return Policy{}, err
-	}
-	for {
-		path := filepath.Join(dir, FileName)
-		f, err := os.Open(path)
-		if err == nil {
-			defer func() { _ = f.Close() }()
-			p, err := read(f)
-			if err != nil {
-				return Policy{}, fmt.Errorf("%s: %w", path, err)
-			}
-			p.Path = path
-			return p, nil
+	for _, d := range repo.Upwards(dir) {
+		// A policy somebody wrote and nobody reads would protect nobody.
+		other := filepath.Join(d, ".scg.yml")
+		if _, err := os.Lstat(other); err == nil {
+			return Policy{}, fmt.Errorf("%s has to be called %s", other, FileName)
 		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return Policy{}, err
-		}
-		_, err = os.Stat(filepath.Join(dir, ".git"))
-		if parent := filepath.Dir(dir); err != nil && parent != dir {
-			dir = parent
+		path := filepath.Join(d, FileName)
+		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		return Default(), nil
+		f, err := os.Open(path) // a link that leads nowhere is an error
+		if err != nil {
+			return Policy{}, err
+		}
+		defer func() { _ = f.Close() }()
+		p, err := read(f)
+		if err != nil {
+			return Policy{}, fmt.Errorf("%s: %w", path, err)
+		}
+		p.Path = path
+		return p, nil
 	}
+	return Default(), nil
 }
 
 const maxFile = 1 << 20
+
+var (
+	ecosystems = []string{string(api.EcoNPM), string(api.EcoPyPI), string(api.EcoGitHubAction), string(api.EcoDocker)}
+	separator  = regexp.MustCompile(`[-_.]+`)
+)
 
 // read refuses what it does not understand: a misspelled rule that is ignored
 // protects nobody.
@@ -145,6 +153,9 @@ func read(r io.Reader) (Policy, error) {
 		}
 		return Policy{}, err
 	}
+	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return Policy{}, errors.New("there is more than one document in it; only one is read")
+	}
 	if file.Version != 1 {
 		return Policy{}, fmt.Errorf("version is %d; this scg reads version 1", file.Version)
 	}
@@ -166,9 +177,15 @@ func read(r io.Reader) (Policy, error) {
 	}
 	for i, e := range file.Exceptions {
 		eco, name, _ := strings.Cut(e.Package, ":")
+		if eco == string(api.EcoPyPI) {
+			e.Package = eco + ":" + strings.ToLower(separator.ReplaceAllString(name, "-"))
+			if i := strings.LastIndex(name, "@"); i > 0 {
+				e.Package = eco + ":" + strings.ToLower(separator.ReplaceAllString(name[:i], "-")) + name[i:]
+			}
+		}
 		switch {
-		case eco == "" || name == "":
-			return Policy{}, fmt.Errorf("exception %d: package %q is not ecosystem:name or ecosystem:name@version", i+1, e.Package)
+		case !slices.Contains(ecosystems, eco) || name == "" || strings.ContainsAny(name, "^<>=~* |"):
+			return Policy{}, fmt.Errorf("exception %d: package %q is not ecosystem:name or ecosystem:name@version, with one of the ecosystems %s and an exact version", i+1, e.Package, strings.Join(ecosystems, ", "))
 		case !slices.Contains(known, e.Rule):
 			return Policy{}, fmt.Errorf("exception for %s: no rule %q; there are %s", e.Package, e.Rule, strings.Join(known, ", "))
 		case strings.TrimSpace(e.Reason) == "":
@@ -207,6 +224,8 @@ type Facts struct {
 	Notices     []api.Notice
 	// NotFound: its registry does not have it.
 	NotFound bool
+	// OtherFile: it would be installed from a file with another digest.
+	OtherFile bool
 }
 
 // Reason is a rule that applies to a version, and what follows from it.
@@ -244,6 +263,9 @@ func (p Policy) Judge(f Facts, now time.Time) Verdict {
 	if f.NotFound {
 		add(RuleNotFound, "the public registry does not have it: mistyped, invented, or from a private registry")
 		return v
+	}
+	if f.OtherFile {
+		add(RuleOtherFile, "the install would take another file than the one the public registry has under this name")
 	}
 	switch hasHistory := f.Ecosystem == string(api.EcoNPM) || f.Ecosystem == string(api.EcoPyPI); {
 	case !hasHistory:

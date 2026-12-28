@@ -1,6 +1,9 @@
 package install
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // split cuts a shell command into its simple commands, each as words without
 // their quotes. Redirections, comments and here-documents are left out. What
@@ -57,6 +60,12 @@ func split(command string) [][]string {
 				}
 				word.WriteByte(s[i])
 			}
+		case c == '`':
+			inner, _, _ := strings.Cut(s[i+1:], "`")
+			out = append(out, split(inner)...)
+			word.WriteString("``")
+			started = true
+			i += len(inner) + 1
 		case strings.HasPrefix(s[i:], "$("):
 			inner := inParentheses(s[i+2:])
 			out = append(out, split(inner)...)
@@ -82,9 +91,13 @@ func split(command string) [][]string {
 		case c == '\n':
 			endCommand()
 			for ; len(heredoc) > 0; heredoc = heredoc[1:] {
-				i += hereLength(s[i+1:], heredoc[0])
+				n := hereLength(s[i+1:], heredoc[0])
+				if len(out) > 0 && isShell(out[len(out)-1]) {
+					out = append(out, split(s[i+1:i+1+n])...)
+				}
+				i += n
 			}
-		case c == ';' || c == '|' || c == '&' && !strings.HasPrefix(s[i:], "&>") || c == '(' || c == ')' || c == '`':
+		case c == ';' || c == '|' || c == '&' && !strings.HasPrefix(s[i:], "&>") || c == '(' || c == ')':
 			endCommand()
 		case c == '>' || c == '<' || c == '&':
 			if word.Len() == 1 && word.String()[0] >= '0' && word.String()[0] <= '9' { // 2>
@@ -107,6 +120,11 @@ func split(command string) [][]string {
 	}
 	endCommand()
 	return out
+}
+
+// isShell: a here-document given to a shell is a script.
+func isShell(words []string) bool {
+	return slices.Contains([]string{"sh", "bash", "zsh", "dash"}, program(words[0]))
 }
 
 // inParentheses is s up to the parenthesis that closes it.

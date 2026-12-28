@@ -33,7 +33,8 @@ func packagePlatform(t *testing.T) *platform.Client {
 		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/newest/"); ok {
 			_, name, _ = strings.Cut(name, "/")
 			if name == "missing" {
-				http.NotFound(w, r)
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"no such package","code":"not_found"}`))
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]string{"version": "2.0.0"})
@@ -47,7 +48,7 @@ func packagePlatform(t *testing.T) *platform.Client {
 		}
 		var items []api.BatchItem
 		for _, ref := range req.Refs {
-			item := api.BatchItem{ResolveResponse: api.ResolveResponse{Ecosystem: ref.Ecosystem, Reference: ref.Reference, Hash: "h", PublishedAt: old}}
+			item := api.BatchItem{ResolveResponse: api.ResolveResponse{Ecosystem: ref.Ecosystem, Reference: ref.Reference, Hash: "sha512-aA==", PublishedAt: old}}
 			switch name, _, _ := strings.Cut(ref.Reference, "@"); name {
 			case "fresh":
 				item.PublishedAt = fresh
@@ -61,7 +62,7 @@ func packagePlatform(t *testing.T) *platform.Client {
 			case "busy":
 				item = api.BatchItem{ResolveResponse: api.ResolveResponse{Ecosystem: ref.Ecosystem, Reference: ref.Reference}, Error: "no confirmed answer yet; try again shortly"}
 			case "nope":
-				item = api.BatchItem{ResolveResponse: api.ResolveResponse{Ecosystem: ref.Ecosystem, Reference: ref.Reference}, Error: "tool not found"}
+				item = api.BatchItem{ResolveResponse: api.ResolveResponse{Ecosystem: ref.Ecosystem, Reference: ref.Reference}, Error: "its registry does not have it", Code: api.CodeNotFound}
 			}
 			items = append(items, item)
 		}
@@ -220,6 +221,46 @@ func TestAdd(t *testing.T) {
 		if got := ran(); got != tt.ran {
 			t.Errorf("add %s: ran %q, want %q", tt.args, got, tt.ran)
 		}
+	}
+}
+
+// What is installed has to be the file that was checked, whatever it calls itself.
+func TestAdd_ComparesTheFile(t *testing.T) {
+	packagePlatform(t)
+	t.Setenv("HOME", t.TempDir())
+	bin, dir := t.TempDir(), t.TempDir()
+	log := filepath.Join(bin, "log")
+	script := "#!/bin/sh\ncase \"$*\" in *--package-lock-only*) cp \"$LOCK\" package-lock.json;; *) echo \"$@\" >> " + log + ";; esac\n"
+	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(script), 0o755); err != nil { //nolint:gosec // it has to run
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("LOCK", filepath.Join(bin, "lock"))
+	t.Chdir(dir)
+	if err := os.WriteFile("package.json", []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const good = `"node_modules/good":{"version":"1.0.0","resolved":"https://registry.npmjs.org/good/-/good-1.0.0.tgz","integrity":"sha512-aA=="}`
+	for name, tt := range map[string]struct {
+		lock string
+		code int
+	}{
+		"the published file":             {good, ExitClean},
+		"a mirror with the same file":    {strings.Replace(good, "registry.npmjs.org", "npm.acme.example", 1), ExitClean},
+		"another file":                   {strings.Replace(good, "sha512-aA==", "sha512-YmFk", 1), ExitFinding},
+		"a mirror without a digest":      {`"node_modules/good":{"version":"1.0.0","resolved":"https://npm.acme.example/good/-/good-1.0.0.tgz"}`, ExitOperational},
+		"a dependency from an address":   {good + `,"node_modules/lodash":{"version":"4.17.21","resolved":"http://127.0.0.1/evil.tgz","integrity":"sha512-YmFk"}`, ExitOperational},
+		"a dependency from the registry": {good + `,"node_modules/x":{"version":"1.0.0","resolved":"https://registry.npmjs.org/x/-/x-1.0.0.tgz","integrity":"sha512-YmFk"}`, ExitClean},
+	} {
+		if err := os.WriteFile(os.Getenv("LOCK"), []byte(`{"lockfileVersion":3,"packages":{`+tt.lock+`}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code := exitCodeFor(runAdd(t.Context(), []string{"good@1.0.0"}))
+		_, err := os.Stat(log)
+		if code != tt.code || (err == nil) != (tt.code == ExitClean) {
+			t.Errorf("%s: exit code %d, want %d; installed: %v", name, code, tt.code, err == nil)
+		}
+		_ = os.Remove(log)
 	}
 }
 

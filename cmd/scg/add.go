@@ -58,13 +58,14 @@ func runAdd(ctx context.Context, args []string) error {
 		return err
 	}
 	var answers []advise.Answer
+	var dependencies string
 	err = finish(*jsonOut, &report.Document{Command: "add"}, func() (err error) {
 		checking, cancel := withCommandDeadline(ctx, limit)
 		defer cancel()
-		answers, err = checkBefore(checking, newClient(), manager, packages, installs)
+		answers, dependencies, err = checkBefore(checking, newClient(), manager, packages, installs)
 		return classifyDeadline(checking, err, limit)
 	}, func(result *report.Document) string {
-		result.Advice = answers
+		result.Advice, result.Dependencies = answers, dependencies
 		if action, _ := advise.Strictest(answers); action == policy.Block {
 			return "blocked"
 		}
@@ -142,59 +143,79 @@ func toInstall(names []string, eco api.Ecosystem, needManager bool) (m install.M
 	return m, packages, nil
 }
 
-// checkBefore answers for the packages, and with a key also for what they bring
-// along. Its error is nil if they may be installed.
-func checkBefore(ctx context.Context, client *platform.Client, m install.Manager, packages []install.Package, mayAsk bool) ([]advise.Answer, error) {
+const depsChecked = "checked"
+
+// checkBefore answers for the packages and for what they bring along, as far as
+// that can be known; dependencies says how far. Its error is nil if they may be
+// installed.
+func checkBefore(ctx context.Context, client *platform.Client, m install.Manager, packages []install.Package, mayAsk bool) (answers []advise.Answer, dependencies string, err error) {
 	advisor, err := newAdvisor(client, ".")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	report.Println(os.Stdout)
-	answers := advisor.Advise(ctx, packages)
-	report.Advice(os.Stdout, answers)
+	answers = advisor.Advise(ctx, packages)
+	dependencies = "not checked: only the named packages were looked at"
+	var brought []advise.Answer
 	if action, _ := advise.Strictest(answers); action != policy.Block && m.Name != "" {
-		brought, err := broughtAlong(ctx, client, advisor, m, answers)
+		dependencies, brought, err = compareWithPlan(ctx, client, advisor, m, answers)
 		if err != nil {
-			return answers, err
+			return answers, dependencies, err
 		}
-		answers = append(answers, brought...)
 	}
-	return answers, decide(answers, mayAsk)
+	report.Advice(os.Stdout, answers)
+	remarkable := slices.DeleteFunc(slices.Clone(brought), func(a advise.Answer) bool { return a.Action == policy.Allow })
+	if dependencies == depsChecked {
+		report.Printf(os.Stdout, "\n  They bring along %d packages; %d of them need a look.\n", len(brought), len(remarkable))
+	} else {
+		report.Printf(os.Stdout, "\n  %s\n", report.Dim("What they bring along was "+dependencies+". 'scg check' compares it with your record afterwards."))
+	}
+	report.Advice(os.Stdout, remarkable)
+	answers = append(answers, brought...)
+	return answers, dependencies, decide(answers, mayAsk)
 }
 
-// broughtAlong checks the dependencies an install would add. Without a key the
-// allowance is too small for them: express brings sixty.
-func broughtAlong(ctx context.Context, client *platform.Client, advisor advise.Advisor, m install.Manager, named []advise.Answer) ([]advise.Answer, error) {
-	const later = "What they bring along was not checked%s. 'scg check' compares it with your record afterwards."
+// compareWithPlan has the package manager say which files it would install. The
+// named ones must be those the public registry has; their answers are changed if
+// not. The others are judged like them with a key: without one the allowance is
+// too small, express brings sixty.
+func compareWithPlan(ctx context.Context, client *platform.Client, advisor advise.Advisor, m install.Manager, named []advise.Answer) (dependencies string, brought []advise.Answer, err error) {
 	var exact []install.Package
-	for _, a := range named {
-		if a.Package.Exact() && a.Package.Unclear == "" {
-			exact = append(exact, a.Package)
+	var at []int
+	for i, a := range named {
+		if a.Package.Exact() && a.Package.Unclear == "" && a.Hash != "" {
+			exact, at = append(exact, a.Package), append(at, i)
 		}
 	}
 	if len(exact) == 0 {
-		return nil, nil
+		return "not checked: nothing is known about the package itself", nil, nil
 	}
-	if !client.IsConfigured() {
-		report.Printf(os.Stdout, "\n  %s\n", report.Dim(fmt.Sprintf(later, "; that needs a key (scg login)")))
-		return nil, nil
+	plan, err := m.Plan(ctx, ".", exact)
+	if errors.Is(err, install.ErrNoPlan) {
+		if where := install.Elsewhere(".", exact); where != "" {
+			for _, i := range at {
+				named[i].Uncheck("this project may take it from another registry than the public one (" + where + "), and " + m.Name + " does not say which file it would install")
+			}
+		}
+		return "not checked: " + err.Error(), nil, nil
 	}
-	packages, ok, err := m.Brings(ctx, ".", exact)
 	if err != nil {
-		return nil, fault.Operationalf("%w", err)
+		return "", nil, fault.Operationalf("prepare the install: %w", err)
 	}
-	if !ok {
-		report.Printf(os.Stdout, "\n  %s\n", report.Dim(fmt.Sprintf(later, ": "+m.Name+" does not list it beforehand")))
-		return nil, nil
+	for n, i := range at {
+		named[i].Compare(advisor.Policy, plan.Named[n])
 	}
-	packages = slices.DeleteFunc(packages, func(p install.Package) bool {
-		return slices.ContainsFunc(exact, func(e install.Package) bool { return e.Name == p.Name && e.Version == p.Version })
-	})
-	answers := advisor.Advise(ctx, packages)
-	remarkable := slices.DeleteFunc(slices.Clone(answers), func(a advise.Answer) bool { return a.Action == policy.Allow })
-	report.Printf(os.Stdout, "\n  They bring along %d packages; %d of them need a look.\n", len(answers), len(remarkable))
-	report.Advice(os.Stdout, remarkable)
-	return answers, nil
+	if client.IsConfigured() {
+		return depsChecked, advisor.Advise(ctx, plan.Brought), nil
+	}
+	// Where they come from costs no question to the platform.
+	foreign := slices.DeleteFunc(plan.Brought, func(p install.Package) bool { return p.Unclear == "" && p.Address == "" })
+	for i, p := range foreign {
+		if p.Unclear == "" {
+			foreign[i].Unclear = "comes from " + p.Address + ", not from the public registry"
+		}
+	}
+	return "not checked, except for where it comes from; the rest needs a key (scg login)", advisor.Advise(ctx, foreign), nil
 }
 
 // decide turns the answers into the result of the command.
