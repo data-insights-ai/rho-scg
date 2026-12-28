@@ -1,6 +1,7 @@
 package install
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"os"
@@ -21,6 +22,11 @@ import (
 func Commands(command, dir string) []Package {
 	r := reader{dir: dir}
 	r.read(command, 0)
+	for i, p := range r.found {
+		if p.Dir == nowhere || r.moved && r.blocks {
+			r.found[i].Dir, r.found[i].Unclear = dir, cmp.Or(p.Unclear, inUnknown)
+		}
+	}
 	return slices.DeleteFunc(r.found, func(p Package) bool { return p.Local })
 }
 
@@ -28,6 +34,8 @@ func Commands(command, dir string) []Package {
 type reader struct {
 	dir     string
 	foreign bool // an exported variable names another registry
+	moved   bool // something changes the directory
+	blocks  bool // there are loops, conditions or functions: what runs, and in which order, is not known
 	found   []Package
 }
 
@@ -37,42 +45,106 @@ const (
 	inVariable = "stands in a variable or comes from another command, so SCG does not know what it is"
 	otherIndex = "comes from another registry than the public one, which SCG does not read"
 	preRelease = "may be another version than the newest because of a flag; name an exact one"
+	inUnknown  = "would be installed in a directory SCG cannot tell from the command, so it does not know which policy applies"
 	keepsRange = "stands in package.json already, so npm takes a version in its range; name an exact one"
 )
 
 func (r *reader) read(command string, depth int) {
-	var outside []string // where the shell around ( ) is
+	shells := []string{r.dir} // where this shell and those of ( ) began
+	before, joined := r.dir, false
 	for _, words := range split(command) {
+		n := len(shells) - 1
 		switch words[0] {
 		case subshell:
-			outside = append(outside, r.dir)
+			shells = append(shells, r.dir)
 		case subshellEnd:
-			if n := len(outside); n > 0 {
-				r.dir, outside = outside[n-1], outside[:n-1]
+			if n > 0 {
+				r.dir, shells = shells[n], shells[:n]
 			}
+			before = r.dir
+		case background: // all since the last ; ran in a shell of its own
+			if r.dir != shells[n] {
+				r.dir = nowhere
+			}
+		case pipe, otherwise:
+			if r.dir != before {
+				r.dir = nowhere
+			}
+			joined = true
+			continue
 		default:
+			before = r.dir
 			r.command(words, r.foreign, depth)
+			if joined && r.dir != before {
+				r.dir = nowhere
+			}
 		}
+		joined = false
 	}
 }
 
+// nowhere is a directory that cannot be told from the command. No path has a zero
+// byte, so nothing is found there. SCG follows only what it surely understands:
+// cd with a literal directory, and one directory flag of the program that installs.
+const nowhere = "\x00"
+
 // in is where path leads from dir.
 func in(dir, path string) string {
-	if filepath.IsAbs(path) {
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			dir, path = home, "./"+rest
+		}
+	}
+	switch {
+	case path == "" || path[0] == '-' || strings.ContainsAny(path, "$`~*?[{"):
+		return nowhere
+	case filepath.IsAbs(path):
 		return path
+	case dir == nowhere:
+		return nowhere
 	}
 	return filepath.Join(dir, path)
 }
+
+// follow is where t works after a flag. from is where it was started, dir what the
+// flags before say.
+func (t tool) follow(from, dir, flag, value string, joined bool) string {
+	switch {
+	case hasFlag(t.chdir, flag):
+		if dir != from || joined && strings.HasPrefix(value, "~") { // two of them, or a ~ the shell leaves
+			return nowhere
+		}
+		return in(from, value)
+	case holds(t.chdir, flag):
+		return nowhere
+	}
+	return dir
+}
+
+// holds reports whether short flags written together, or with their value, may
+// contain one of flags.
+func holds(flags []string, word string) bool {
+	return !strings.HasPrefix(word, "--") && slices.ContainsFunc(flags, func(f string) bool {
+		return len(f) == 2 && strings.Contains(word, f[1:])
+	})
+}
+
+// dirVariable are the variables that lead cd, npm or uv to another directory.
+var dirVariable = regexp.MustCompile(`(?i)^(home|cdpath|npm_config_(local_)?prefix|uv_project|uv_working_dir(ectory)?)$`)
 
 // indexVariable are the variables that name a registry for npm, pip or uv.
 var indexVariable = regexp.MustCompile(`(?i)^(p?npm_config_.*registry|bun_config_.*registry|yarn_.*registry.*|(pip|uv)_.*(index|find_links).*)$`)
 
 func (r *reader) command(words []string, foreign bool, depth int) {
-	piped := false // the arguments come from standard input
+	piped := false                // the arguments come from standard input
+	wrapped, away := false, false // something stands before the program, or starts it elsewhere
 	for len(words) > 0 {
 		name, _, assigned := strings.Cut(words[0], "=")
 		if assigned && isVariable(name) {
-			foreign = foreign || indexVariable.MatchString(name)
+			foreign, wrapped = foreign || indexVariable.MatchString(name), true
+			if dirVariable.MatchString(name) {
+				r.dir = nowhere
+			}
 			words = words[1:]
 			continue
 		}
@@ -80,9 +152,12 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 		if !ok {
 			break
 		}
-		piped = piped || words[0] == "xargs"
+		piped, wrapped = piped || words[0] == "xargs", true
+		r.blocks = r.blocks || w.block
 		words = words[1:]
 		for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+			flag, _, _ := strings.Cut(words[0], "=")
+			away = away || hasFlag(w.chdir, flag) || holds(w.chdir, flag)
 			n := 1
 			if hasFlag(w.valued, words[0]) {
 				n = 2
@@ -94,17 +169,38 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 	if len(words) == 0 {
 		return
 	}
+	if away {
+		defer func(dir string) { r.dir = dir }(r.dir)
+		r.dir = nowhere
+	}
 	name, rest := program(words[0]), words[1:]
 	switch name {
-	case "cd", "pushd":
-		if len(rest) == 1 && !strings.ContainsAny(rest[0], "$`~") {
-			r.dir = in(r.dir, rest[0])
+	case "case", "function":
+		r.blocks = true
+		return
+	case ".", "source":
+		if len(rest) > 0 && slices.Contains([]string{"activate", "nvm.sh"}, program(rest[0])) {
+			return // these stay where they are
 		}
+		r.dir, r.moved = nowhere, true
+		return
+	case "cd":
+		if r.moved = true; len(rest) == 1 && !wrapped {
+			r.dir = in(r.dir, rest[0])
+			return
+		}
+		r.dir = nowhere
+		return
+	case "pushd", "popd", "eval", "builtin":
+		r.dir, r.moved = nowhere, true
 		return
 	case "export":
 		for _, w := range rest {
 			variable, _, ok := strings.Cut(w, "=")
 			r.foreign = r.foreign || ok && indexVariable.MatchString(variable)
+			if dirVariable.MatchString(variable) {
+				r.dir = nowhere
+			}
 		}
 		return
 	case "sh", "bash", "zsh", "dash":
@@ -118,7 +214,7 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 		return
 	case "volta", "conda", "mamba", "micromamba":
 		if len(rest) > 0 && rest[0] == "run" && depth < maxNested {
-			r.inside(tool{valued: []string{"-n", "--name", "-p", "--prefix", "--cwd", "--node", "--npm", "--yarn", "--pnpm"}}, rest[1:], foreign, depth)
+			r.inside(tool{valued: []string{"-n", "--name", "-p", "--prefix", "--cwd", "--node", "--npm", "--yarn", "--pnpm"}, chdir: []string{"--cwd"}}, rest[1:], foreign, depth)
 		}
 		return
 	case "python":
@@ -169,31 +265,45 @@ func (r *reader) tool(name string, t tool, rest []string, foreign bool, depth in
 
 // inside reads uv run and the like: flags, then a command.
 func (r *reader) inside(t tool, args []string, foreign bool, depth int) {
-	defer func(dir string) { r.dir = dir }(r.dir)
-	for i := 0; i < len(args); i++ {
+	before, dir := len(r.found), r.dir
+	var run []string
+	for i := 0; i < len(args) && run == nil; i++ {
 		flag, value, joined := strings.Cut(args[i], "=")
 		switch {
 		case args[i] == "--":
 		case !strings.HasPrefix(flag, "-"):
-			r.command(args[i:], foreign, depth+1)
-			return
+			run = args[i:]
 		case hasFlag(t.packages, flag), hasFlag(t.valued, flag), hasFlag(t.elsewhere, flag):
 			if !joined && i+1 < len(args) {
 				i++
 				value = args[i]
 			}
-			if hasFlag(t.chdir, flag) {
-				r.dir = in(r.dir, value)
-			}
+			dir = t.follow(r.dir, dir, flag, value, joined)
 			if hasFlag(t.packages, flag) {
 				for p := range strings.SplitSeq(value, ",") {
-					found := parseWord(t.eco, p)
-					found.Dir = r.dir
-					r.found = append(r.found, found)
+					r.found = append(r.found, parseWord(t.eco, p))
 				}
 			}
 			foreign = foreign || hasFlag(t.elsewhere, flag)
+		default:
+			dir = t.follow(r.dir, dir, flag, value, joined)
 		}
+	}
+	for i := before; i < len(r.found); i++ {
+		r.found[i].Dir = dir
+	}
+	r.started(run, dir, foreign, depth+1)
+}
+
+// started reads a command that a program runs, which has been sent to dir. Whether
+// it starts the command there as well differs between programs.
+func (r *reader) started(words []string, dir string, foreign bool, depth int) {
+	defer func(dir string) { r.dir = dir }(r.dir)
+	if dir != r.dir {
+		r.dir = nowhere
+	}
+	if len(words) > 0 {
+		r.command(words, foreign, depth)
 	}
 }
 
@@ -243,12 +353,12 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 			case runs && named: // the program's own argument
 			case create:
 				out = append(out, parseWord(t.eco, creator(arg)))
-			case !runs || !r.installed(arg):
+			case !runs || !installed(dir, arg):
 				out = append(out, parseWord(t.eco, arg))
 			}
 			if name := parseWord(t.eco, arg).Name; runs && !create && name != "" {
 				if _, manager := tools[program(name)]; manager { // npx pnpm@9 add foo
-					r.command(append([]string{name}, args[i+1:]...), foreign, 1)
+					r.started(append([]string{name}, args[i+1:]...), dir, foreign, 1)
 				}
 			}
 			if named = true; runs {
@@ -267,9 +377,7 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 		}
 		foreign = foreign || hasFlag(t.elsewhere, flag)
 		another = another || hasFlag(t.newer, flag)
-		if hasFlag(t.chdir, flag) {
-			dir = in(r.dir, value)
-		}
+		dir = t.follow(r.dir, dir, flag, value, joined)
 		if flag == "--tag" && t.eco == api.EcoNPM {
 			tag = value
 		}
@@ -321,11 +429,11 @@ func creator(raw string) string {
 }
 
 // installed: npx runs what the project has already.
-func (r *reader) installed(name string) bool {
+func installed(dir, name string) bool {
 	if filepath.Base(name) != name {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(r.dir, "node_modules", ".bin", name))
+	_, err := os.Stat(filepath.Join(dir, "node_modules", ".bin", name))
 	return err == nil
 }
 
