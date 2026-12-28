@@ -93,6 +93,7 @@ rules:                     # allow, ask or block; what is not named stays at ask
   new_publisher: ask       # by somebody who published no earlier version
   install_script: ask      # runs a script at install, no earlier version did
   new_dependency: ask      # brings in a package that is itself only days old
+  publisher_burst: ask     # the same account published for several projects at the same time
   off_branch: ask          # an action whose commit is on no branch, unlike earlier versions
   unsigned: ask            # without the registry's signature
   file_added: block        # a file was added after the release

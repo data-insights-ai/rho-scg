@@ -64,7 +64,7 @@ const (
 func defaults() map[string]Action {
 	return map[string]Action{
 		api.NoticeRecent: Ask, api.NoticeNewPublisher: Ask, api.NoticeProvenanceLost: Ask, api.NoticeInstallScript: Ask,
-		api.NoticeNewDependency: Ask, api.NoticeOffBranch: Ask,
+		api.NoticeNewDependency: Ask, api.NoticePublisherBurst: Ask, api.NoticeOffBranch: Ask,
 		api.NoticeUnsigned: Ask, api.NoticeFileAdded: Ask, api.NoticeYanked: Ask, RuleNotFound: Ask, RuleUnknownHistory: Ask,
 		RuleOtherFile: Block,
 	}
