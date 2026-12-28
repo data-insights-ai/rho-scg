@@ -161,6 +161,9 @@ func (a *Answer) judge(p policy.Policy, f policy.Facts, now time.Time) {
 // Compare changes the answer if p, the package as it would be installed, is
 // another file than the one the answer is about.
 func (a *Answer) Compare(rules policy.Policy, p install.Package) {
+	if a.Hash == "" {
+		return // the public registry has none; that is what the answer says already
+	}
 	switch same, comparable := sameFile(p, a.Hash); {
 	case p.Unclear != "":
 		a.Uncheck(p.Unclear)

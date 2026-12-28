@@ -27,7 +27,8 @@ A name proves nothing about the file: a dependency from any address may call its
 `lodash@4.17.21`. With npm and pnpm, SCG therefore has the package manager write its lock
 file in a temporary copy of the project first, and compares the digests in it with
 those the public registry published. It then installs from that lock file, so the
-package manager refuses a file that changed in the meantime. The packages the install brings along are checked
+package manager refuses a file that changed in the meantime. As with every `npm install`
+without a name, the scripts of your own project run (`prepare` for example). The packages the install brings along are checked
 the same way with a key; without one, SCG only names those that do not come from the
 public registry.
 

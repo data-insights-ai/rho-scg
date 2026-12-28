@@ -42,7 +42,8 @@ var planned = map[string]struct {
 	// install does what the lock file says, and refuses files with other digests.
 	install []string
 }{
-	"npm":  {"package-lock.json", []string{"package.json", "package-lock.json", ".npmrc"}, []string{"--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"}, []string{"install"}},
+	"npm": {"package-lock.json", []string{"package.json", "package-lock.json", ".npmrc"}, []string{"--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"}, []string{"install", "--package-lock"}}, // also where .npmrc turns the lock file off
+
 	"pnpm": {"pnpm-lock.yaml", []string{"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"}, []string{"--lockfile-only", "--ignore-scripts"}, []string{"install", "--frozen-lockfile"}},
 }
 
@@ -97,7 +98,7 @@ func (m Manager) Plan(ctx context.Context, dir string, packages []Package) (Plan
 
 // Install installs what was planned: it puts the lock file that was checked into
 // the project, so that the package manager refuses any other file. If it fails the
-// project is as before.
+// two files are as before, unless somebody else changed them meanwhile.
 func (m Manager) Install(ctx context.Context, dir string, plan Plan) error {
 	for name := range plan.after {
 		now, err := os.ReadFile(filepath.Join(dir, name))
@@ -108,30 +109,44 @@ func (m Manager) Install(ctx context.Context, dir string, plan Plan) error {
 			return fmt.Errorf("%s changed while it was checked; nothing was installed", name)
 		}
 	}
-	err := plan.write(dir, plan.after)
+	err := plan.replace(dir, plan.before, plan.after)
 	if err == nil {
-		err = m.Run(ctx, dir, planned[m.Name].install)
+		err = m.Run(ctx, dir, m.PlannedArgs())
 	}
 	if err != nil {
-		return errors.Join(err, plan.write(dir, plan.before))
+		return errors.Join(err, plan.replace(dir, plan.after, plan.before))
 	}
 	return nil
 }
 
-func (p Plan) write(dir string, files map[string][]byte) error {
+// PlannedArgs are the arguments that install what the lock file says.
+func (m Manager) PlannedArgs() []string { return planned[m.Name].install }
+
+// replace turns the files of from into those of to. One that is neither is left
+// alone: somebody wrote it in the meantime. A failure keeps no other file back.
+func (p Plan) replace(dir string, from, to map[string][]byte) error {
+	var failed []error
 	for name := range p.after {
-		data, ok := files[name]
-		if !ok {
-			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
+		path := filepath.Join(dir, name)
+		now, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			failed = append(failed, err)
 			continue
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil { //nolint:gosec // as the package manager writes it
-			return err
+		exists := err == nil
+		had, expected := from[name]
+		want, wanted := to[name]
+		switch {
+		case exists == wanted && bytes.Equal(now, want):
+		case exists != expected || !bytes.Equal(now, had):
+			failed = append(failed, fmt.Errorf("%s was changed by somebody else meanwhile and is left as it is", name))
+		case !wanted:
+			failed = append(failed, os.Remove(path))
+		default:
+			failed = append(failed, os.WriteFile(path, want, 0o644)) //nolint:gosec // as the package manager writes it
 		}
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 // standsAlone: a member of a workspace has its lock file further up, and its

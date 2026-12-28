@@ -222,9 +222,9 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 			case !runs || !r.installed(arg):
 				out = append(out, parseWord(t.eco, arg))
 			}
-			if !named && runs && !create {
-				if _, manager := tools[program(arg)]; manager { // npx pnpm add foo
-					r.command(args[i:], foreign, 1)
+			if name := parseWord(t.eco, arg).Name; runs && !create && name != "" {
+				if _, manager := tools[program(name)]; manager { // npx pnpm@9 add foo
+					r.command(append([]string{name}, args[i+1:]...), foreign, 1)
 				}
 			}
 			if named = true; runs {

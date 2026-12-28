@@ -82,8 +82,11 @@ func runAdd(ctx context.Context, args []string) error {
 		}
 		checked = append(checked, a.Package)
 	}
-	command := manager.Args(checked)
-	report.Printf(os.Stdout, "\n  %s\n\n", report.Dim(manager.Name+" "+strings.Join(command, " ")))
+	command, note := manager.Args(checked), ""
+	if plan != nil {
+		command, note = manager.PlannedArgs(), "   (from the lock file that was checked)"
+	}
+	report.Printf(os.Stdout, "\n  %s\n\n", report.Dim(manager.Name+" "+strings.Join(command, " ")+note))
 	if plan != nil {
 		err = manager.Install(ctx, ".", *plan)
 	} else {

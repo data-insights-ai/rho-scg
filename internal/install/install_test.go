@@ -158,6 +158,9 @@ func TestCommands(t *testing.T) {
 		"py -m pip install flask":                             "flask@",
 		"sudo --user x npm i foo":                             "foo@",
 		"npx pnpm add foo":                                    "foo@ pnpm@",
+		"npx -y pnpm@9 add foo":                               "foo@ ?pnpm@9",
+		"npx -p pnpm pnpm add foo":                            "foo@ pnpm@",
+		"uvx --from poetry poetry add foo":                    "foo@ poetry@",
 		"pdm add -dG test flask":                              "flask@",
 		"PNPM_CONFIG_REGISTRY=https://x pnpm add foo":         "?foo",
 		"BUN_CONFIG_REGISTRY=https://x bun add foo":           "?foo",
@@ -297,6 +300,15 @@ func TestPlan(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "package-lock.json")); err == nil {
 		t.Error("a failed install left its lock file behind")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.replace(dir, plan.after, plan.before); err == nil {
+		t.Error("an edit made during the install was not mentioned")
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "package.json")); string(got) != "edited" {
+		t.Errorf("an edit made during the install is lost: %s", got)
 	}
 	member := filepath.Join(dir, "member")
 	if err := os.Mkdir(member, 0o755); err != nil {

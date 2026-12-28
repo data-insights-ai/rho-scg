@@ -28,7 +28,7 @@ var version = "dev"
 
 func main() {
 	config.Version = version
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 
 	if len(os.Args) < 2 {
