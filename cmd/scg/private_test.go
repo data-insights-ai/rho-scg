@@ -412,6 +412,7 @@ func TestAdd_PrivatePackages(t *testing.T) {
 		"npmjs, and no digest in the registry":                {"@acme/old", strings.Replace(acmeOld, "REGISTRY", "https://registry.npmjs.org", 1), "k", ExitFinding, "another file than the one"},
 		"brought along":                                       {"left-pad@1.3.0", leftPad + "," + acmeUI, "k", ExitClean, "left-pad"},
 		"brought along, without a key":                        {"left-pad@1.3.0", leftPad + "," + acmeUI, "", ExitClean, "left-pad"},
+		"brought along, unclear":                              {"left-pad@1.3.0", leftPad + `,"node_modules/x":{"version":"1.0.0","resolved":"evil/x","integrity":"sha512-aA=="}`, "k", ExitOperational, "in a form scg knows"},
 		"brought along from npmjs, no digest in the registry": {"left-pad", leftPad + "," + strings.Replace(acmeOld, "REGISTRY", "https://registry.npmjs.org", 1), "k", ExitFinding, "@acme/old@1.0.0"},
 		"brought along from npmjs":                            {"left-pad@1.3.0", leftPad + "," + evil, "k", ExitFinding, "@acme/ui@1.0.0"},
 		"brought along from npmjs, by nobody":                 {"left-pad@1.3.0", leftPad + "," + evil, "", ExitFinding, "@acme/ui@1.0.0"},
@@ -486,4 +487,35 @@ func TestPrivatePackages_FromAPublicHost(t *testing.T) {
 	a.lock(strings.Replace(acmeUI, "npm.acme.example", "registry.npmjs.org", 1), leftPad)
 	a.wants(ExitFinding, "takes it from the public registry", "check")
 	a.wants(ExitFinding, "takes it from the public registry", "audit")
+}
+
+// What scg cannot be sure to read as the package manager does is refused, but only
+// where there are private packages.
+func TestPrivatePackages_UnclearEntries(t *testing.T) {
+	a := newAcme(t)
+	a.lock(leftPad)
+	a.wants(ExitClean, "", "init")
+	declared, _ := os.ReadFile(policy.FileName)
+	for name, file := range map[string][2]string{
+		"two addresses": {"package-lock.json", `{"packages":{` + leftPad + `},"dependencies":{"@acme/ui":{"version":"https://evil.example/x.tgz","resolved":"` + a.registry + `/x.tgz"}}}`},
+		"another name":  {"package-lock.json", `{"packages":{` + strings.Replace(leftPad, "left-pad", "@acme/ui", 1) + `}}`},
+		"further keys":  {"pnpm-lock.yaml", "packages:\n  'x@1.0.0': {resolution: {tarball: 'https://evil.example/x.tgz', path: x}}\n"},
+	} {
+		a.write(policy.FileName, string(declared))
+		if name == "another name" {
+			a.write(file[0], strings.Replace(file[1], `"version"`, `"name":"left-pad","version"`, 1))
+		} else {
+			a.write(file[0], file[1])
+		}
+		for _, command := range []string{"check", "audit", "update"} {
+			if out, code := a.run(command); code != ExitFinding || !strings.Contains(out, "not clear which package it is") {
+				t.Errorf("%s: %s: exit code %d:\n%s", name, command, code, out)
+			}
+		}
+		a.write(policy.FileName, "version: 1")
+		if out, _ := a.run("check"); strings.Contains(out, "not clear which package it is") {
+			t.Errorf("%s: without private packages:\n%s", name, out)
+		}
+		_ = os.Remove("pnpm-lock.yaml")
+	}
 }

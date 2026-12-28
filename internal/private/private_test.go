@@ -243,22 +243,27 @@ func TestRemember_NobodyIsAskedAboutAMovedPackage(t *testing.T) {
 // A public package from an odd address is no private one from the public registry.
 func TestForeign(t *testing.T) {
 	r := repository(t, "https://npm.acme.example/", "")
-	npm := func(raw, host string) parser.UnsupportedRef {
-		return parser.UnsupportedRef{Ecosystem: "npm", Raw: raw, Host: host}
+	npm := func(name, host string) parser.UnsupportedRef {
+		return parser.UnsupportedRef{Ecosystem: "npm", Name: name, Host: host}
 	}
 	r.Exclude([]*parser.WorkflowFile{{Unsupported: []parser.UnsupportedRef{
-		npm("left-pad@http://registry.npmjs.org/x.tgz", "registry.npmjs.org"),
-		npm("@other/ui@http://registry.npmjs.org/x.tgz", "registry.npmjs.org"),
-		npm("@acme/ui@http://npm.acme.example/x.tgz", "npm.acme.example"),
-	}}})
+		npm("left-pad", "registry.npmjs.org"),
+		npm("@other/ui", "registry.npmjs.org"),
+		npm("@acme/ui", "npm.acme.example"),
+	}}, {Unclear: []parser.UnclearEntry{{Raw: "x", Name: "string-width", Installed: "string-width-cjs"}}}})
 	if err := r.Foreign(); err != nil {
 		t.Error(err)
 	}
 	r.Exclude([]*parser.WorkflowFile{{Unsupported: []parser.UnsupportedRef{
-		npm("@acme/ui@http://registry.npmjs.org:80/x.tgz", "registry.npmjs.org:80"),
-		npm("/@acme/b@1.0.0 http://registry.yarnpkg.com/x.tgz", "registry.yarnpkg.com"),
+		npm("@acme/ui", "registry.npmjs.org:80"),
+		npm("@acme/b", "registry.yarnpkg.com"),
 	}}})
 	if err := r.Foreign(); err == nil || !strings.Contains(err.Error(), "@acme/ui") || !strings.Contains(err.Error(), "@acme/b") {
 		t.Error(err)
+	}
+	for _, e := range []parser.UnclearEntry{{Raw: "x"}, {Raw: "x", Name: "left-pad", Installed: "@acme/ui"}, {Raw: "x", Name: "@acme/ui", Installed: "ui"}} {
+		if !r.Refuses(e) || New(policy.Policy{}, t.TempDir()).Refuses(e) {
+			t.Errorf("%+v", e)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/data-insights-ai/rho-scg/api"
+	"github.com/data-insights-ai/rho-scg/parser"
 )
 
 // Package is one thing to be installed.
@@ -29,6 +30,9 @@ type Package struct {
 	Dir string
 	// Public: the lock file names a host of the public npm registry for it.
 	Public bool
+	// Entry is set for an entry of a lock file that is unclear. It is Unclear only where
+	// there are private packages it matters to.
+	Entry parser.UnclearEntry
 }
 
 // Reference is how the platform names it. Its version must be exact.

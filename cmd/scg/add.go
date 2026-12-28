@@ -220,6 +220,9 @@ func compareWithPlan(ctx context.Context, client *platform.Client, advisor advis
 	if err != nil {
 		return "", nil, nil, fault.Operationalf("prepare the install: %w", err)
 	}
+	plan.Brought = slices.DeleteFunc(plan.Brought, func(p install.Package) bool {
+		return p.Entry.Raw != "" && !advisor.Private.Refuses(p.Entry)
+	})
 	for n, i := range at {
 		named[i].Compare(advisor.Policies, plan.Named[n])
 	}
