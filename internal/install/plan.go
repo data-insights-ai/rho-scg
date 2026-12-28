@@ -174,6 +174,8 @@ var (
 	public  = regexp.MustCompile(`(?i)^https?://(registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org)(/|$)`)
 )
 
+var comment = regexp.MustCompile(`\s[#;].*$`)
+
 // onlyPublic: it names addresses, and all of them are public registries.
 func onlyPublic(value string) bool {
 	found := address.FindAllString(value, -1)
@@ -210,10 +212,10 @@ func Elsewhere(dir string, packages []Package) string {
 				continue
 			}
 			lines := setting.FindAllString(string(data), -1)
-			// A value may go on over the next lines, in every format but that of npm.
-			// So where a registry is set, no other address may stand in the file at
-			// all; pyproject.toml has a good many others.
-			if len(lines) > 0 && name != ".npmrc" && name != "rc" && (name == "pyproject.toml" || !onlyPublic(string(data))) {
+			// Each setting has to name a public registry on its own line. A value may
+			// go on over the next lines, in every format but that of npm, so there no
+			// other address may stand in the file at all.
+			if len(lines) > 0 && name != ".npmrc" && name != "rc" && !onlyPublic(string(data)) {
 				return filepath.Join(d, name)
 			}
 			for _, line := range lines {
@@ -221,7 +223,7 @@ func Elsewhere(dir string, packages []Package) string {
 				if scoped && strings.HasPrefix(scope, "@") && !slices.ContainsFunc(packages, func(p Package) bool { return strings.HasPrefix(p.Name, scope+"/") }) {
 					continue
 				}
-				if (name == ".npmrc" || name == "rc") && !onlyPublic(line) {
+				if !onlyPublic(comment.ReplaceAllString(line, "")) {
 					return filepath.Join(d, name)
 				}
 			}
