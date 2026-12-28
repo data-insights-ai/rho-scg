@@ -1,0 +1,96 @@
+# Packages from a private registry
+
+SCG asks its platform about packages, and the platform knows the public registries
+only. A company's own package is unknown there, or worse: somebody else has published
+one of the same name (dependency confusion). Declare your own packages in `.scg.yaml` at
+the root of the repository:
+
+```yaml
+version: 1
+private:
+  - package: npm:@acme/*                  # a scope
+    registry: https://npm.pkg.github.com/
+  - package: npm:acme-*                   # all names that begin so
+    registry: https://npm.acme.example/repository/npm/
+  - package: pypi:acme-*
+  - package: docker:registry.acme.example/*
+```
+
+The first entry that matches a name counts. What is declared here has two effects:
+
+- **The platform is not asked about it, in no command.** Neither names nor credentials
+  leave your machine, except to the registry you declared.
+- **npm:** `scg init`, `scg update`, `scg check`, `scg audit` and `scg add` read the digest
+  at the declared registry and compare it like that of a public package.
+  **PyPI and Docker:** SCG does not read private registries of these yet. The packages are
+  listed as not covered, and are never counted as verified.
+
+GitHub Actions cannot be declared.
+
+## What is a finding
+
+| What happened | What SCG says |
+|---|---|
+| The lock file demands another file than your registry has, for example one from npmjs under the same name | exit code 1, in `check`, `audit`, `init` and `update`; `scg add` refuses it (rule `other_file`) |
+| The lock file has a version that your registry does not have | exit code 1: `check` reports it as not in the baseline, `update` does not record it, `scg add` asks (rule `not_found`) |
+| Your registry has another file under a recorded version | exit code 1, like every drift |
+| `.scg.yaml` names another registry than the one the package was recorded from | exit code 1; nobody is asked before `scg update` |
+| Your registry does not answer or refuses you | exit code 2, not verified |
+
+The rules about how a version was published (`recent`, `new_publisher` and so on) do not
+apply: nobody knows this of private packages.
+
+`scg add` compares files with npm and pnpm. With other package managers it cannot know
+where the file would come from, and asks. So do `scg hook` and `scg mcp`, for every private
+package and without contacting your registry.
+
+SCG takes the word of the declared registry. One that also passes on packages of npmjs
+answers for these too; SCG notices only if the answer still points to npmjs. Reserve
+your scope or names in such a registry.
+
+A registry that states no `sha512` (GitLab states a SHA-1 only) gives SCG nothing to
+compare with: these packages are listed as not covered.
+
+## Credentials
+
+SCG uses those npm has, and only from your own configuration: the file `~/.npmrc`, the
+one that `NPM_CONFIG_USERCONFIG` names (`actions/setup-node` sets it), or variables such as
+`npm_config_//npm.acme.example/:_authToken`. It reads `_authToken`, `_auth`, and `username`
+with `_password`, and puts in `${VARIABLES}`.
+
+The declared address comes from a file that everybody who opens a pull request can
+change. Therefore:
+
+- Credentials are sent only if your configuration has them for **exactly** the declared
+  host and path. npm also uses those of `//gitlab.example/` for an address below it; SCG
+  does not. If they are missing, the message says for which address.
+- An `.npmrc` inside the repository is never read, not even by a link from your home
+  directory.
+- The address must begin with `https://`. Redirects are not followed.
+- A host at a private address, on this machine or in the internal network is contacted
+  only if your configuration names it (credentials, `registry=` or `@scope:registry=`).
+  Other hosts are contacted directly, without a proxy.
+- The policy of an organization cannot declare private packages; one that does is refused.
+
+Not supported: client certificates, a `tokenHelper` of pnpm, the credentials of yarn and bun, and
+credential helpers of Docker. SCG starts no program to get a password.
+
+## The record
+
+The platform signs `scg.lock` and therefore sees what is in it. Private packages are
+recorded in `scg.private.lock` beside it; `scg.lock` contains only the SHA-256 digest of
+its content, which includes a random value, so that names cannot be guessed from the digest.
+The signature thus covers both. **Commit both files.** `scg watch` uploads `scg.lock` only:
+private packages are not watched.
+
+What the platform still sees when it signs: the paths of the files, the names of
+jobs, steps and secrets, the name of the repository, and every package that is not
+declared private. Do not put a confidential name into these. It does not store what
+it signs.
+
+After you declare packages that `scg.lock` already contains, run `scg update`. Until then
+`scg check` fails and `scg watch` refuses to upload the file. Older versions of `scg`
+refuse a `.scg.yaml` with `private`.
+
+Protect `.scg.yaml`, `scg.lock` and `scg.private.lock` with a code owner: who changes all
+three together changes what is compared with what.

@@ -7,9 +7,11 @@ import (
 
 	"github.com/data-insights-ai/rho-scg/api"
 	"github.com/data-insights-ai/rho-scg/internal/baseline"
+	"github.com/data-insights-ai/rho-scg/internal/fault"
+	"github.com/data-insights-ai/rho-scg/internal/private"
 	"github.com/data-insights-ai/rho-scg/internal/project"
 	"github.com/data-insights-ai/rho-scg/internal/report"
-	"github.com/data-insights-ai/rho-scg/manifest"
+	"github.com/data-insights-ai/rho-scg/policy"
 	"github.com/data-insights-ai/rho-scg/resolver"
 )
 
@@ -21,14 +23,21 @@ func doInit(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, 
 	if err != nil {
 		return err
 	}
-	lf, resolved, err := baseline.Create(ctx, logger, root, workflows, resolvers, signer)
+	rules, err := policy.Find(root)
+	if err != nil {
+		return fault.Operationalf("read policy: %w", err)
+	}
+	b, err := baseline.Create(ctx, logger, root, lockfilePath, workflows, private.New(rules, root), resolvers, signer)
 	if err != nil {
 		return err
 	}
-	if err := manifest.WriteLockfile(lockfilePath, lf); err != nil {
+	if err := b.Write(lockfilePath); err != nil {
 		return err
 	}
 
-	report.Recorded(os.Stdout, workflows, resolved, lockfilePath)
+	report.Recorded(os.Stdout, workflows, b.Resolved, lockfilePath)
+	if b.Private() {
+		report.Printf(os.Stdout, "  Private packages are recorded in %s; their names were not sent to the platform. Commit both files.\n\n", baseline.PrivateFile(lockfilePath))
+	}
 	return nil
 }

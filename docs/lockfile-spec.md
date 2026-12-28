@@ -93,6 +93,14 @@ The `scg.lock` file records the immutable content digests of all CI/CD dependenc
 | `declaration` | string | Yes | The dependency as the file states it |
 | `reason` | string | Yes | Why there is nothing to compare |
 
+### Private Packages
+
+If the repository declares private packages, the last pipeline has the type `private`, the
+path `scg.private.lock` and one not-covered entry, whose declaration is `sha256:` and the
+digest of that file's content as compact JSON. The file has `version` (1), a random `nonce`, and
+`pipelines` as above; the `source` of its tools is `private:` and the address of the
+registry. `scg check` fails if the file is missing or has another digest.
+
 ### Step Entry
 
 | Field | Type | Required | Description |

@@ -14,6 +14,7 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/drift"
 	"github.com/data-insights-ai/rho-scg/internal/fault"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
+	"github.com/data-insights-ai/rho-scg/internal/private"
 	"github.com/data-insights-ai/rho-scg/internal/project"
 	"github.com/data-insights-ai/rho-scg/internal/report"
 	"github.com/data-insights-ai/rho-scg/internal/selection"
@@ -56,13 +57,20 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 		return out, err
 	}
 
+	root := project.Root(projectRoot, workflowDir)
+	rules, err := policy.Find(root)
+	if err != nil {
+		return out, fault.Operationalf("read policy: %w", err)
+	}
+	registries := private.New(rules, root)
+	registries.Remember(lf)
+
 	// 2. Compare what the project declares now with what was reviewed.
 	//
 	// Drift iterates the baseline, so a dependency added after the baseline
 	// was written never reaches it. This comparison is the one that notices.
 	// A file that cannot be read is reported last: a drift found in the rest
 	// is worth more, but without either the check is incomplete.
-	root := project.Root(projectRoot, workflowDir)
 	declared, unread := project.Read(root, workflowDir)
 	switch {
 	case unread != nil:
@@ -71,6 +79,7 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 		if len(declared) == 0 {
 			report.Warning(os.Stdout, "no project files found from here; pass -root if the project lies elsewhere")
 		}
+		registries.Exclude(declared)
 		out.Selection = selection.Compare(declared, lf)
 		for _, wf := range declared {
 			out.NotCovered = append(out.NotCovered, wf.Unsupported...)
@@ -80,13 +89,10 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 			report.Warning(os.Stdout, "%s was written by an older scg and does not say what it leaves out; run 'scg update'", lockfilePath)
 		}
 	}
+	out.Selection = registries.Changes(out.Selection)
 
 	// 3. Detect drift (continues on per-tool errors).
-	rules, err := policy.Find(root)
-	if err != nil {
-		return out, fault.Operationalf("read policy: %w", err)
-	}
-	resolvers := buildResolvers()
+	resolvers := registries.Wrap(buildResolvers())
 	results, warnings, notices := drift.Detect(ctx, lf, resolvers, logger)
 	if rules.Path != "" {
 		out.Refused, notices = applyPolicy(rules, lf, resolvers)
@@ -160,7 +166,9 @@ func applyPolicy(p policy.Policy, lf *manifest.Lockfile, resolvers map[api.Ecosy
 		for _, step := range pipeline.Steps {
 			for _, tool := range step.Tools {
 				id := [2]string{tool.Ecosystem, tool.Reference}
-				r, ok := resolvers[api.Ecosystem(tool.Ecosystem)].(*platform.Resolver)
+				r, ok := resolvers[api.Ecosystem(tool.Ecosystem)].(interface {
+					Answered(reference string) *resolver.Resolution
+				})
 				if !ok || seen[id] {
 					continue
 				}

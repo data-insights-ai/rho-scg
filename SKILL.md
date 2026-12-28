@@ -119,9 +119,11 @@ An agent or automation should invoke SCG when:
 | `SCG_API_KEY` | Recommended | Raises the request budget from 15 dependencies an hour (anonymous) to your plan's limit |
 | `SCG_PLATFORM_URL` | Optional | Platform endpoint; defaults to `https://scg.data-insights.ai` |
 
-`GITHUB_TOKEN` is **not** used and not needed. The CLI never calls GitHub,
-Docker Hub, npm or PyPI — all resolution goes through the SCG platform, which
-holds the registry credentials server-side.
+`GITHUB_TOKEN` is **not** used and not needed. For public
+packages the CLI never calls GitHub, Docker Hub, npm or PyPI: the SCG platform
+resolves them. npm packages that `.scg.yaml` declares `private` are read at the
+declared registry with the credentials of the user's own npm configuration; commit
+`scg.private.lock` together with `scg.lock` (docs/private-registries.md).
 
 ### Exit codes
 

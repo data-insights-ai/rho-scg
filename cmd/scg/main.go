@@ -3,8 +3,8 @@
 // SCG prevents supply chain attacks by enforcing dependency integrity
 // and secret least-privilege across CI/CD pipelines.
 //
-// All resolution goes through the SCG Platform (scg.data-insights.ai).
-// No GitHub token, Docker Hub account, or registry credentials needed.
+// Public packages are resolved by the SCG Platform (scg.data-insights.ai).
+// Only packages the repository declares private are read at their own registry.
 package main
 
 import (

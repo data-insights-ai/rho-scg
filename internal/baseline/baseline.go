@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/data-insights-ai/rho-scg/api"
 	"github.com/data-insights-ai/rho-scg/internal/fault"
 	"github.com/data-insights-ai/rho-scg/internal/lookup"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
+	"github.com/data-insights-ai/rho-scg/internal/private"
 	"github.com/data-insights-ai/rho-scg/internal/repo"
 	"github.com/data-insights-ai/rho-scg/internal/selection"
 	"github.com/data-insights-ai/rho-scg/manifest"
@@ -21,18 +23,30 @@ import (
 	"github.com/data-insights-ai/rho-scg/resolver"
 )
 
-// Create resolves what the project declares and has the platform sign
-// the result.
+// Baseline is a signed lockfile with what stands beside it.
+type Baseline struct {
+	Lockfile *manifest.Lockfile
+	Resolved map[lookup.Ref]*resolver.Resolution
+	private  *privateRecord
+}
+
+// Private reports whether there are private packages, recorded in PrivateFile.
+func (b *Baseline) Private() bool { return b.private != nil }
+
+// Create resolves what the project declares and has the platform sign the result,
+// which it writes for path.
 func Create(
-	ctx context.Context, logger *slog.Logger, root string, workflows []*parser.WorkflowFile, resolvers map[api.Ecosystem]resolver.Resolver, signer Signer,
-) (*manifest.Lockfile, map[lookup.Ref]*resolver.Resolution, error) {
+	ctx context.Context, logger *slog.Logger, root, path string, workflows []*parser.WorkflowFile, registries *private.Registries, resolvers map[api.Ecosystem]resolver.Resolver, signer Signer,
+) (*Baseline, error) {
+	registries.Exclude(workflows)
+	resolvers = registries.Wrap(resolvers)
 	uniqueTools := Tools(workflows)
 	logger.Info("found dependencies", "tools", len(uniqueTools))
 
 	// An empty lockfile looks protective and protects nothing, so a project
 	// with no supported input is told so instead of being handed one.
 	if len(uniqueTools) == 0 {
-		return nil, nil, fmt.Errorf("no supported dependencies found in %q\n"+
+		return nil, fmt.Errorf("no supported dependencies found in %q\n"+
 			"scg reads .github/workflows/*.yml, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, "+
 			"poetry.lock, uv.lock, Pipfile.lock, requirements*.txt, Dockerfile and Containerfile. "+
 			"Run from your project root, or pass "+
@@ -47,22 +61,26 @@ func Create(
 			}
 		}
 	}
-	resolved, private, err := resolveTools(ctx, logger, uniqueTools, elsewhere, resolvers)
+	resolved, uncovered, err := resolveTools(ctx, logger, uniqueTools, elsewhere, resolvers)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	selection.MoveUnprovable(workflows, func(tool parser.ToolRef, _ string) (string, bool) {
+	selection.MoveUnprovable(workflows, func(tool parser.ToolRef, _ string) (hash, reason string) {
 		u := lookup.Ref{Ecosystem: tool.Ecosystem, Reference: tool.Reference}
-		if private[u] {
-			return "", true
+		if reason := uncovered[u]; reason != "" {
+			return "", reason
 		}
-		return resolved[u].Hash, false
+		return resolved[u].Hash, ""
 	})
 
 	for _, wf := range workflows {
 		for _, t := range wf.Tools {
 			if res := resolved[lookup.Ref{Ecosystem: t.Ecosystem, Reference: t.Reference}]; res != nil && selection.OtherArtifact(t.Integrity, res.Hash) {
-				return nil, nil, fmt.Errorf("%s demands another file for %s than the one npm published (%s instead of %s); no baseline is recorded from it", wf.Path, t.Reference, t.Integrity, res.Hash)
+				published := "npm published"
+				if registry, ok := strings.CutPrefix(res.Source, selection.PrivateSource); ok {
+					published = registry + " has: a public package of the same name may have taken its place"
+				}
+				return nil, fmt.Errorf("%s demands another file for %s than the one %s (%s instead of %s); no baseline is recorded from it", wf.Path, t.Reference, published, t.Integrity, res.Hash)
 			}
 		}
 	}
@@ -75,16 +93,20 @@ func Create(
 			lf.Pipelines[i].Repo = name
 		}
 	}
+	hidden, err := split(lf, registries, PrivateFile(path))
+	if err != nil {
+		return nil, err
+	}
 
 	// There is deliberately no fallback to a local key: a lockfile nobody can
 	// verify is worse than an unsigned one, because it claims a property it
 	// does not have. If signing fails, init fails.
 	if err := signer.SignLockfile(ctx, lf); err != nil {
-		return nil, nil, fault.Operationalf("cannot sign lockfile: %w\n"+
+		return nil, fault.Operationalf("cannot sign lockfile: %w\n"+
 			"scg init will not write an unsigned lockfile. Check connectivity to "+
 			"the SCG platform, or set SCG_API_KEY if you are rate limited", err)
 	}
-	return lf, resolved, nil
+	return &Baseline{Lockfile: lf, Resolved: resolved, private: hidden}, nil
 }
 
 // Tools lists each dependency once. Ecosystem and reference together
@@ -106,18 +128,20 @@ func Tools(workflows []*parser.WorkflowFile) []lookup.Ref {
 
 // resolveTools resolves every dependency via the platform, or says of all of
 // them that failed why. A digest the platform has not confirmed lately is no
-// baseline: check would refuse to compare with it. One from elsewhere that the
-// platform does not know is private, which is no failure.
+// baseline: check would refuse to compare with it. One without a published file to
+// compare with is no failure: uncovered says why.
 func resolveTools(
 	ctx context.Context, logger *slog.Logger, tools []lookup.Ref, elsewhere map[lookup.Ref]bool, resolvers map[api.Ecosystem]resolver.Resolver,
-) (resolved map[lookup.Ref]*resolver.Resolution, private map[lookup.Ref]bool, err error) {
-	resolved, private = make(map[lookup.Ref]*resolver.Resolution, len(tools)), map[lookup.Ref]bool{}
+) (resolved map[lookup.Ref]*resolver.Resolution, uncovered map[lookup.Ref]string, err error) {
+	resolved, uncovered = make(map[lookup.Ref]*resolver.Resolution, len(tools)), map[lookup.Ref]string{}
 	results := lookup.Resolve(ctx, tools, resolvers, logger)
 	var errs []error
 	for _, u := range tools {
 		switch got := results[u]; {
 		case elsewhere[u] && errors.Is(got.Err, platform.ErrNotFound):
-			private[u] = true
+			uncovered[u] = "npm does not have this version, so there is no published file to compare with"
+		case errors.Is(got.Err, private.ErrNoDigest):
+			uncovered[u] = "its private registry states no sha512, so there is nothing to compare with"
 		case got.Err != nil:
 			errs = append(errs, fmt.Errorf("resolve %s: %w", u.Reference, got.Err))
 		case got.Stale:
@@ -126,7 +150,7 @@ func resolveTools(
 			resolved[u] = got.Resolution
 		}
 	}
-	return resolved, private, errors.Join(errs...)
+	return resolved, uncovered, errors.Join(errs...)
 }
 
 // buildLockfile constructs a Lockfile from parsed workflows and resolved digests.

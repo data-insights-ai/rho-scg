@@ -2,6 +2,7 @@
 package advise
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,8 +14,10 @@ import (
 	"github.com/data-insights-ai/rho-scg/api"
 	"github.com/data-insights-ai/rho-scg/internal/install"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
+	"github.com/data-insights-ai/rho-scg/internal/private"
 	"github.com/data-insights-ai/rho-scg/parser"
 	"github.com/data-insights-ai/rho-scg/policy"
+	"github.com/data-insights-ai/rho-scg/resolver"
 )
 
 // Platform is what is asked.
@@ -41,6 +44,9 @@ type Answer struct {
 type Advisor struct {
 	Platform Platform
 	Policy   policy.Policy
+	// Private reads the packages the policy declares private. Without it they are
+	// unchecked.
+	Private *private.Registries
 	// Again is how long to wait before asking once more about versions whose
 	// history the platform is still reading.
 	Again time.Duration
@@ -55,6 +61,10 @@ func (a Advisor) Advise(ctx context.Context, packages []install.Package) []Answe
 		out[i] = Answer{Package: p, Ecosystem: string(p.Ecosystem), Reference: p.Raw}
 		if p.Unclear != "" {
 			out[i].Uncheck(p.Unclear)
+			continue
+		}
+		if _, own := a.Policy.PrivateRegistry(string(p.Ecosystem), p.Name); own {
+			out[i] = a.advisePrivate(ctx, p)
 			continue
 		}
 		if !p.Exact() {
@@ -89,6 +99,61 @@ func (a Advisor) Advise(ctx context.Context, packages []install.Package) []Answe
 		}
 	}
 	return out
+}
+
+// advisePrivate answers from the private registry. That it has the package does not
+// say that the install takes it from there: only the digest in p, or a later
+// Compare, does.
+func (a Advisor) advisePrivate(ctx context.Context, p install.Package) Answer {
+	out := Answer{Package: p, Ecosystem: string(p.Ecosystem), Reference: p.Raw}
+	registry, _ := a.Policy.PrivateRegistry(out.Ecosystem, p.Name)
+	switch {
+	case registry == "":
+		out.Uncheck(private.NotRead)
+		return out
+	case a.Private == nil:
+		out.Uncheck("declared private in " + policy.FileName + "; only scg add can say whether the install would take it from " + registry)
+		return out
+	}
+	var res *resolver.Resolution
+	var err error
+	if !p.Exact() {
+		p.Version, err = a.Private.Newest(ctx, p.Name, cmp.Or(p.Version, "latest"))
+		if err == nil && !p.Exact() {
+			out.Uncheck(fmt.Sprintf("the newest version is called %q, which is no version", p.Version))
+			return out
+		}
+	}
+	if err == nil {
+		out.Package, out.Reference = p, p.Reference()
+		res, err = a.Private.Resolve(ctx, out.Ecosystem, out.Reference)
+	}
+	switch {
+	case errors.Is(err, private.ErrNotFound):
+		out.judge(a.Policy, policy.Facts{Ecosystem: out.Ecosystem, Reference: out.Reference, Registry: registry, NotFound: true}, time.Now())
+		out.Reasons[0].Detail = err.Error()
+		out.Action = policy.Worse(out.Action, policy.Ask) // whatever is allowed of public packages
+		return out
+	case err != nil:
+		out.Uncheck(err.Error())
+		return out
+	}
+	out.Hash = res.Hash
+	out.comparePrivate(a.Policy, registry, p)
+	return out
+}
+
+// comparePrivate judges the file p would install by what the private registry has.
+func (a *Answer) comparePrivate(rules policy.Policy, registry string, p install.Package) {
+	if a.Hash == "" {
+		return // the answer says why already
+	}
+	same, comparable := sameFile(p, a.Hash)
+	if p.Unclear != "" || !comparable {
+		a.Uncheck("which file would be installed is not known, so it may be a public package of the same name")
+		return
+	}
+	a.judge(rules, policy.Facts{Ecosystem: a.Ecosystem, Reference: a.Reference, Registry: registry, OtherFile: !same}, time.Now())
 }
 
 // resolve fills in the answers at indexes and returns those whose history the
@@ -164,6 +229,10 @@ func (a *Answer) judge(p policy.Policy, f policy.Facts, now time.Time) {
 // Compare changes the answer if p, the package as it would be installed, is
 // another file than the one the answer is about.
 func (a *Answer) Compare(rules policy.Policy, p install.Package) {
+	if registry, own := rules.PrivateRegistry(a.Ecosystem, a.Package.Name); own {
+		a.comparePrivate(rules, registry, p)
+		return
+	}
 	if slices.ContainsFunc(a.Reasons, func(r policy.Reason) bool { return r.Rule == policy.RuleNotFound }) {
 		return // the public registry has no file to compare with, as the answer says already
 	}

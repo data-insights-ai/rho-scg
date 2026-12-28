@@ -15,11 +15,21 @@ SCG defends against supply chain attacks targeting CI/CD pipelines. The primary 
 
 ### T3: Dependency Confusion / Typosquatting
 **Attack:** Attacker publishes a package with a name similar to a legitimate internal dependency.
-**Defense:** `scg check` validates the exact digest of every dependency. A different package = different digest = drift detected.
+**Defense:** `scg check` validates the exact digest of every dependency. A different package = different digest = drift detected. Names the repository declares private (`private` in `.scg.yaml`) are compared with the declared registry only: a public package under such a name is refused by `scg add` and is a finding in `scg check`.
 
 ### T4: Compromised Registry
 **Attack:** A package registry is compromised and serves altered binaries for existing versions.
 **Defense:** `scg check` compares content digests, not version numbers. Altered binaries have different hashes.
+
+### T5: Credentials for a Private Registry
+**Attack:** A pull request changes the registry in `.scg.yaml`, so that a developer's or a CI job's credentials are sent to the attacker, or the CLI contacts a service in the internal network.
+**Defense:** The CLI is the only part that holds these credentials; the platform never gets them, nor the names of private packages. The CLI:
+- sends credentials only if the user's own npm configuration, outside of the repository, has them for exactly the declared host and path
+- uses https only, follows no redirect, and starts no credential helper
+- connects to an address that is not public only if the user's configuration names the host; the address is checked after the name was looked up
+- asks nobody about a recorded package whose declared registry changed, until `scg update` records it anew
+- refuses such declarations in the policy of an organization
+- treats the answers as untrusted: 16 MB and 30 seconds each, 2,000 packages in a run, names checked before they become part of an address
 
 ## Trust Boundaries
 
@@ -35,6 +45,7 @@ CI environment variables           Platform signature (pinned key)
 ### What SCG Trusts
 - The `scg.lock` file (after signature verification)
 - The SCG Platform API
+- For packages declared private, the declared registry: what it answers is the published file
 - The initial resolution performed during `scg init` (human-reviewed before commit)
 
 ### What SCG Does NOT Trust
@@ -49,6 +60,7 @@ CI environment variables           Platform signature (pinned key)
 - The platform signs every lockfile with its persistent ed25519 key (`POST /v1/sign`); the CLI holds no signing key
 - The CLI verifies against the platform public key compiled into the binary, in constant time; the key inside the lockfile is informational
 - The signature covers the entire lockfile content (excluding the signature field itself)
+- Private packages are in `scg.private.lock`, of which the signed `scg.lock` states the digest; the platform sees no names of them, see [private-registries.md](private-registries.md)
 - An unsigned lockfile, or one signed by any other key, is an error; there is no bypass flag
 
 ## Input Validation

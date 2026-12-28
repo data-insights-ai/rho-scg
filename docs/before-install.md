@@ -98,7 +98,7 @@ rules:                     # allow, ask or block; what is not named stays at ask
   unsigned: ask            # without the registry's signature
   file_added: block        # a file was added after the release
   yanked: block            # withdrawn by its maintainers
-  not_found: block         # the public registry does not have it
+  not_found: block         # its registry does not have it
   other_file: block        # the install would take another file than the published one
   unknown_history: ask     # how it was published is not known
 exceptions:
@@ -107,6 +107,9 @@ exceptions:
     reason: read by Dana, builds a native module
     until: 2027-03-31             # the last day; leave it out for no end
 ```
+
+Packages from your own registry are declared in the same file, under `private`:
+[private-registries.md](private-registries.md).
 
 An exception names `npm`, `pypi`, `github_action` or `docker` and an exact version or
 none; ranges are refused. The file is looked for from the current directory up to the

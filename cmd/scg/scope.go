@@ -7,9 +7,11 @@ import (
 	"os"
 
 	"github.com/data-insights-ai/rho-scg/internal/fault"
+	"github.com/data-insights-ai/rho-scg/internal/private"
 	"github.com/data-insights-ai/rho-scg/internal/project"
 	"github.com/data-insights-ai/rho-scg/internal/report"
 	"github.com/data-insights-ai/rho-scg/internal/scope"
+	"github.com/data-insights-ai/rho-scg/policy"
 )
 
 // doScope audits a step's secret access against its tool's security profile.
@@ -41,7 +43,13 @@ func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, jobN
 	}
 
 	// 2. Fetch security profile from the platform.
+	root := project.Root("", workflowDir)
+	rules, err := policy.Find(root)
+	if err != nil {
+		return out, fault.Operationalf("read policy: %w", err)
+	}
 	client := newClient()
+	client.Private = private.New(rules, root).Has
 
 	baseRef := scope.BaseRef(stepTool.Reference)
 	profile, err := client.FetchProfile(ctx, stepTool.Ecosystem, baseRef)

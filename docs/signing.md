@@ -11,6 +11,11 @@ file. A lockfile that is unsigned, signed with another algorithm, or signed by
 any other key is rejected; there is no bypass flag and no local signing
 fallback (if the platform cannot sign, `scg init` fails).
 
+The platform sees what it signs and does not store it. Packages that `.scg.yaml`
+declares private are therefore not in `scg.lock`: they are recorded in
+`scg.private.lock`, and `scg.lock` contains the digest of that content, which the
+signature covers ([private-registries.md](private-registries.md)).
+
 ### What this proves
 - **Tamper detection**: any change to the lockfile after signing breaks the
   signature.

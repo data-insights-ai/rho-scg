@@ -69,8 +69,8 @@ func DriftEntries(results []drift.Result) []documentDrift {
 }
 
 // documentChange is a dependency added to or removed from the project since the
-// baseline was recorded. Kind is "added", "removed", "uncovered"
-// or "altered".
+// baseline was recorded. Kind is "added", "removed", "uncovered",
+// "altered" or "moved".
 type documentChange struct {
 	Kind      string `json:"kind"`
 	Ecosystem string `json:"ecosystem,omitempty"`

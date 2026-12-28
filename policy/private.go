@@ -1,0 +1,133 @@
+package policy
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"regexp"
+	"strings"
+
+	"github.com/data-insights-ai/rho-scg/api"
+)
+
+// Private is a package, or a group of them, from a registry of one's own. The
+// platform is never asked about it.
+type Private struct {
+	// Package is ecosystem:name. A name that ends in * stands for all that begin so.
+	Package string `yaml:"package"`
+	// Registry is where scg reads it. Without one it is not checked.
+	Registry string `yaml:"registry"`
+
+	ecosystem, name string
+	all             bool
+}
+
+const maxPrivate = 200
+
+var (
+	npmPattern    = regexp.MustCompile(`^(@[a-z0-9~._-]+/(\*|[a-z0-9~._-]+\*?)|[a-z0-9~_-][a-z0-9~._-]*\*?)$`)
+	pypiPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\*?$`)
+	dockerPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*(/\*)?$`)
+	hostPattern   = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])(:[0-9]+)?$`)
+	pathPattern   = regexp.MustCompile(`^(/[A-Za-z0-9~_@-][A-Za-z0-9~._@-]*)*/?$`)
+)
+
+func readPrivate(entries []Private) ([]Private, error) {
+	if len(entries) > maxPrivate {
+		return nil, fmt.Errorf("private: more than %d entries", maxPrivate)
+	}
+	out := make([]Private, 0, len(entries))
+	for i, p := range entries {
+		eco, name, _ := strings.Cut(p.Package, ":")
+		p.ecosystem, p.name = eco, privateName(eco, name)
+		pattern, known := map[string]*regexp.Regexp{string(api.EcoNPM): npmPattern, string(api.EcoPyPI): pypiPattern, string(api.EcoDocker): dockerPattern}[eco]
+		if !known || !pattern.MatchString(p.name) {
+			return nil, fmt.Errorf("private entry %d: package %q is not like npm:@acme/*, npm:acme-tool, pypi:acme-* or docker:registry.acme.example/*", i+1, p.Package)
+		}
+		if eco == string(api.EcoDocker) && !strings.Contains(p.name, "/") && strings.ContainsAny(p.name, ".:") {
+			return nil, fmt.Errorf("private entry %d: %q names a registry without an image; %s/* stands for all of them", i+1, p.Package, p.Package)
+		}
+		p.name, p.all = strings.CutSuffix(p.name, "*")
+		var err error
+		switch {
+		case eco == string(api.EcoNPM):
+			if p.Registry, err = registryAddress(p.Registry); err != nil {
+				return nil, fmt.Errorf("private entry for %s: %w", p.Package, err)
+			}
+		case p.Registry != "":
+			return nil, fmt.Errorf("private entry for %s: scg reads private registries of npm only; leave registry out, then these packages are listed as not checked", p.Package)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// registryAddress returns the address in one form, so that it can be compared
+// with the one a user has credentials for.
+func registryAddress(address string) (string, error) {
+	u, err := url.Parse(address)
+	switch {
+	case address == "":
+		return "", errors.New("the address of the registry is missing")
+	case err != nil || u.User != nil || u.Opaque != "" || strings.ContainsAny(address, `?#%\`) || !hostPattern.MatchString(strings.ToLower(u.Host)) || !pathPattern.MatchString(u.Path):
+		return "", errors.New("registry is not a plain address like https://npm.acme.example/npm/")
+	case u.Scheme != "https" && (u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback()):
+		return "", errors.New("the address of the registry has to begin with https://")
+	}
+	host := strings.ToLower(u.Host)
+	if u.Scheme == "https" {
+		host = strings.TrimSuffix(host, ":443")
+	}
+	return u.Scheme + "://" + host + strings.TrimSuffix(u.Path, "/") + "/", nil
+}
+
+// privateName brings a name, or the beginning of a declaration, into the form in
+// which names are compared. Unlike the registries it takes no notice of case: a
+// name that is only spelled differently must not reach the platform.
+func privateName(ecosystem, s string) string {
+	s = strings.ToLower(s)
+	switch ecosystem {
+	case string(api.EcoNPM):
+		s = strings.TrimPrefix(strings.TrimPrefix(s, "npm:"), "/") // pnpm wrote /name@version
+		if i := strings.Index(s, "@"); i > 0 {
+			return s[:i]
+		} else if i == 0 {
+			name, _, _ := strings.Cut(s[1:], "@")
+			return "@" + name
+		}
+	case string(api.EcoPyPI):
+		if i := strings.IndexAny(s, "[<>=!~;@( ,"); i >= 0 {
+			s = s[:i]
+		}
+		s = separator.ReplaceAllString(s, "-")
+	case string(api.EcoDocker):
+		s = strings.TrimPrefix(s, "docker://")
+		for _, hub := range []string{"docker.io/", "index.docker.io/", "registry-1.docker.io/", "library/"} {
+			s = strings.TrimPrefix(s, hub)
+		}
+		s, _, _ = strings.Cut(s, "@")
+		if i := strings.LastIndex(s, ":"); i > strings.LastIndex(s, "/") && strings.Contains(s, "/") || i > 0 && !strings.Contains(s, "/") {
+			s = s[:i]
+		}
+	}
+	return s
+}
+
+// PrivateRegistry says whether a name, a reference or a declaration is about a
+// package the repository declares private, and at which registry scg may read it:
+// none if it cannot. The first entry that matches counts.
+func (p Policy) PrivateRegistry(ecosystem, declaration string) (registry string, private bool) {
+	if len(p.Private) == 0 {
+		return "", false
+	}
+	for word := range strings.FieldsSeq(declaration) { // a declaration that is not covered may have several
+		name := privateName(ecosystem, word)
+		for _, e := range p.Private {
+			if e.ecosystem == ecosystem && (name == e.name || e.all && strings.HasPrefix(name, e.name)) {
+				return e.Registry, true
+			}
+		}
+	}
+	return "", false
+}
