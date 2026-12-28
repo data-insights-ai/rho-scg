@@ -168,3 +168,32 @@ func TestPrivatePackages_PublicOneAlsoWithoutVersion(t *testing.T) {
 	}
 	a.platformHeardNothing()
 }
+
+// The text of a lock file can have a private name anywhere, also after a pull request
+// took the declaration away.
+func TestRecord_LockFileText(t *testing.T) {
+	a := newAcme(t)
+	a.wants(ExitClean, "", "init")
+	a.write(policy.FileName, "version: 1")
+	for entry, want := range map[string]string{
+		`"node_modules/ui":{"name":"@acme/ui","version":"1.0.0"}`:                    "matters since @acme/ui is recorded as private",
+		`"node_modules/x/node_modules/@acme/ui":{"version":"1.0.0","inBundle":true}`: "matters since @acme/ui is recorded as private",
+		`"node_modules/@acme/ui/":{"version":"1.0.0"}`:                               "@acme/ui/@1.0.0",
+		`"node_modules/@acme%2fui":{"version":"1.0.0"}`:                              "@acme%2fui@1.0.0",
+		`"node_modules/@acme/ui":{"version":"1.0.0","integrity":"sha512-ZXZpbA=="}`:  "another file than published",
+	} {
+		a.sent = nil
+		a.lock(acmeUI, leftPad, entry)
+		if strings.HasPrefix(entry, `"node_modules/@acme/ui":`) {
+			a.lock(leftPad, entry)
+		}
+		out, code := a.run("check", "--record")
+		if code != ExitFinding || !strings.Contains(out, want) || strings.Contains(out, "declares private packages") {
+			t.Errorf("%s: exit code %d:\n%s", entry, code, out)
+		}
+		if len(a.sent) != 1 || !strings.Contains(strings.Join(a.sent[0].Unnamed, " "), "between project and lockfile") {
+			t.Errorf("%s: %+v", entry, a.sent)
+		}
+	}
+	a.platformHeardNothing()
+}

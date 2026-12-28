@@ -244,10 +244,20 @@ func (p *Plan) compare(before, after, named []Package) {
 		}
 		p.Named = append(p.Named, n)
 	}
+	type file struct {
+		reference, integrity, address string
+		public                        bool
+	}
+	fileOf := func(q Package) file { return file{q.Reference(), q.Integrity, q.Address, q.Public} }
+	had, isNamed := map[Package]bool{}, map[file]bool{}
+	for _, q := range before {
+		had[q] = true
+	}
+	for _, n := range p.Named {
+		isNamed[fileOf(n)] = true
+	}
 	for _, q := range after {
-		if !slices.Contains(before, q) && !slices.ContainsFunc(p.Named, func(n Package) bool {
-			return n.Reference() == q.Reference() && n.Integrity == q.Integrity && n.Address == q.Address && n.Public == q.Public
-		}) {
+		if !had[q] && !isNamed[fileOf(q)] {
 			p.Brought = append(p.Brought, q)
 		}
 	}

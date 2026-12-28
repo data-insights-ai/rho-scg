@@ -38,7 +38,9 @@ func (b *Baseline) Private() bool { return b.private != nil }
 func Create(
 	ctx context.Context, logger *slog.Logger, root, path string, workflows []*parser.WorkflowFile, registries *private.Registries, resolvers map[api.Ecosystem]resolver.Resolver, signer Signer,
 ) (*Baseline, error) {
-	registries.Exclude(workflows)
+	if err := registries.Exclude(ctx, workflows); err != nil {
+		return nil, err
+	}
 	if err := registries.Foreign(); err != nil {
 		return nil, fmt.Errorf("no baseline is recorded: %w", err)
 	}

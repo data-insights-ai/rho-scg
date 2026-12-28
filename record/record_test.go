@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +51,11 @@ func TestOpen(t *testing.T) {
 		if _, err := Open(bad, trusted); !errors.Is(err, ErrSignature) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	many := e
+	many.Signatures = slices.Repeat(e.Signatures, 5)
+	if _, err := Open(many, trusted); err == nil || !strings.Contains(err.Error(), "at most 4") {
+		t.Errorf("five signatures: %v", err)
 	}
 	other := e
 	other.PayloadType = "text/plain"

@@ -37,9 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `parser.WorkflowFile.Unclear`: entries of npm lock files that a package manager may read
   differently. Repositories with private npm packages refuse them. Also new in `parser`:
   `ToolRef.Host` and `File`; `Name`, `Version`, `Host`, `File` and `Local` of `UnsupportedRef`;
-  `HostOf`, `FileOf` and `PublicNPM`.
+  `HostOf`, `FileOf` and `PublicNPM`; and `policy.Clear`.
 - `changes[].kind` in the JSON output can be `moved`: the package belongs to another
-  registry than the one it was recorded from.
+  registry than the one it was recorded from; or `unclear`: an entry of an npm lock file
+  that could be a private package.
 
 ### Changed
 

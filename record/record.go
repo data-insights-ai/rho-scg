@@ -138,6 +138,9 @@ func Sign(r Record, key ed25519.PrivateKey, keyID string) (Envelope, error) {
 	return Envelope{PayloadType: PayloadType, Payload: payload, Signatures: []Signature{{KeyID: keyID, Sig: sig}}}, nil
 }
 
+// maxSignatures leaves room for a change of the key.
+const maxSignatures = 4
+
 // ErrSignature reports an envelope without a valid signature of the key.
 var ErrSignature = errors.New("the record is not signed by the SCG platform")
 
@@ -150,8 +153,12 @@ func Open(e Envelope, publicKey string) (Record, error) {
 	if e.PayloadType != PayloadType {
 		return Record{}, fmt.Errorf("the envelope holds %q, not a record of a check", e.PayloadType)
 	}
+	if len(e.Signatures) > maxSignatures {
+		return Record{}, fmt.Errorf("the envelope has %d signatures; a record has at most %d", len(e.Signatures), maxSignatures)
+	}
+	signed := signedBytes(e.PayloadType, e.Payload)
 	for _, s := range e.Signatures {
-		if ed25519.Verify(key, signedBytes(e.PayloadType, e.Payload), s.Sig) {
+		if ed25519.Verify(key, signed, s.Sig) {
 			var r Record
 			if err := json.Unmarshal(e.Payload, &r); err != nil {
 				return Record{}, fmt.Errorf("read the record: %w", err)

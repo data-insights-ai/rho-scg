@@ -94,8 +94,8 @@ func Selection(w *os.File, changes []selection.Change) {
 	Printf(w, "\n  %s\n\n", Red(Bold("DEPENDENCIES OUTSIDE THE REVIEWED BASELINE")))
 	for _, c := range changes {
 		switch c.Kind {
-		case "added", "uncovered", "altered", "moved":
-			what := map[string]string{"altered": "another file than published", "moved": "another registry than recorded"}[c.Kind]
+		case "added", "uncovered", "altered", "moved", "unclear":
+			what := map[string]string{"altered": "another file than published", "moved": "another registry than recorded", "unclear": "not clear which package it is"}[c.Kind]
 			Failure(w, "%s: %s (%s)", cmp.Or(what, "not in the baseline"), c.Reference, c.Ecosystem)
 			if c.Reason != "" {
 				Printf(w, "      Reason: %s\n", Dim(c.Reason))

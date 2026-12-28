@@ -195,7 +195,9 @@ func reportOf(out checkOutcome, dir string, nameAll bool, checked error) record.
 	}
 	differences := 0
 	for _, c := range out.Selection {
-		if unnamed(c.Ecosystem, c.Reference) || c.Kind == "uncovered" && hides {
+		// The text of these comes from a file and can contain a private name anywhere.
+		asWritten := c.Kind == "uncovered" || c.Kind == "altered" || c.Kind == "unclear"
+		if unnamed(c.Ecosystem, c.Reference) || c.Name != "" && unnamed(c.Ecosystem, c.Name) || asWritten && hides {
 			differences++
 			continue
 		}

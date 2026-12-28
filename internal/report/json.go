@@ -74,7 +74,7 @@ func DriftEntries(results []drift.Result) []documentDrift {
 
 // documentChange is a dependency added to or removed from the project since the
 // baseline was recorded. Kind is "added", "removed", "uncovered",
-// "altered" or "moved".
+// "altered", "moved" or "unclear".
 type documentChange struct {
 	Kind      string `json:"kind"`
 	Ecosystem string `json:"ecosystem,omitempty"`
@@ -86,7 +86,7 @@ type documentChange struct {
 func ChangeEntries(changes []selection.Change) []documentChange {
 	var out []documentChange
 	for _, c := range changes {
-		out = append(out, documentChange(c))
+		out = append(out, documentChange{Kind: c.Kind, Ecosystem: c.Ecosystem, Reference: c.Reference, Where: c.Where, Reason: c.Reason})
 	}
 	return out
 }

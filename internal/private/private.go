@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/data-insights-ai/rho-scg/api"
@@ -58,6 +59,8 @@ type Registries struct {
 	rules policy.Policy
 	user  func() (settings, error)
 
+	// npm: the policy declares private packages of npm.
+	npm bool
 	// recorded are the registries the entries of the baseline were read from,
 	// moved those that belong to another one now.
 	recorded map[key]string
@@ -67,18 +70,21 @@ type Registries struct {
 	names map[key]bool
 	// hides: the baseline has a file of private packages.
 	hides bool
+	// ecosystems are those of the packages recorded as private.
+	ecosystems map[string]bool
 	// foreign are those a lock file takes from elsewhere.
 	foreign []selection.Change
 
 	mu       sync.Mutex
-	packages map[string]func() (document, error)
+	packages map[string]*reading
+	read     atomic.Int64 // bytes of all answers
 }
 
 // New takes the declarations from rules; dir lies in the repository.
 func New(rules policy.Policy, dir string) *Registries {
 	dirs := repo.Upwards(dir)
 	return &Registries{
-		rules: rules, recorded: map[key]string{}, names: map[key]bool{}, packages: map[string]func() (document, error){},
+		rules: rules, npm: slices.ContainsFunc(rules.Private, func(p policy.Private) bool { return strings.HasPrefix(p.Package, npm+":") }), recorded: map[key]string{}, names: map[key]bool{}, ecosystems: map[string]bool{}, packages: map[string]*reading{},
 		user: sync.OnceValues(func() (settings, error) { return userSettings(dirs[len(dirs)-1]) }),
 	}
 }
@@ -88,6 +94,9 @@ func New(rules policy.Policy, dir string) *Registries {
 func (r *Registries) Has(ecosystem, declaration string) bool {
 	if _, private := r.rules.PrivateRegistry(ecosystem, declaration); private {
 		return true
+	}
+	if r.ecosystems[ecosystem] && !policy.Clear(ecosystem, declaration) {
+		return true // as where they are declared
 	}
 	return r.recorded[key{ecosystem, declaration}] != "" || r.names[key{ecosystem, policy.PlainName(ecosystem, declaration)}]
 }
@@ -103,7 +112,7 @@ func (r *Registries) Remember(lf *manifest.Lockfile) {
 				id, name := key{t.Ecosystem, t.Reference}, key{t.Ecosystem, policy.PlainName(t.Ecosystem, t.Reference)}
 				was, wasPrivate := strings.CutPrefix(t.Source, selection.PrivateSource)
 				if wasPrivate {
-					r.names[name] = true
+					r.names[name], r.ecosystems[t.Ecosystem] = true, true
 				} else {
 					was = ""
 					public[name] = true
@@ -144,7 +153,7 @@ func (r *Registries) rememberUncovered(lf *manifest.Lockfile, public map[key]boo
 				continue
 			}
 			if name := (key{n.Ecosystem, policy.PlainName(n.Ecosystem, n.Declaration)}); !public[name] {
-				r.names[name] = true
+				r.names[name], r.ecosystems[n.Ecosystem] = true, true
 			}
 			reference, _, _ := strings.Cut(n.Declaration, " ")
 			id := key{n.Ecosystem, reference}
@@ -165,22 +174,21 @@ func (r *Registries) rememberUncovered(lf *manifest.Lockfile, public map[key]boo
 // Changes adds to the differences between project and baseline those that concern
 // private registries.
 func (r *Registries) Changes(changes []selection.Change) []selection.Change {
+	type id struct{ kind, ecosystem, reference string }
+	said := make(map[id]bool, len(changes))
 	for i, c := range changes {
+		said[id{c.Kind, c.Ecosystem, c.Reference}] = true
 		if registry, private := r.rules.PrivateRegistry(c.Ecosystem, c.Reference); private && c.Kind == "added" {
 			changes[i].Reason = "declared private: 'scg update' records it only if " + registry + " has it"
 		}
 	}
 	for _, m := range r.foreign {
-		if !slices.ContainsFunc(changes, func(c selection.Change) bool {
-			return c.Kind == "altered" && c.Ecosystem == m.Ecosystem && c.Reference == m.Reference
-		}) {
+		if !said[id{"altered", m.Ecosystem, m.Reference}] {
 			changes = append(changes, m)
 		}
 	}
 	for _, m := range r.moved {
-		if !slices.ContainsFunc(changes, func(c selection.Change) bool {
-			return c.Kind == "removed" && c.Ecosystem == m.Ecosystem && c.Reference == m.Reference
-		}) {
+		if !said[id{"removed", m.Ecosystem, m.Reference}] {
 			changes = append(changes, m)
 		}
 	}
@@ -191,27 +199,38 @@ func (r *Registries) Changes(changes []selection.Change) []selection.Change {
 // whatever is known of their digest, and those without a digest that it takes from
 // another host than the declared one: somebody else's may have taken their place.
 // It also notes the entries that are unclear: one may be private and not look so.
-func (r *Registries) findForeign(files []*parser.WorkflowFile) {
+func (r *Registries) findForeign(ctx context.Context, files []*parser.WorkflowFile) error {
+	noted := map[selection.Change]bool{}
 	note := func(ecosystem, reference, where, reason string) {
 		c := selection.Change{Kind: "altered", Ecosystem: ecosystem, Reference: reference, Where: where, Reason: "declared private, but the lock file " + reason}
-		if !slices.Contains(r.foreign, c) {
+		if !noted[c] {
+			noted[c] = true
 			r.foreign = append(r.foreign, c)
 		}
 	}
 	const fromPublic = "takes it from the public registry: a public package of the same name may have taken its place"
 	for _, wf := range files {
 		for _, t := range wf.Tools {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			registry, private := r.rules.PrivateRegistry(t.Ecosystem, t.Reference)
 			if private && parser.PublicNPM(t.Host) && !parser.PublicNPM(parser.HostOf(registry)) {
 				note(t.Ecosystem, t.Reference, wf.Path, fromPublic)
 			}
 		}
 		for _, e := range wf.Unclear {
-			if r.Refuses(e) {
-				r.foreign = append(r.foreign, selection.Change{Kind: "altered", Ecosystem: string(api.EcoNPM), Reference: e.Raw, Where: wf.Path, Reason: notPlain + e.Reason})
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if name, why := r.concerns(e); why != "" {
+				r.foreign = append(r.foreign, selection.Change{Kind: "unclear", Ecosystem: npm, Reference: e.Raw, Where: wf.Path, Reason: e.Reason + why, Name: name})
 			}
 		}
 		for _, u := range wf.Unsupported {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if u.Name == "" || u.Local {
 				continue // no package of npm, or unclear
 			}
@@ -226,18 +245,36 @@ func (r *Registries) findForeign(files []*parser.WorkflowFile) {
 			}
 		}
 	}
+	return nil
 }
 
-const notPlain = "not clear which package it is, which matters since " + policy.FileName + " declares private ones: "
+const npm = string(api.EcoNPM)
 
-// Refuses reports whether an entry of a lock file that is unclear matters: if there are
-// private packages of npm it could be one of them.
+// Refuses reports whether an entry of a lock file that is unclear matters.
 func (r *Registries) Refuses(e parser.UnclearEntry) bool {
-	npm := string(api.EcoNPM)
-	if e.Name != "" {
-		return r.Has(npm, e.Name) || r.Has(npm, e.Installed)
+	_, why := r.concerns(e)
+	return why != ""
+}
+
+// concerns says why an entry of a lock file that is unclear matters, if it does: it
+// could be a private package. name is the private one, if it states any.
+func (r *Registries) concerns(e parser.UnclearEntry) (name, why string) {
+	const declared = ", which matters since " + policy.FileName + " declares private packages"
+	if e.Name == "" {
+		if r.npm {
+			return "", declared
+		}
+		return "", ""
 	}
-	return slices.ContainsFunc(r.rules.Private, func(p policy.Private) bool { return strings.HasPrefix(p.Package, npm+":") })
+	for _, name := range []string{e.Name, e.Installed} {
+		if _, private := r.rules.PrivateRegistry(npm, name); private {
+			return name, declared
+		}
+		if r.Has(npm, name) {
+			return name, ", which matters since " + name + " is recorded as private"
+		}
+	}
+	return "", ""
 }
 
 // Foreign is the finding that a lock file takes a private package from elsewhere, nil if
@@ -245,26 +282,38 @@ func (r *Registries) Refuses(e parser.UnclearEntry) bool {
 func (r *Registries) Foreign() error {
 	var errs []error
 	for _, c := range r.foreign {
-		errs = append(errs, fmt.Errorf("%s: %s", c.Reference, c.Reason))
+		reason := c.Reason
+		if c.Kind == "unclear" {
+			reason = "not clear which package it is: " + reason
+		}
+		errs = append(errs, fmt.Errorf("%s: %s", c.Reference, reason))
 	}
 	return errors.Join(errs...)
 }
 
 // Exclude moves the private packages scg cannot read to what is not covered.
-func (r *Registries) Exclude(files []*parser.WorkflowFile) {
-	r.findForeign(files)
+func (r *Registries) Exclude(ctx context.Context, files []*parser.WorkflowFile) error {
+	if err := r.findForeign(ctx, files); err != nil {
+		return fault.Operationalf("compare the project with the private packages: %w", err)
+	}
 	for _, wf := range files {
+		for _, u := range wf.Unsupported {
+			r.announce(u.Name, u.Version)
+		}
+		listed := map[parser.UnsupportedRef]bool{}
 		wf.Tools = slices.DeleteFunc(wf.Tools, func(t parser.ToolRef) bool {
 			registry, private := r.rules.PrivateRegistry(t.Ecosystem, t.Reference)
 			if !private || registry != "" {
 				return false
 			}
-			if u := (parser.UnsupportedRef{Ecosystem: t.Ecosystem, Raw: t.Reference, Reason: NotRead}); !slices.Contains(wf.Unsupported, u) {
+			if u := (parser.UnsupportedRef{Ecosystem: t.Ecosystem, Raw: t.Reference, Reason: NotRead}); !listed[u] {
+				listed[u] = true
 				wf.Unsupported = append(wf.Unsupported, u)
 			}
 			return true
 		})
 	}
+	return nil
 }
 
 // Wrap has each resolver answer for public packages only.
@@ -296,7 +345,15 @@ func (s *split) Prefetch(ctx context.Context, references []string) error {
 	p, ok := s.public.(interface {
 		Prefetch(ctx context.Context, references []string) error
 	})
-	references = slices.DeleteFunc(slices.Clone(references), func(ref string) bool { return s.registries.Has(string(s.ecosystem), ref) })
+	references = slices.DeleteFunc(slices.Clone(references), func(ref string) bool {
+		if !s.registries.Has(string(s.ecosystem), ref) {
+			return false
+		}
+		if name, version, ok := strings.CutLast(ref, "@"); ok {
+			s.registries.announce(name, version)
+		}
+		return true
+	})
 	if !ok || len(references) < 2 {
 		return nil
 	}
@@ -332,12 +389,11 @@ func (r *Registries) Resolve(ctx context.Context, ecosystem, reference string) (
 	case known && was != registry:
 		return nil, fault.Operationalf("%s names another registry for it than the one it was recorded from; nobody was asked about it", policy.FileName)
 	}
-	at := strings.LastIndex(reference, "@")
-	if at <= 0 {
+	name, version, ok := strings.CutLast(reference, "@")
+	if !ok || name == "" {
 		return nil, fault.Operationalf("%q names no version", reference)
 	}
-	name, version := reference[:at], reference[at+1:]
-	doc, err := r.document(ctx, registry, name)
+	doc, err := r.document(ctx, registry, name, want{version: version})
 	if err != nil {
 		return nil, err
 	}
@@ -353,15 +409,15 @@ func (r *Registries) Resolve(ctx context.Context, ecosystem, reference string) (
 
 // Newest is the version npm would install of a private package under a tag.
 func (r *Registries) Newest(ctx context.Context, name, tag string) (string, error) {
-	registry, _ := r.rules.PrivateRegistry(string(api.EcoNPM), name)
+	registry, _ := r.rules.PrivateRegistry(npm, name)
 	if registry == "" {
 		return "", errors.New(NotRead)
 	}
-	doc, err := r.document(ctx, registry, name)
+	doc, err := r.document(ctx, registry, name, want{tag: tag})
 	if err != nil {
 		return "", err
 	}
-	version := doc.Tags[tag]
+	version := doc.tags[tag]
 	if version == "" {
 		return "", &failure{ErrNotFound, fmt.Sprintf("%s has no version of %s called %q", registry, name, tag)}
 	}
@@ -373,15 +429,15 @@ func (r *Registries) Newest(ctx context.Context, name, tag string) (string, erro
 func (r *Registries) CompareAddresses(ctx context.Context, files []*parser.WorkflowFile) error {
 	var findings, unknown []error
 	compare := func(name, version, file string) {
-		registry, _ := r.rules.PrivateRegistry(string(api.EcoNPM), name)
+		registry, _ := r.rules.PrivateRegistry(npm, name)
 		if registry == "" {
 			return
 		}
-		doc, err := r.document(ctx, registry, name)
+		doc, err := r.document(ctx, registry, name, want{version: version})
 		if err == nil {
 			_, err = doc.digest(registry, name, version)
 		}
-		stated := parser.FileOf(doc.Versions[version].Dist.Tarball)
+		stated := parser.FileOf(doc.versions[version].Dist.Tarball)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			findings = append(findings, err)
@@ -395,7 +451,7 @@ func (r *Registries) CompareAddresses(ctx context.Context, files []*parser.Workf
 	}
 	for _, wf := range files {
 		for _, t := range wf.Tools {
-			if t.Ecosystem != string(api.EcoNPM) {
+			if t.Ecosystem != npm {
 				continue
 			}
 			if _, private := r.rules.PrivateRegistry(t.Ecosystem, t.Reference); !private {

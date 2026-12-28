@@ -134,6 +134,16 @@ func join(lf *manifest.Lockfile, file string) error {
 	return nil
 }
 
+// HasPrivate reports whether there are private packages in the record at path, which
+// need not be valid.
+func HasPrivate(path string) bool {
+	if _, err := os.Stat(PrivateFile(path)); !errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	lf, err := manifest.ReadLockfile(path)
+	return err == nil && slices.ContainsFunc(lf.Pipelines, func(p manifest.PipelineEntry) bool { return p.Type == PrivateType })
+}
+
 func readPrivate(file string) (*privateRecord, error) {
 	info, err := os.Stat(file)
 	if err != nil {

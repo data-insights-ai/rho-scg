@@ -1,8 +1,12 @@
 package private
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"github.com/data-insights-ai/rho-scg/api"
+	"github.com/data-insights-ai/rho-scg/resolver"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -75,7 +79,10 @@ func TestResolve(t *testing.T) {
 			t.Errorf("%s: %v, want %v", ref, err, want)
 		}
 	}
-	if n := requests.Load(); n != 1 {
+	if _, err := r.Resolve(t.Context(), "npm", "@acme/ui@1.0.0"); err != nil {
+		t.Error(err)
+	}
+	if n := requests.Load(); n != 5 { // one for each version and tag that was not announced
 		t.Errorf("%d requests for one package", n)
 	}
 	for _, ref := range []string{"@acme/../x@1.0.0", "@acme/a?b@1.0.0", "@acme/a/b@1.0.0"} {
@@ -83,7 +90,7 @@ func TestResolve(t *testing.T) {
 			t.Errorf("%s: %v", ref, err)
 		}
 	}
-	if n := requests.Load(); n != 1 {
+	if n := requests.Load(); n != 5 {
 		t.Errorf("a name that is none was asked for")
 	}
 	var op *fault.Operational
@@ -246,18 +253,22 @@ func TestForeign(t *testing.T) {
 	npm := func(name, host string) parser.UnsupportedRef {
 		return parser.UnsupportedRef{Ecosystem: "npm", Name: name, Host: host}
 	}
-	r.Exclude([]*parser.WorkflowFile{{Unsupported: []parser.UnsupportedRef{
+	if err := r.Exclude(t.Context(), []*parser.WorkflowFile{{Unsupported: []parser.UnsupportedRef{
 		npm("left-pad", "registry.npmjs.org"),
 		npm("@other/ui", "registry.npmjs.org"),
 		npm("@acme/ui", "npm.acme.example"),
-	}}, {Unclear: []parser.UnclearEntry{{Raw: "x", Name: "string-width", Installed: "string-width-cjs"}}}})
+	}}, {Unclear: []parser.UnclearEntry{{Raw: "x", Name: "string-width", Installed: "string-width-cjs"}}}}); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.Foreign(); err != nil {
 		t.Error(err)
 	}
-	r.Exclude([]*parser.WorkflowFile{{Unsupported: []parser.UnsupportedRef{
+	if err := r.Exclude(t.Context(), []*parser.WorkflowFile{{Unsupported: []parser.UnsupportedRef{
 		npm("@acme/ui", "registry.npmjs.org:80"),
 		npm("@acme/b", "registry.yarnpkg.com"),
-	}}})
+	}}}); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.Foreign(); err == nil || !strings.Contains(err.Error(), "@acme/ui") || !strings.Contains(err.Error(), "@acme/b") {
 		t.Error(err)
 	}
@@ -265,5 +276,69 @@ func TestForeign(t *testing.T) {
 		if !r.Refuses(e) || New(policy.Policy{}, t.TempDir()).Refuses(e) {
 			t.Errorf("%+v", e)
 		}
+	}
+}
+
+// An answer can be large, and there can be many: only what is asked for stays, and it
+// is asked for once.
+func TestAnswersAreNotKept(t *testing.T) {
+	var answer strings.Builder
+	answer.WriteString(`{"dist-tags":{"latest":"1.0.0","next":"2.0.0"},"versions":{"1.0.0":{"dist":{"integrity":"sha512-YWJj"}},"1.0.0-a":{"dist":{"integrity":"sha512-YWJj"}}`)
+	for i := range 100_000 {
+		_, _ = fmt.Fprintf(&answer, `,"3.0.%d":{"dist":{"integrity":"a"}}`, i)
+	}
+	answer.WriteString(`}}`)
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, answer.String())
+	}))
+	defer srv.Close()
+	r := repository(t, srv.URL, host(srv)+"/:_authToken=t")
+	if err := r.Wrap(map[api.Ecosystem]resolver.Resolver{api.EcoNPM: testutil.NewMockResolver()})[api.EcoNPM].(*split).Prefetch(t.Context(), []string{"@acme/ui@1.0.0", "@acme/ui@1.0.0-a", "@acme/ui@7.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range map[string]error{"@acme/ui@1.0.0": nil, "@acme/ui@1.0.0-a": nil, "@acme/ui@7.0.0": ErrNotFound} {
+		if _, err := r.Resolve(t.Context(), "npm", ref); !errors.Is(err, want) {
+			t.Errorf("%s: %v", ref, err)
+		}
+	}
+	kept := r.reading(srv.URL + "/@acme%2Fui").doc
+	if requests.Load() != 1 || len(kept.versions) != 2 || len(kept.tags) != 0 {
+		t.Errorf("%d requests, %d versions and %d tags kept", requests.Load(), len(kept.versions), len(kept.tags))
+	}
+	if v, err := r.Newest(t.Context(), "@acme/ui", "next"); err != nil || v != "2.0.0" {
+		t.Errorf("%q, %v", v, err)
+	}
+	r.read.Store(maxRead - 1000)
+	if _, err := r.Resolve(t.Context(), "npm", "@acme/b@1.0.0"); err == nil || !strings.Contains(err.Error(), "MB in this run") {
+		t.Error(err)
+	}
+}
+
+func TestReadDocument(t *testing.T) {
+	wanted := map[want]bool{{version: "1.0.0"}: false, {tag: "latest"}: false}
+	for answer, ok := range map[string]bool{
+		`{"name":"x","dist-tags":null,"versions":null}`:                                   true,
+		`{"versions":{"2.0.0":{"dist":{}},"1.0.0":{"dist":{"integrity":"a","x":[{}]}}}} `: true,
+		`null`: false, `[]`: false, `{`: false, `{}{}`: false, `{"versions":[]}`: false, `{"versions":{"1.0.0":{}`: false,
+		`{"versions":{"1.0.0":{},"1.0.0":{}}}`:                              false,
+		`{"versions":{},"versions":{}}`:                                     false,
+		`{"versions":{"1.0.0":{"dist":{"integrity":"a","integrity":"b"}}}}`: false,
+		`{"dist-tags":{"latest":1}}`:                                        false,
+	} {
+		if _, err := readDocument(strings.NewReader(answer), wanted); (err == nil) != ok {
+			t.Errorf("%s: %v", answer, err)
+		}
+	}
+}
+
+func TestExclude_StopsWithTheContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := repository(t, "https://npm.acme.example/", "").Exclude(ctx, []*parser.WorkflowFile{{Unclear: []parser.UnclearEntry{{Raw: "x"}}}})
+	var op *fault.Operational
+	if !errors.Is(err, context.Canceled) || !errors.As(err, &op) {
+		t.Error(err)
 	}
 }

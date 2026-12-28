@@ -58,10 +58,12 @@ func doScopeDetailed(ctx context.Context, logger *slog.Logger, workflowDir, jobN
 	lockfile := config.Load().LockfilePath
 	if _, statErr := os.Stat(lockfile); !errors.Is(statErr, fs.ErrNotExist) {
 		lf, err := baseline.Read(lockfile)
-		if err != nil {
+		switch {
+		case err == nil:
+			registries.Remember(lf)
+		case len(rules.Private) > 0 || baseline.HasPrivate(lockfile):
 			return out, err
 		}
-		registries.Remember(lf)
 	}
 	client.Private = registries.Has
 

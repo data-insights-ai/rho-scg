@@ -105,7 +105,10 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 		if len(declared) == 0 {
 			report.Warning(os.Stdout, "no project files found from here; pass -root if the project lies elsewhere")
 		}
-		registries.Exclude(declared)
+		if err := registries.Exclude(ctx, declared); err != nil {
+			out.Problems = append(out.Problems, "The files of the project were not compared with the lockfile: the time ran out.")
+			return out, err
+		}
 		out.Selection = selection.Compare(declared, lf)
 		for _, wf := range declared {
 			out.NotCovered = append(out.NotCovered, wf.Unsupported...)

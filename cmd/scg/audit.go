@@ -47,7 +47,9 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 	if lf != nil {
 		registries.Remember(lf)
 	}
-	registries.Exclude(workflows)
+	if err := registries.Exclude(ctx, workflows); err != nil {
+		return audit.Outcome{}, err
+	}
 	client := newClient()
 	client.Private = registries.Has
 	out, err := audit.Run(ctx, logger, workflows, lf, registries.Wrap(resolvers), client)

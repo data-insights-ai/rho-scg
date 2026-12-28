@@ -18,8 +18,9 @@ import (
 type Change struct {
 	// Kind is "added", "removed", "uncovered" for an added dependency that
 	// cannot be recorded with a digest, "altered" for one whose lock file demands
-	// another artifact than the recorded one, or "moved" for one that belongs to
-	// another registry now.
+	// another artifact than the recorded one, "moved" for one that belongs to
+	// another registry now, or "unclear" for an entry of a lock file that could be a
+	// private package.
 	Kind string
 	// Ecosystem and Reference are the identity, together. A reference alone
 	// is not an identity: the same name can come from two ecosystems, and a
@@ -30,6 +31,8 @@ type Change struct {
 	Where string
 	// Reason says why an uncovered one is.
 	Reason string
+	// Name is the private package an unclear entry is about, if it states one.
+	Name string
 }
 
 // PrivateSource begins the source of an entry that was read from a private registry;

@@ -1,8 +1,11 @@
 package private
 
 import (
+	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -23,45 +27,88 @@ const (
 	maxPackages = 2000
 	maxDocument = 16 << 20
 	maxDigest   = 1000
-	maxWait     = 30 * time.Second
+	maxName     = 214
+	// maxRead is for all answers of a run.
+	maxRead = 512 << 20
+	maxWait = 30 * time.Second
 )
 
-// document is what an npm registry says about a package.
+// document is what an npm registry says about the versions and tags of a package that
+// somebody asked for. The rest of an answer is not kept: it can be large.
 type document struct {
-	Tags     map[string]string `json:"dist-tags"`
-	Versions map[string]struct {
-		Dist struct {
-			Integrity string `json:"integrity"`
-			Tarball   string `json:"tarball"`
-		} `json:"dist"`
-	} `json:"versions"`
+	tags     map[string]string
+	versions map[string]published
+}
+
+type published struct {
+	Dist struct {
+		Integrity string `json:"integrity"`
+		Tarball   string `json:"tarball"`
+	} `json:"dist"`
+}
+
+// want is a version or a tag.
+type want struct{ version, tag string }
+
+// reading is a package in a run. It is read once for all that is announced before.
+type reading struct {
+	mu     sync.Mutex
+	wanted map[want]bool // and true once it was read
+	doc    document
+	err    error
 }
 
 // npmName is stricter than npm once was: the name becomes part of an address.
 var npmName = regexp.MustCompile(`^(@[A-Za-z0-9~_-][A-Za-z0-9~._-]*/)?[A-Za-z0-9~_-][A-Za-z0-9~._-]*$`)
 
-// document reads a package once in a run, whatever number of its versions is
-// asked for.
-func (r *Registries) document(ctx context.Context, registry, name string) (document, error) {
-	if !npmName.MatchString(name) || len(name) > 214 {
+// reading is what is known of a package; nil if there are too many of them.
+func (r *Registries) reading(address string) *reading {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.packages[address]
+	if p == nil && len(r.packages) < maxPackages {
+		p = &reading{wanted: map[want]bool{}}
+		r.packages[address] = p
+	}
+	return p
+}
+
+// announce says that a version of a private package will be asked for.
+func (r *Registries) announce(name, version string) {
+	if registry, _ := r.rules.PrivateRegistry(npm, name); registry != "" && npmName.MatchString(name) && len(name) <= maxName {
+		if p := r.reading(registry + url.PathEscape(name)); p != nil {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if w := (want{version: version}); !p.wanted[w] {
+				p.wanted[w] = false
+			}
+		}
+	}
+}
+
+// document is what the registry says about a version or a tag of a package.
+func (r *Registries) document(ctx context.Context, registry, name string, w want) (document, error) {
+	if !npmName.MatchString(name) || len(name) > maxName {
 		return document{}, &failure{ErrNotFound, fmt.Sprintf("%q is no name of an npm package", name)}
 	}
 	address := registry + url.PathEscape(name)
-	r.mu.Lock()
-	read, ok := r.packages[address]
-	if !ok {
-		if len(r.packages) >= maxPackages {
-			r.mu.Unlock()
-			return document{}, fault.Operationalf("more than %d private packages", maxPackages)
-		}
-		read = sync.OnceValues(func() (document, error) { return r.fetch(ctx, registry, address, name) })
-		r.packages[address] = read
+	p := r.reading(address)
+	if p == nil {
+		return document{}, fault.Operationalf("more than %d private packages", maxPackages)
 	}
-	r.mu.Unlock()
-	return read()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err == nil && !p.wanted[w] {
+		p.wanted[w] = false
+		p.doc, p.err = r.fetch(ctx, registry, address, name, p.wanted)
+		for w := range p.wanted {
+			p.wanted[w] = true
+		}
+	}
+	return p.doc, p.err
 }
 
-func (r *Registries) fetch(ctx context.Context, registry, address, name string) (document, error) {
+func (r *Registries) fetch(ctx context.Context, registry, address, name string, wanted map[want]bool) (document, error) {
 	var doc document
 	user, err := r.user()
 	if err != nil {
@@ -108,10 +155,13 @@ func (r *Registries) fetch(ctx context.Context, registry, address, name string) 
 	default:
 		return doc, fault.Operationalf("%s answers %d for %s", registry, res.StatusCode, name)
 	}
-	body := &io.LimitedReader{R: res.Body, N: maxDocument}
-	if err := json.UnmarshalRead(body, &doc); err != nil {
+	body := &io.LimitedReader{R: &counted{res.Body, &r.read}, N: maxDocument}
+	if doc, err = readDocument(body, wanted); err != nil {
 		if ctx.Err() != nil {
 			return document{}, ctx.Err()
+		}
+		if errors.Is(err, errTooMuch) {
+			return document{}, fault.Operationalf("the private registries sent more than %d MB in this run", maxRead>>20)
 		}
 		if body.N <= 0 {
 			return document{}, fault.Operationalf("%s says more than %d MB about %s", registry, maxDocument>>20, name)
@@ -122,9 +172,94 @@ func (r *Registries) fetch(ctx context.Context, registry, address, name string) 
 	return doc, nil
 }
 
+var errTooMuch = errors.New("too much in this run")
+
+// counted adds what is read to the total of a run.
+type counted struct {
+	from  io.Reader
+	total *atomic.Int64
+}
+
+func (c *counted) Read(p []byte) (int, error) {
+	n, err := c.from.Read(p)
+	if c.total.Add(int64(n)) > maxRead {
+		return 0, errTooMuch
+	}
+	return n, err
+}
+
+// readDocument takes the wanted parts out of an answer without holding the others.
+func readDocument(from io.Reader, wanted map[want]bool) (document, error) {
+	doc := document{tags: map[string]string{}, versions: map[string]published{}}
+	// Names that occur twice are refused below, where they matter: remembering all
+	// would take as much memory as the answer.
+	dec := jsontext.NewDecoder(from, jsontext.AllowDuplicateNames(true))
+	seen := map[string]bool{}
+	err := members(dec, func(part string) error {
+		if (part == "dist-tags" || part == "versions") && seen[part] {
+			return errors.New("twice")
+		}
+		seen[part] = true
+		switch {
+		case dec.PeekKind() == 'n':
+			return dec.SkipValue()
+		case part == "dist-tags":
+			return members(dec, func(tag string) error { return take(dec, doc.tags, tag, wanted, want{tag: tag}) })
+		case part == "versions":
+			return members(dec, func(version string) error {
+				return take(dec, doc.versions, version, wanted, want{version: version})
+			})
+		}
+		return dec.SkipValue()
+	})
+	if err != nil {
+		return document{}, err
+	}
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+		return document{}, cmp.Or(err, errors.New("something follows the answer"))
+	}
+	return doc, nil
+}
+
+// members calls each for every member of an object, to read its value.
+func members(dec *jsontext.Decoder, each func(name string) error) error {
+	if token, err := dec.ReadToken(); err != nil || token.Kind() != '{' {
+		return cmp.Or(err, errors.New("no object"))
+	}
+	for dec.PeekKind() == '"' {
+		token, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if err := each(token.String()); err != nil {
+			return err
+		}
+	}
+	_, err := dec.ReadToken()
+	return err
+}
+
+// take reads a value into its place if it is wanted.
+func take[V any](dec *jsontext.Decoder, into map[string]V, name string, wanted map[want]bool, w want) error {
+	if _, ok := wanted[w]; !ok {
+		return dec.SkipValue()
+	}
+	if _, twice := into[name]; twice {
+		return errors.New("twice")
+	}
+	raw, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	var v V
+	err = json.Unmarshal(raw, &v)
+	into[name] = v
+	return err
+}
+
 // digest is the sha512 of a version, as npm writes it.
 func (d document) digest(registry, name, version string) (string, error) {
-	v, ok := d.Versions[version]
+	v, ok := d.versions[version]
 	if !ok {
 		return "", &failure{ErrNotFound, fmt.Sprintf("%s does not have %s@%s; one from elsewhere is not yours", registry, name, version)}
 	}

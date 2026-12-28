@@ -48,6 +48,9 @@ apply: nobody knows this of private packages.
 where the file would come from, and asks. So do `scg hook` and `scg mcp`, for every private
 package and without contacting your registry.
 
+SCG reads at most 16 MB about a package and 512 MB in a run from private registries; what is
+beyond is not verified.
+
 SCG takes the word of the declared registry. One that also passes on packages of npmjs
 answers for these too; SCG notices only if the answer still points to npmjs. Reserve
 your scope or names in such a registry.

@@ -138,5 +138,12 @@ func (p Policy) PrivateRegistry(ecosystem, reference string) (registry string, p
 			return e.Registry, true
 		}
 	}
-	return "", declares && !clearReference[ecosystem].MatchString(strings.ToLower(reference))
+	return "", declares && !Clear(ecosystem, reference)
+}
+
+// Clear reports whether a text is a name or a reference and nothing else, so that
+// PlainName is what it is about.
+func Clear(ecosystem, reference string) bool {
+	form := clearReference[ecosystem]
+	return form == nil || form.MatchString(strings.ToLower(reference))
 }
