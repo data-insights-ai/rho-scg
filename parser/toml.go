@@ -18,9 +18,9 @@ const (
 	// maxTOMLKey is how long a key may be together with its header and the tables
 	// it lies in: the library keeps this whole path for every key.
 	maxTOMLKey = 256
-	// maxTOMLPaths is what the paths of all keys may cost together, each its
-	// length times its parts: the library stores the path again for every part.
-	// A real lock file of 600 KB needs a tenth of it.
+	// maxTOMLPaths is what the paths of all keys, tables and arrays may cost
+	// together, each its length times its parts: the library stores the path again
+	// for every part. A real lock file of 700 KB needs less than half of it.
 	maxTOMLPaths = 16 << 20
 )
 
@@ -88,6 +88,11 @@ func scanTOML(content []byte, most int) (deepest int, err error) {
 			}
 			depth++
 			path = append(path[:depth], path[depth-1])
+			if value {
+				if err := spend(path[depth]); err != nil { // the library keeps one without keys too
+					return deepest, err
+				}
+			}
 			if deepest = max(deepest, depth); depth > most {
 				return deepest, errors.New("nested too deeply")
 			}

@@ -151,6 +151,7 @@ func TestTOML_BoundsTheWholeFile(t *testing.T) {
 		return b.String() + after
 	}
 	nested := key("a", 16) + "={" + strings.Repeat(key("a", 13)+"={", 6)
+	less := key("a", 16) + "={" + strings.Repeat(key("a", 13)+"={", 5)
 	for name, content := range map[string]func() string{
 		"nested tables": func() string {
 			return fill(nested, func(i int) string { return key(fmt.Sprint("k", i), 11) + "=1," }, "z=1"+strings.Repeat("}", 7))
@@ -165,6 +166,12 @@ func TestTOML_BoundsTheWholeFile(t *testing.T) {
 			return fill("", func(i int) string { return "[" + key(fmt.Sprint("k", i), 16) + "]\n" }, "")
 		},
 		"array of tables": func() string { return fill("a=[", func(int) string { return "{" + key("a", 16) + "=1}," }, "]") },
+		"empty tables": func() string {
+			return fill(less+"x=[", func(int) string { return "{}," }, "]"+strings.Repeat("}", 6))
+		},
+		"empty arrays": func() string {
+			return fill(less+"x=[", func(int) string { return "[]," }, "]"+strings.Repeat("}", 6))
+		},
 		"few parts": func() string {
 			return fill(strings.Repeat(key("a", 4)+"={", 4), func(i int) string { return key(fmt.Sprint("k", i), 4) + "=1," }, "z=1"+strings.Repeat("}", 4))
 		},
