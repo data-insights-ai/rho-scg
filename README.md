@@ -74,8 +74,18 @@ scg add express     # checks the newest version, then installs exactly that one
 The answer is allow, ask or block, with the reason: a version only hours old, another
 publisher than before, a new install script, a name that does not exist. Claude Code
 gets the same check with `scg hook`, other AI agents with `scg mcp`, and
-`.scg.yaml` says what your repository refuses:
-[docs/before-install.md](docs/before-install.md).
+`.scg.yaml` says what your repository refuses. With a key, the policy of your organization
+applies beside it: [docs/before-install.md](docs/before-install.md).
+
+### A signed record of a check
+
+```bash
+scg check --record-file scg-record.json    # needs a key and a plan with records
+scg record verify scg-record.json          # offline
+```
+
+The platform signs what the check reported, and apart from that what it knew itself. What
+this proves and what not: [docs/records.md](docs/records.md).
 
 ## Which attacks this is about
 
@@ -96,7 +106,8 @@ record does not warn a project that accepted the malicious version into it.
 |---|---|---|
 | `scg init` | Read the project, resolve all dependencies, write `scg.lock` | 0 = success, 2 = operational |
 | `scg add PACKAGE...` | Check packages before they are installed, then install the versions that were checked (`--dry-run` only checks) | 0 = allowed, 1 = refused or left to a person, 2 = operational |
-| `scg check` | Verify the baseline signature, compare the project's current dependencies with the baseline, and compare the recorded entries with live state | 0 = clean, 1 = drift or a dependency outside the baseline, 2 = operational |
+| `scg check` | Verify the baseline signature, compare the project's current dependencies with the baseline, and compare the recorded entries with live state (`--record` has the result signed) | 0 = clean, 1 = drift, a dependency outside the baseline or a version a policy refuses, 2 = operational |
+| `scg record verify FILE` | Verify and show a signed record of a check, offline | 0 = signed by the platform, 1 = not, 2 = not readable |
 | `scg update` | Re-resolve all dependencies, update `scg.lock` | 0 = success, 2 = operational |
 | `scg scope --step NAME` | Report which forbidden secrets a step can see (`--sanitize` clears them inside scg only) | 0 = clean, 1 = violations, 2 = operational |
 | `scg audit` | Full security report (drift + secret exposure) | 0 = clean, 1 = issues, 2 = operational |
@@ -113,7 +124,9 @@ result with the same exit code the terminal run would have. `check` and
 `audit` include the findings: `summary` (total, verified, drifted, unverified),
 `drift[]` (ecosystem, reference, both hashes, severity, detail),
 `unverified[]`, `notices[]` (unusual about how a dependency was published; does
-not fail the run), `changes[]` (what differs from the baseline) and
+not fail the run), `refused[]` and `accepted[]` (what a policy blocks, and what an
+exception lets pass, with `policy`: `organization` or `repository`), `record` (of
+`--record`: `id`, or `error`), `changes[]` (what differs from the baseline) and
 `not_covered[]` (what cannot be checked, with the reason); `scope` includes `violations[]`, the tool and where its profile
 came from (`seed` for a hand-written profile, `derived` for one read from the action's own manifest, plus `+override` when your organization's override applied).
 
@@ -136,7 +149,7 @@ Zero-config by default. Optional environment variables:
 | Variable | Default | Purpose |
 |---|---|---|
 | `SCG_API_KEY` | (none) | API key of your organization; without it `scg login` credentials are used, else anonymous |
-| `SCG_REPO` | (detected) | Repository name for `watch`, e.g. `github.com/acme/app` |
+| `SCG_REPO` | (detected) | Repository name for `watch` and `check --record`, e.g. `github.com/acme/app` |
 | `SCG_PLATFORM_URL` | `https://scg.data-insights.ai` | Platform API endpoint |
 | `SCG_LOCKFILE` | `scg.lock` | Lockfile path |
 | `SCG_WORKFLOW_DIR` | `.github/workflows` | Workflow directory |
@@ -151,7 +164,7 @@ Docker Hub account or registry credentials of any kind.
 |---|---|
 | 0 | Clean — everything verified |
 | 1 | Finding — drift, a dependency the baseline does not have, a secret violation, or no valid baseline to compare with |
-| 2 | Operational — SCG could not complete the check (platform unreachable, budget spent, or its data too old to trust) or could not read a project file |
+| 2 | Operational — SCG could not complete the check (platform unreachable, budget spent, or its data too old to trust), could not read a project file or a policy, or got no record where `--record` asked for one |
 | 64 | Wrong usage — an unknown flag, command or step |
 
 Fail your build on 1. Retry on 2: it says nothing about your dependencies, only
@@ -202,6 +215,8 @@ Enterprise. Each package has a public page, for example
 |---|---|
 | [Architecture](docs/architecture.md) | Platform-first design, data flow, package structure |
 | [Security Model](docs/security-model.md) | Threat model, trust boundaries, input validation |
+| [Before an install](docs/before-install.md) | `scg add`, the hook, the MCP server and the policies |
+| [Records](docs/records.md) | Signed records of a check, and what they prove |
 | [Signing](docs/signing.md) | How the platform signs, and what that proves |
 | [Getting Started](docs/getting-started.md) | Installation, first run, CI integration |
 | [Lockfile Spec](docs/lockfile-spec.md) | `scg.lock` format, fields, signing |

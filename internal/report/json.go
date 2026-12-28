@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"time"
 
 	"github.com/data-insights-ai/rho-scg/internal/advise"
 	"github.com/data-insights-ai/rho-scg/internal/drift"
@@ -32,8 +33,11 @@ type Document struct {
 	Unverified []string        `json:"unverified,omitempty"`
 	// Notices are reasons to look at a dependency; they do not fail a check.
 	Notices []documentNotice `json:"notices,omitempty"`
-	// Refused are what the policy of the repository blocks.
-	Refused []documentNotice `json:"refused,omitempty"`
+	// Refused are what a policy blocks, Accepted what an exception lets pass.
+	Refused  []documentNotice `json:"refused,omitempty"`
+	Accepted []documentNotice `json:"accepted,omitempty"`
+	// Record is what check --record had signed.
+	Record *DocumentRecord `json:"record,omitempty"`
 	// Changes are the differences between project and baseline, NotCovered the
 	// dependencies nothing is checked for.
 	Changes    []documentChange `json:"changes,omitempty"`
@@ -107,12 +111,24 @@ type documentNotice struct {
 	Reference string `json:"reference"`
 	Kind      string `json:"kind"`
 	Detail    string `json:"detail"`
+	// Policy is whose policy judged it: "organization" or "repository".
+	Policy     string `json:"policy,omitempty"`
+	Accepted   string `json:"accepted,omitempty"`
+	AcceptedBy string `json:"accepted_by,omitempty"`
+}
+
+// DocumentRecord names a record, or says why there is none.
+type DocumentRecord struct {
+	ID         string    `json:"id,omitempty"`
+	RecordedAt time.Time `json:"recorded_at,omitzero"`
+	File       string    `json:"file,omitempty"`
+	Error      string    `json:"error,omitempty"`
 }
 
 func NoticeEntries(notices []drift.Notice) []documentNotice {
 	var out []documentNotice
 	for _, n := range notices {
-		out = append(out, documentNotice{n.Ecosystem, n.Reference, n.Kind, n.Detail})
+		out = append(out, documentNotice{n.Ecosystem, n.Reference, n.Kind, n.Detail, n.Source, n.Accepted, n.AcceptedBy})
 	}
 	return out
 }

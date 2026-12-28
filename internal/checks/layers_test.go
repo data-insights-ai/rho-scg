@@ -28,7 +28,8 @@ var mayImport = map[string][]string{
 	"policy":             {"api", "internal/repo"},
 	"record":             {"policy"},
 	"internal/install":   {"api", "internal/repo", "parser"},
-	"internal/advise":    {"api", "internal/install", "internal/platform", "policy", "parser"},
+	"internal/rules":     {"internal/platform", "policy", "record"},
+	"internal/advise":    {"api", "internal/install", "internal/platform", "internal/rules", "policy", "parser", "record"},
 	"internal/mcp":       {},
 	"internal/project":   {"internal/fault", "parser"},
 	"internal/scope":     {"api", "internal/fault", "parser"},
@@ -36,10 +37,10 @@ var mayImport = map[string][]string{
 	"internal/drift":     {"api", "internal/lookup", "manifest", "resolver"},
 	"internal/baseline":  {"api", "internal/fault", "internal/lookup", "internal/platform", "internal/repo", "internal/selection", "manifest", "parser", "resolver"},
 	"internal/audit":     {"api", "internal/drift", "internal/fault", "internal/platform", "internal/scope", "internal/selection", "manifest", "parser", "resolver"},
-	"internal/report": {"api", "internal/advise", "internal/audit", "internal/baseline", "internal/config", "internal/drift", "internal/lookup", "policy", "internal/scope",
-		"internal/selection", "parser", "resolver"},
-	"cmd/scg": {"api", "internal/advise", "internal/audit", "internal/baseline", "internal/config", "internal/drift", "internal/fault", "internal/install", "internal/login", "internal/mcp",
-		"internal/platform", "policy", "internal/project", "internal/repo", "internal/report", "internal/scope", "internal/selection", "manifest", "parser", "resolver"},
+	"internal/report": {"api", "internal/advise", "internal/audit", "internal/baseline", "internal/config", "internal/drift", "internal/lookup", "policy", "internal/rules", "internal/scope",
+		"internal/selection", "parser", "record", "resolver"},
+	"cmd/scg": {"api", "internal/advise", "internal/audit", "internal/baseline", "internal/config", "internal/drift", "internal/fault", "internal/install", "internal/login", "internal/lookup", "internal/mcp",
+		"internal/platform", "policy", "internal/project", "internal/repo", "internal/report", "internal/rules", "internal/scope", "internal/selection", "manifest", "parser", "record", "resolver"},
 }
 
 func TestPackagesImportOnlyWhatTheyMay(t *testing.T) {

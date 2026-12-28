@@ -77,8 +77,12 @@ Users interact with:
    b. Compare live digest vs. locked digest
    c. If different: CRITICAL drift (possible tag hijack)
 5. A tool the platform cannot answer for, or whose digest is past its freshness budget, is reported unverified
-6. Report results
-7. Exit 0 (clean), 1 (finding, also when other entries could not be verified) or 2 (something could not be verified: an SCG failure, not a finding)
+6. Judge what is known about each version by the policy of the organization (GET /v1/policy, only with a key)
+   and by .scg.yaml, each by itself (internal/rules); a policy that cannot be read makes the check incomplete
+7. Report results
+8. With --record: send record.Report to POST /v1/records, verify the signed answer against record.PublicKey,
+   compare it with what was sent (cmd/scg/record.go). It never improves the exit code
+9. Exit 0 (clean), 1 (finding, also when other entries could not be verified) or 2 (something could not be verified: an SCG failure, not a finding)
 ```
 
 ### `scg scope`
@@ -103,6 +107,12 @@ There is no local fallback: if the platform cannot sign, `scg init` fails. The
 key inside the lockfile is informational; verification uses the platform key
 compiled into the CLI (`manifest.PlatformPublicKey`), so a lockfile signed by
 any other key is rejected.
+
+### Records of checks
+
+`scg check --record` gets a record signed with another key, `record.PublicKey`, also
+compiled in. `/v1/sign` signs any bytes for anybody, so the lockfile key could not vouch
+for a record. See [records.md](records.md).
 
 ## Supported Ecosystems
 

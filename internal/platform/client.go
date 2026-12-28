@@ -358,9 +358,17 @@ func statusError(resp *http.Response) error {
 			return ErrNoPackage
 		}
 		return ErrNotFound
+	case resp.StatusCode == http.StatusRequestEntityTooLarge:
+		return ErrTooLarge
 	case resp.StatusCode >= 500:
 		return fmt.Errorf("%w: platform returned %d", ErrUnavailable, resp.StatusCode)
 	default:
+		var body struct {
+			Error string `json:"error"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&body) == nil && body.Error != "" {
+			return fmt.Errorf("platform returned %d: %s", resp.StatusCode, body.Error)
+		}
 		return fmt.Errorf("platform returned %d", resp.StatusCode)
 	}
 }
@@ -559,4 +567,44 @@ func (c *Client) PrivateIntelSTIX(ctx context.Context, limit int) (json.RawMessa
 		return nil, err
 	}
 	return raw, nil
+}
+
+// OrganizationPolicy is the text of the organization's policy, empty if it has
+// none. A platform that does not know the question has none either.
+func (c *Client) OrganizationPolicy(ctx context.Context) (string, error) {
+	if !c.IsConfigured() {
+		return "", ErrNotConfigured
+	}
+	const cacheKey = "policy" // for scg mcp, which runs for days
+	if cached, ok := getCache[string](c, cacheKey); ok {
+		return cached, nil
+	}
+	var resp api.PolicyResponse
+	if err := c.get(ctx, "/v1/policy", &resp); err != nil && !errors.Is(err, ErrNotFound) {
+		return "", err
+	}
+	c.setCache(cacheKey, resp.Text)
+	return resp.Text, nil
+}
+
+// MaxReportBytes is the largest report of a check that is sent: the answer
+// repeats it in base64 and has to stay below maxResponseBytes.
+const MaxReportBytes = 6 << 20
+
+// ErrTooLarge means the platform does not take a request of that size.
+var ErrTooLarge = errors.New("too large for the platform")
+
+// Record has a check recorded; report is a record.Report.
+func (c *Client) Record(ctx context.Context, report []byte) (*api.RecordResponse, error) {
+	if !c.IsConfigured() {
+		return nil, ErrNotConfigured
+	}
+	if len(report) > MaxReportBytes {
+		return nil, ErrTooLarge
+	}
+	var resp api.RecordResponse
+	if err := c.post(ctx, "/v1/records", report, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
 }

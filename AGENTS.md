@@ -31,6 +31,7 @@ make cover-gate # total coverage of 75 % or more; raise it, never lower it
 | `internal/baseline` | creating, signing and reading `scg.lock` |
 | `internal/selection` | declared dependencies against recorded ones |
 | `internal/drift`, `internal/lookup` | recorded digests against current ones |
+| `internal/rules` | the policies that apply together: the repository's and the organization's |
 | `internal/scope`, `internal/audit` | secrets against profiles; the whole report |
 | `internal/report` | output for people, JSON, SARIF |
 | `internal/platform`, `internal/login`, `internal/config` | the API client, signing in, settings |

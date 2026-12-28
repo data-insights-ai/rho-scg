@@ -13,8 +13,10 @@ import (
 	"github.com/data-insights-ai/rho-scg/api"
 	"github.com/data-insights-ai/rho-scg/internal/install"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
+	"github.com/data-insights-ai/rho-scg/internal/rules"
 	"github.com/data-insights-ai/rho-scg/parser"
 	"github.com/data-insights-ai/rho-scg/policy"
+	"github.com/data-insights-ai/rho-scg/record"
 )
 
 // Platform is what is asked.
@@ -31,16 +33,16 @@ type Answer struct {
 	Reference   string    `json:"reference"`
 	Hash        string    `json:"hash,omitempty"`
 	PublishedAt time.Time `json:"published_at,omitzero"`
-	policy.Verdict
+	rules.Verdict
 	// Unchecked says why nothing is known. The action is ask then: it is
 	// neither harmless nor a finding.
 	Unchecked string `json:"unchecked,omitempty"`
 }
 
-// Advisor asks the platform and applies the policy.
+// Advisor asks the platform and applies the policies.
 type Advisor struct {
 	Platform Platform
-	Policy   policy.Policy
+	Policies rules.Set
 	// Again is how long to wait before asking once more about versions whose
 	// history the platform is still reading.
 	Again time.Duration
@@ -64,7 +66,7 @@ func (a Advisor) Advise(ctx context.Context, packages []install.Package) []Answe
 			}
 			version, err := a.Platform.Newest(ctx, string(p.Ecosystem), name)
 			if errors.Is(err, platform.ErrNoPackage) {
-				out[i].Verdict = a.Policy.Judge(policy.Facts{Ecosystem: string(p.Ecosystem), Reference: p.Name, NotFound: true}, time.Now())
+				out[i].Verdict = a.Policies.Judge(policy.Facts{Ecosystem: string(p.Ecosystem), Reference: p.Name, NotFound: true}, time.Now())
 				continue
 			}
 			if err != nil {
@@ -119,11 +121,11 @@ func (a Advisor) resolve(ctx context.Context, out []Answer, indexes []int) (unkn
 			out[i].Uncheck("SCG gave no answer for it")
 		case item.Code == api.CodeNotFound:
 			facts.NotFound = true
-			out[i].judge(a.Policy, facts, now)
+			out[i].judge(a.Policies, facts, now)
 		case item.Error != "":
 			out[i].Uncheck("SCG could not check it: " + item.Error)
 		case item.Hash == "":
-			out[i].judge(a.Policy, facts, now)
+			out[i].judge(a.Policies, facts, now)
 			out[i].Uncheck("SCG gave no digest for it")
 		case item.Stale:
 			out[i].Uncheck("its registry could not be asked just now; what SCG knows is too old to rely on")
@@ -131,7 +133,7 @@ func (a Advisor) resolve(ctx context.Context, out []Answer, indexes []int) (unkn
 			out[i].Uncheck("it comes from " + out[i].Package.Address + ", without a digest to compare")
 		default:
 			out[i].Hash, out[i].PublishedAt = item.Hash, item.PublishedAt
-			out[i].judge(a.Policy, facts, now)
+			out[i].judge(a.Policies, facts, now)
 			if item.PublishedAt.IsZero() {
 				unknown = append(unknown, i)
 			}
@@ -157,21 +159,21 @@ func sameFile(p install.Package, published string) (same, comparable bool) {
 	return true, true
 }
 
-func (a *Answer) judge(p policy.Policy, f policy.Facts, now time.Time) {
+func (a *Answer) judge(p rules.Set, f policy.Facts, now time.Time) {
 	a.Verdict, a.Unchecked = p.Judge(f, now), ""
 }
 
 // Compare changes the answer if p, the package as it would be installed, is
 // another file than the one the answer is about.
-func (a *Answer) Compare(rules policy.Policy, p install.Package) {
-	if slices.ContainsFunc(a.Reasons, func(r policy.Reason) bool { return r.Rule == policy.RuleNotFound }) {
+func (a *Answer) Compare(policies rules.Set, p install.Package) {
+	if slices.ContainsFunc(a.Reasons, func(r record.Reason) bool { return r.Rule == policy.RuleNotFound }) {
 		return // the public registry has no file to compare with, as the answer says already
 	}
 	switch same, comparable := sameFile(p, a.Hash); {
 	case p.Unclear != "":
 		a.Uncheck(p.Unclear)
 	case comparable && !same:
-		other := rules.Judge(policy.Facts{Ecosystem: a.Ecosystem, Reference: a.Reference, PublishedAt: a.PublishedAt, OtherFile: true}, time.Now())
+		other := policies.Judge(policy.Facts{Ecosystem: a.Ecosystem, Reference: a.Reference, PublishedAt: a.PublishedAt, OtherFile: true}, time.Now())
 		for _, r := range other.Reasons {
 			if r.Rule == policy.RuleOtherFile {
 				a.Reasons = append(a.Reasons, r)
@@ -220,7 +222,7 @@ func Explain(answers []Answer) string {
 		}
 		for _, r := range a.Reasons {
 			if r.Action != policy.Allow {
-				_, _ = fmt.Fprintf(&b, "%s: %s: %s.\n", a.Reference, r.Rule, r.Detail)
+				_, _ = fmt.Fprintf(&b, "%s: %s: %s%s.\n", a.Reference, r.Rule, r.Detail, rules.Of(r.Source))
 			}
 		}
 	}

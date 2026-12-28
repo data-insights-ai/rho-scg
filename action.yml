@@ -48,6 +48,16 @@ inputs:
       github/codeql-action/upload-sarif.
     required: false
     default: ''
+  record:
+    description: >-
+      In check mode, have the platform sign a record of the check, whatever its
+      result. Needs SCG_API_KEY in the environment. See docs/records.md.
+    required: false
+    default: 'false'
+  record-file:
+    description: 'Like record, and write the signed record to this path'
+    required: false
+    default: ''
   watch:
     description: >-
       In init mode, upload the signed lockfile afterwards so the platform
@@ -57,7 +67,7 @@ inputs:
     default: 'false'
   repo:
     description: >-
-      Repository name for watch (defaults to GITHUB_REPOSITORY).
+      Repository name for watch and record (defaults to GITHUB_REPOSITORY).
     required: false
     default: ''
   version:
@@ -176,8 +186,10 @@ runs:
         SCG_JSON: ${{ inputs.json }}
         SCG_SARIF: ${{ inputs.sarif }}
         SCG_TIMEOUT: ${{ inputs.timeout }}
+        SCG_RECORD: ${{ inputs.record }}
+        SCG_RECORD_FILE: ${{ inputs.record-file }}
         SCG_WATCH: ${{ inputs.watch }}
-        SCG_WATCH_REPO: ${{ inputs.repo }}
+        SCG_REPO_NAME: ${{ inputs.repo }}
       run: |
         set -uo pipefail
 
@@ -197,6 +209,15 @@ runs:
             if [ -n "$SCG_SARIF" ]; then
               ARGS+=(--sarif "$SCG_SARIF")
             fi
+            if [ "$SCG_RECORD" = "true" ] || [ -n "$SCG_RECORD_FILE" ]; then
+              ARGS+=(--record)
+              if [ -n "$SCG_RECORD_FILE" ]; then
+                ARGS+=(--record-file "$SCG_RECORD_FILE")
+              fi
+              if [ -n "$SCG_REPO_NAME" ]; then
+                ARGS+=(--repo "$SCG_REPO_NAME")
+              fi
+            fi
             ;;
           scope)
             if [ -z "$SCG_STEP_NAME" ]; then
@@ -214,8 +235,8 @@ runs:
             ARGS=(init --lockfile "$SCG_LOCKFILE" --workflows "$SCG_WORKFLOWS")
             if [ "$SCG_WATCH" = "true" ]; then
               ARGS+=(--watch)
-              if [ -n "$SCG_WATCH_REPO" ]; then
-                ARGS+=(--repo "$SCG_WATCH_REPO")
+              if [ -n "$SCG_REPO_NAME" ]; then
+                ARGS+=(--repo "$SCG_REPO_NAME")
               fi
             fi
             ;;

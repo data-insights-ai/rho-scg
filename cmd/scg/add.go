@@ -19,6 +19,7 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/install"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
 	"github.com/data-insights-ai/rho-scg/internal/report"
+	"github.com/data-insights-ai/rho-scg/internal/rules"
 	"github.com/data-insights-ai/rho-scg/policy"
 )
 
@@ -26,13 +27,14 @@ import (
 // somebody asks for the first time.
 const askAgain = 4 * time.Second
 
-// newAdvisor judges packages by the policy of the repository dir lies in.
-func newAdvisor(client *platform.Client, dir string) (advise.Advisor, error) {
-	rules, err := policy.Find(dir)
+// newAdvisor judges packages by the policies that apply in dir. Without one of
+// them it could allow what that one refuses, so there is no advisor then.
+func newAdvisor(ctx context.Context, client *platform.Client, dir string) (advise.Advisor, error) {
+	policies, err := rules.Read(ctx, client, dir)
 	if err != nil {
-		return advise.Advisor{}, fault.Operationalf("read policy: %w", err)
+		return advise.Advisor{}, fault.Operationalf("%w", err)
 	}
-	return advise.Advisor{Platform: client, Policy: rules, Again: askAgain}, nil
+	return advise.Advisor{Platform: client, Policies: policies, Again: askAgain}, nil
 }
 
 func runAdd(ctx context.Context, args []string) error {
@@ -158,7 +160,7 @@ const depsChecked = "checked"
 // that can be known; dependencies says how far. Its error is nil if they may be
 // installed; plan is what was compared, nil where that was not possible.
 func checkBefore(ctx context.Context, client *platform.Client, m install.Manager, packages []install.Package, mayAsk bool) (answers []advise.Answer, dependencies string, plan *install.Plan, err error) {
-	advisor, err := newAdvisor(client, ".")
+	advisor, err := newAdvisor(ctx, client, ".")
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -212,7 +214,7 @@ func compareWithPlan(ctx context.Context, client *platform.Client, advisor advis
 		return "", nil, nil, fault.Operationalf("prepare the install: %w", err)
 	}
 	for n, i := range at {
-		named[i].Compare(advisor.Policy, plan.Named[n])
+		named[i].Compare(advisor.Policies, plan.Named[n])
 	}
 	if client.IsConfigured() {
 		return depsChecked, advisor.Advise(ctx, plan.Brought), &plan, nil
@@ -242,7 +244,7 @@ func decide(answers []advise.Answer, mayAsk bool) error {
 	case action == policy.Allow:
 		return nil
 	case action == policy.Block:
-		return errors.New("refused by the policy of this repository")
+		return errors.New("refused by the policy")
 	case mayAsk && term.IsTerminal(int(os.Stdin.Fd())):
 		report.Printf(os.Stdout, "\n  Install anyway? [y/N] ")
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -253,5 +255,5 @@ func decide(answers []advise.Answer, mayAsk bool) error {
 	case unchecked:
 		return fault.Operationalf("not everything could be checked, so nothing was installed")
 	}
-	return errors.New("a person has to decide this: install it yourself, or record an exception in " + policy.FileName)
+	return errors.New("a person has to decide this: install it yourself, or have an exception recorded in the policy that asks (" + policy.FileName + ", or that of your organization)")
 }

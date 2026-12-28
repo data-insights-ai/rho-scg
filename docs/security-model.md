@@ -51,6 +51,15 @@ CI environment variables           Platform signature (pinned key)
 - The signature covers the entire lockfile content (excluding the signature field itself)
 - An unsigned lockfile, or one signed by any other key, is an error; there is no bypass flag
 
+### Records of checks
+- A record (`scg check --record`) is signed with a key of its own; `scg` verifies it against `record.PublicKey`, compiled in, and refuses to ask for records without one
+- The signature vouches for who reported what and when, not for the truth of the report; what the platform knew itself stands apart ([records.md](records.md))
+- The name of the repository is sent without credentials, and declarations as they stand in `scg.lock`, without user names, passwords and queries
+
+### Policies
+- Whoever can change `.scg.yaml` can loosen it; the policy of the organization is out of a pull request's reach and is judged separately, so nothing in the repository lifts its rules
+- It applies only where a key is configured: a run without the key does not know it
+
 ## Input Validation
 
 - YAML parsing uses `gopkg.in/yaml.v3` with no custom unsafe options
@@ -65,6 +74,8 @@ CI environment variables           Platform signature (pinned key)
 - Unknown tools (no DSM profile): **warn** but allow (fail-open)
 - Unsigned lockfile: **error** on `scg check` (fail-closed)
 - Digest mismatch: **halt** the build (fail-closed)
+- Policy that cannot be fetched or read: **incomplete**, exit code 2; `scg add` installs nothing, the hook asks (fail-closed)
+- Record asked for but not made: exit code 2 if the check passed (fail-closed)
 - GitHub API failure: **error** with clear message (fail-closed)
 - `--strict` flag: treats all warnings as errors (full fail-closed)
 

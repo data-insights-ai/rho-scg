@@ -50,6 +50,8 @@ func main() {
 		err = runMCP(ctx, os.Args[2:])
 	case "hook":
 		err = runHook(ctx, os.Args[2:])
+	case "record":
+		err = runRecord(os.Args[2:])
 	case "scope":
 		err = runScope(ctx, os.Args[2:])
 	case "audit":
@@ -151,6 +153,7 @@ func runCheck(ctx context.Context, args []string) error {
 	workflowDir := fs.String("workflows", cfg.WorkflowDir, "workflow directory to scan")
 	jsonOut := fs.Bool("json", false, "output results as JSON")
 	sarif := fs.String("sarif", "", "write findings as SARIF to this path (for GitHub code scanning)")
+	recording := recordingFlags(fs)
 	timeout := fs.String("timeout", "", "overall time limit, e.g. 90s or 5m (0 disables)")
 	verbose := fs.Bool("verbose", false, "show detailed resolution progress")
 	if err := parseFlags(fs, args); err != nil {
@@ -164,17 +167,30 @@ func runCheck(ctx context.Context, args []string) error {
 	ctx, cancel := withCommandDeadline(ctx, limit)
 	defer cancel()
 
+	forCheck := recording.forCheck(limit)
+	checking, stop := withCommandDeadline(ctx, forCheck)
+	defer stop()
+
 	logger := makeLogger(*verbose)
 
 	var outcome checkOutcome
+	var recorded *report.DocumentRecord
 	return finish(*jsonOut, &report.Document{Command: "check"}, func() (err error) {
-		outcome, err = doCheckDetailed(ctx, logger, *rootFlag, *workflowDir, *lockfile, *sarif)
-		return classifyDeadline(ctx, err, limit)
+		outcome, err = doCheckDetailed(checking, logger, *rootFlag, *workflowDir, *lockfile, *sarif)
+		if !outcome.found() { // a finding stays one when the time ran out for the rest
+			err = classifyDeadline(checking, err, forCheck)
+		}
+		if recording.asked() {
+			recorded, err = recording.after(ctx, newClient(), *lockfile, outcome, err)
+		}
+		return err
 	}, func(result *report.Document) string {
 		result.Summary = &report.Summary{Total: outcome.Total, Verified: outcome.Verified, Drifted: len(outcome.Results), Unverified: len(outcome.Warnings)}
 		result.Drift = report.DriftEntries(outcome.Results)
 		result.Notices = report.NoticeEntries(outcome.Notices)
 		result.Refused = report.NoticeEntries(outcome.Refused)
+		result.Accepted = report.NoticeEntries(outcome.Accepted)
+		result.Record = recorded
 		result.Unverified = outcome.Warnings
 		result.Changes = report.ChangeEntries(outcome.Selection)
 		result.NotCovered = report.GapEntries(outcome.NotCovered)
@@ -286,6 +302,8 @@ Commands:
             allowed, a question, or refused, with the reason
   init      Scan workflows, resolve dependencies, write scg.lock
   check     Validate scg.lock against live state
+  record    "record verify FILE" verifies and shows a record that
+            "check --record" had signed; asks nobody
   update    Re-resolve all dependencies, update scg.lock
   scope     Audit and sanitize secrets for a specific step
   audit     Full security report (run in CI where secrets are injected)
@@ -305,6 +323,8 @@ Flags (where they apply; scg <command> -h lists them):
   --json                Output results as JSON (machine-readable)
   --lockfile PATH       Lockfile path (default: scg.lock)
   --sarif PATH          Write findings as SARIF (check only, for code scanning)
+  --record              Have the platform sign a record of the check (check only)
+  --record-file PATH    The same, and write the signed record to PATH
   --timeout DURATION    Overall time limit, e.g. 90s or 5m (default 5m, 0 disables)
   --workflows DIR       Workflow directory (default: .github/workflows)
 
@@ -329,10 +349,10 @@ Examples:
 Exit codes:
   0   clean — everything verified
   1   finding — drift, a dependency outside the baseline, a lockfile that
-      cannot be trusted, a version the policy (.scg.yaml) refuses, or a
-      secret violation. Fail the build on this.
+      cannot be trusted, a version a policy (.scg.yaml or your
+      organization's) refuses, or a secret violation. Fail the build on this.
   2   operational — SCG could not complete the check (platform unreachable,
-      rate limited, or its data was stale). Not a finding; retry.
+      rate limited, its data stale, or no record where one was asked for). Not a finding; retry.
   64  usage — the command was called wrongly
 
 Learn more: https://scg.data-insights.ai

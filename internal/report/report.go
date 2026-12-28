@@ -17,6 +17,7 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/baseline"
 	"github.com/data-insights-ai/rho-scg/internal/drift"
 	"github.com/data-insights-ai/rho-scg/internal/lookup"
+	"github.com/data-insights-ai/rho-scg/internal/rules"
 	"github.com/data-insights-ai/rho-scg/internal/scope"
 	"github.com/data-insights-ai/rho-scg/internal/selection"
 	"github.com/data-insights-ai/rho-scg/parser"
@@ -137,18 +138,31 @@ func Notices(w io.Writer, notices []drift.Notice) {
 	}
 	Printf(w, "\n  Worth a look (%d); this does not fail a check:\n", len(notices))
 	for _, n := range notices {
-		Warning(w, "%-40s %s", n.Reference, Dim(printable(n.Detail)))
+		Warning(w, "%-40s %s", n.Reference, Dim(printable(n.Detail)+rules.Of(n.Source)))
 	}
 }
 
-// Refused lists what the policy at path blocks.
-func Refused(w io.Writer, path string, refused []drift.Notice) {
+// Accepted lists what a policy would have refused or asked about, if nobody had
+// recorded an exception.
+func Accepted(w io.Writer, accepted []drift.Notice) {
+	if len(accepted) == 0 {
+		return
+	}
+	Printf(w, "\n  Accepted by an exception (%d):\n", len(accepted))
+	for _, n := range accepted {
+		why := rules.Accepted(policy.Reason{Accepted: n.Accepted, AcceptedBy: n.AcceptedBy})
+		Printf(w, "    %-40s %s\n", printable(n.Reference), Dim(printable(n.Kind+", "+why)+rules.Of(n.Source)))
+	}
+}
+
+// Refused lists what the policies block.
+func Refused(w io.Writer, refused []drift.Notice) {
 	Printf(w, "\n  %s\n\n", Red(Bold("REFUSED BY THE POLICY")))
 	for _, n := range refused {
-		Failure(w, "%s: %s", n.Reference, n.Kind)
+		Failure(w, "%s: %s%s", printable(n.Reference), printable(n.Kind), rules.Of(n.Source))
 		Printf(w, "      %s\n", Dim(printable(n.Detail)))
 	}
-	Printf(w, "\n  %s\n\n", Dim("Choose another version, or record an exception with a reason in "+path+"."))
+	Printf(w, "\n  %s\n\n", Dim("Choose another version, or have an exception with a reason recorded in the policy that refuses it."))
 }
 
 // Advice says what follows from the answers about packages before an install.
@@ -168,9 +182,9 @@ func Advice(w io.Writer, answers []advise.Answer) {
 		for _, r := range a.Reasons {
 			switch {
 			case r.Accepted != "":
-				Printf(w, "      %s\n", Dim(printable(r.Rule+": "+r.Detail+" (accepted: "+r.Accepted+")")))
+				Printf(w, "      %s\n", Dim(printable(r.Rule+": "+r.Detail+" ("+rules.Accepted(r.Reason)+")")+rules.Of(r.Source)))
 			case r.Action != policy.Allow:
-				Printf(w, "      %s: %s\n", r.Rule, printable(r.Detail))
+				Printf(w, "      %s: %s%s\n", r.Rule, printable(r.Detail), rules.Of(r.Source))
 			}
 		}
 	}

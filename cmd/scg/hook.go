@@ -18,6 +18,16 @@ import (
 // would run unchecked.
 const hookTimeout = 45 * time.Second
 
+// policyTimeout is how long somebody waits for the policy of the organization
+// before the answer is "ask".
+const policyTimeout = 10 * time.Second
+
+func quickAdvisor(ctx context.Context, client *platform.Client, dir string) (advise.Advisor, error) {
+	ctx, cancel := context.WithTimeout(ctx, policyTimeout)
+	defer cancel()
+	return newAdvisor(ctx, client, dir)
+}
+
 // runHook answers a PreToolUse hook of Claude Code for its Bash tool.
 func runHook(ctx context.Context, args []string) error {
 	if err := parseFlags(newFlags("hook"), args); err != nil {
@@ -49,7 +59,7 @@ func doHook(ctx context.Context, client *platform.Client, in io.Reader, out io.W
 		return nil
 	}
 	action, reason := policy.Ask, ""
-	if advisor, err := newAdvisor(client, call.Dir); err != nil {
+	if advisor, err := quickAdvisor(ctx, client, call.Dir); err != nil {
 		reason = err.Error()
 	} else {
 		answers := advisor.Advise(ctx, packages)

@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `scg check --record` has the platform sign a record of the check, also of one that
+  failed or was incomplete; `--record-file PATH` writes it to a file, and
+  `scg record verify FILE` verifies and shows it without asking anybody. The GitHub
+  Action has the inputs `record` and `record-file`. [docs/records.md](docs/records.md)
+  says what a record proves.
+- With a key, `scg check`, `add`, `hook` and `mcp` also apply the policy of your
+  organization. It and `.scg.yaml` are judged separately and the stricter answer
+  counts; reasons name the policy they come from. If it cannot be read, the check is
+  incomplete (exit code 2) and the hook asks.
+- `by` in an exception says who accepted it. `scg check` lists what passed only
+  because of an exception; `--json` has it under `accepted`.
+- The packages `policy` and `record` can be imported.
+
+### Changed
+
+- `scg check` compares the digests also if a policy cannot be read, so that broken
+  policy no longer hides drift: exit code 1 for what was found, else 2.
+
+### Fixed
+
+- Drift that was found before the time limit ran out was reported as a timeout, exit
+  code 2 instead of 1.
+- An answer of the platform without a digest counted as drift; it is not verified.
+
 ## [0.11.0] - 2026-12-28
 
 ### Added

@@ -32,6 +32,14 @@ Keep it general, or delete it.
    every lockfile ever signed now fails to verify. Stop and restore it
    rather than shipping a CLI pinned to a key the platform no longer holds.
 
+   The same for the records key, which `record.PublicKey` pins in the source:
+
+   ```sh
+   curl -s https://scg.data-insights.ai/v1/records/pubkey
+   ```
+
+   While `record.PublicKey` is empty, `scg check --record` refuses.
+
 4. **`CHANGELOG.md`**: move the `[Unreleased]` block under the new version
    with today's date.
 

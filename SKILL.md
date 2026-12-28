@@ -30,10 +30,17 @@ scg init [--workflows DIR] [--lockfile PATH]
   digests, and write a signed lockfile (scg.lock).
   Exit: 0 = success, 2 = operational
 
-scg check [--lockfile PATH]
+scg check [--lockfile PATH] [--record] [--record-file PATH]
   Validate the lockfile against live resolution. Detects tag hijacking,
   dependency confusion, and unauthorized changes.
-  Exit: 0 = clean, 1 = drift or a dependency outside the baseline, 2 = operational
+  Applies .scg.yaml and, with a key, the policy of the organization.
+  --record has the platform sign a record of the result (needs a key).
+  Exit: 0 = clean, 1 = drift, a dependency outside the baseline or a
+  version a policy refuses, 2 = operational
+
+scg record verify FILE
+  Verify and show such a record, offline.
+  Exit: 0 = signed by the platform, 1 = not, 2 = not readable
 
 scg update [--lockfile PATH]
   Re-resolve all dependencies and update the lockfile. Use after

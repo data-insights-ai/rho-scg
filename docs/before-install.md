@@ -7,7 +7,7 @@ the same rules:
 |---|---|
 | allow | nothing unusual is known |
 | ask | a person should look at the reasons, or SCG could not check it |
-| block | the policy of the repository refuses it |
+| block | a policy refuses it, the repository's or the organization's |
 
 "Allow" does not say that the code is harmless: SCG does not read it. It says that
 nothing about the way the version was published is unusual.
@@ -68,7 +68,7 @@ is for those.
 
 It reads commands as people and agents usually write them. An agent that wants to
 get around it can, and it can edit the policy as well: protect `.scg.yaml` with a
-code owner. `scg check` in CI looks at what was really installed.
+code owner, or use a policy of the organization. `scg check` in CI looks at what was really installed.
 
 ## For other agents
 
@@ -104,7 +104,8 @@ rules:                     # allow, ask or block; what is not named stays at ask
 exceptions:
   - package: npm:left-pad@1.3.0   # or npm:left-pad for every version
     rule: install_script
-    reason: read by Dana, builds a native module
+    reason: builds a native module, read the script
+    by: Dana Example              # who accepted it; may be left out
     until: 2027-03-31             # the last day; leave it out for no end
 ```
 
@@ -112,10 +113,30 @@ An exception names `npm`, `pypi`, `github_action` or `docker` and an exact versi
 none; ranges are refused. The file is looked for from the current directory up to the
 root of the repository; without a repository, in the current directory only.
 
-`scg check` applies it as well: a recorded version that a rule blocks fails the check
+The answers show an exception with its reason and with `by`. `by` is text like the
+reason: SCG does not check who wrote it. The history of the file in git does.
+
+### The policy of the organization
+
+An organization can keep one policy of the same form on the platform. With a key
+configured (`scg login` or `SCG_API_KEY`), `scg add`, `scg hook`, `scg mcp` and `scg check`
+read it once per run (the MCP server again after five minutes) and judge by it as well:
+
+- Each policy is judged by itself, and the stricter answer counts. An exception in
+  `.scg.yaml` lifts no rule of the organization, and the other way round.
+- Each reason names the policy it comes from.
+- In a repository without `.scg.yaml` only the organization's policy applies. The defaults
+  are for where there is neither; a rule the organization does not name has its default there too.
+- If it cannot be fetched or read, nothing is allowed on that basis: `scg add` installs
+  nothing and `scg check` is incomplete, both with exit code 2, and the hook asks.
+
+Without a key it is not fetched and does not apply, so give CI a key.
+
+`scg check` applies the policies as well: a recorded version that a rule blocks fails the check
 with exit code 1, one that asks is listed. One the registry does not have was not
 verified: exit code 2, whatever the policy says. A policy that cannot be read, or names a
-rule that does not exist, stops the check with exit code 2.
+rule that does not exist, makes the check incomplete: exit code 2, unless it found
+something else. What passes only because of an exception is listed.
 
 SCG knows most about npm. PyPI does not say who published a version, so of these only
 `recent`, `provenance_lost`, `file_added` and `yanked` occur there; for GitHub Actions
