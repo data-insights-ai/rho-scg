@@ -123,6 +123,7 @@ func (a Advisor) resolve(ctx context.Context, out []Answer, indexes []int) (unkn
 		case item.Error != "":
 			out[i].Uncheck("SCG could not check it: " + item.Error)
 		case item.Hash == "":
+			out[i].judge(a.Policy, facts, now)
 			out[i].Uncheck("SCG gave no digest for it")
 		case item.Stale:
 			out[i].Uncheck("its registry could not be asked just now; what SCG knows is too old to rely on")
@@ -182,9 +183,10 @@ func (a *Answer) Compare(rules policy.Policy, p install.Package) {
 	}
 }
 
-// Uncheck takes the answer back: why says what stands against it.
+// Uncheck takes an "allow" back: why says what stands against it. What the policy
+// refuses already stays refused.
 func (a *Answer) Uncheck(why string) {
-	a.Verdict, a.Unchecked = policy.Verdict{Action: policy.Ask}, why
+	a.Action, a.Unchecked = policy.Worse(a.Action, policy.Ask), why
 }
 
 // maxDetail is how much of a notice is passed on.
