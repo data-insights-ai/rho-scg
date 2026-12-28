@@ -2,6 +2,7 @@
 package report
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"maps"
@@ -93,12 +94,9 @@ func Selection(w *os.File, changes []selection.Change) {
 	Printf(w, "\n  %s\n\n", Red(Bold("DEPENDENCIES OUTSIDE THE REVIEWED BASELINE")))
 	for _, c := range changes {
 		switch c.Kind {
-		case "added", "uncovered", "altered":
-			if c.Kind == "altered" {
-				Failure(w, "another file than published: %s (%s)", c.Reference, c.Ecosystem)
-			} else {
-				Failure(w, "not in the baseline: %s (%s)", c.Reference, c.Ecosystem)
-			}
+		case "added", "uncovered", "altered", "moved":
+			what := map[string]string{"altered": "another file than published", "moved": "another registry than recorded"}[c.Kind]
+			Failure(w, "%s: %s (%s)", cmp.Or(what, "not in the baseline"), c.Reference, c.Ecosystem)
 			if c.Reason != "" {
 				Printf(w, "      Reason: %s\n", Dim(c.Reason))
 			}

@@ -3,9 +3,11 @@
 package selection
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/data-insights-ai/rho-scg/manifest"
 	"github.com/data-insights-ai/rho-scg/parser"
@@ -15,8 +17,9 @@ import (
 // and what the reviewed baseline recorded.
 type Change struct {
 	// Kind is "added", "removed", "uncovered" for an added dependency that
-	// cannot be recorded with a digest, or "altered" for one whose lock file
-	// demands another artifact than the recorded one.
+	// cannot be recorded with a digest, "altered" for one whose lock file demands
+	// another artifact than the recorded one, or "moved" for one that belongs to
+	// another registry now.
 	Kind string
 	// Ecosystem and Reference are the identity, together. A reference alone
 	// is not an identity: the same name can come from two ecosystems, and a
@@ -28,6 +31,10 @@ type Change struct {
 	// Reason says why an uncovered one is.
 	Reason string
 }
+
+// PrivateSource begins the source of an entry that was read from a private registry;
+// its address follows.
+const PrivateSource = "private:"
 
 func (c Change) String() string {
 	if c.Where != "" {
@@ -51,32 +58,35 @@ type key struct{ ecosystem, reference string }
 // to it. A reviewed baseline only means something if it still describes the
 // project in front of you.
 func Compare(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []Change {
-	recorded := map[key]string{}
+	recorded := map[key]manifest.ToolEntry{}
 	for _, p := range lf.Pipelines {
 		for _, s := range p.Steps {
 			for _, t := range s.Tools {
-				recorded[key{t.Ecosystem, t.Reference}] = t.Hash
+				recorded[key{t.Ecosystem, t.Reference}] = t
 			}
 		}
 	}
 
-	known := map[key]bool{}
+	known := map[key]string{} // with the reason
 	for _, p := range lf.Pipelines {
 		for _, n := range p.NotCovered {
-			known[key{n.Ecosystem, n.Declaration}] = true
+			known[key{n.Ecosystem, n.Declaration}] = n.Reason
 		}
 	}
 
 	var changes []Change
 	if lf.Version >= 2 { // before, a baseline did not say what it left out
-		MoveUnprovable(declared, func(tool parser.ToolRef, declaration string) (string, bool) {
-			hash, ok := recorded[key{tool.Ecosystem, tool.Reference}]
-			return hash, !ok && known[key{tool.Ecosystem, declaration}]
+		MoveUnprovable(declared, func(tool parser.ToolRef, declaration string) (hash, reason string) {
+			if entry, ok := recorded[key{tool.Ecosystem, tool.Reference}]; ok {
+				return entry.Hash, ""
+			}
+			return "", known[key{tool.Ecosystem, declaration}]
 		})
 		for _, wf := range declared {
 			for _, u := range wf.Unsupported {
-				if key := (key{u.Ecosystem, u.Raw}); !known[key] {
-					known[key] = true
+				key := key{u.Ecosystem, u.Raw}
+				if _, ok := known[key]; !ok {
+					known[key] = u.Reason
 					changes = append(changes, Change{Kind: "uncovered", Ecosystem: u.Ecosystem, Reference: u.Raw, Where: wf.Path, Reason: u.Reason})
 				}
 			}
@@ -95,11 +105,15 @@ func Compare(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []Change {
 	for _, wf := range declared {
 		for _, tool := range wf.Tools {
 			key := key{tool.Ecosystem, tool.Reference}
-			if hash, ok := recorded[key]; ok && !altered[key] && OtherArtifact(tool.Integrity, hash) {
+			if entry, ok := recorded[key]; ok && !altered[key] && OtherArtifact(tool.Integrity, entry.Hash) {
 				altered[key] = true
+				reason := "the lock file demands a file with another digest than the published one"
+				if registry, private := strings.CutPrefix(entry.Source, PrivateSource); private {
+					reason = "the lock file demands a file with another digest than the one in " + registry + ": a public package of the same name may have taken its place"
+				}
 				changes = append(changes, Change{
 					Kind: "altered", Ecosystem: tool.Ecosystem, Reference: tool.Reference, Where: wf.Path,
-					Reason: "the lock file demands a file with another digest than the published one",
+					Reason: reason,
 				})
 			}
 		}
@@ -139,25 +153,27 @@ func OtherArtifact(integrity, published string) bool {
 	})
 }
 
-// MoveUnprovable moves npm packages from another address than the registry's to
-// what is not covered: versions npm does not have, and those so old that npm
-// published no sha512 to compare the lock file's with.
-func MoveUnprovable(files []*parser.WorkflowFile, published func(tool parser.ToolRef, declaration string) (hash string, private bool)) {
+// MoveUnprovable moves npm packages without a published file to compare with to
+// what is not covered: those published has a reason for, and those from another
+// address than the registry's that are so old that npm published no sha512.
+func MoveUnprovable(files []*parser.WorkflowFile, published func(tool parser.ToolRef, declaration string) (hash, reason string)) {
 	for _, wf := range files {
 		wf.Tools = slices.DeleteFunc(wf.Tools, func(t parser.ToolRef) bool {
-			if t.Address == "" {
+			if t.Ecosystem != "npm" {
 				return false
 			}
-			u := parser.UnsupportedRef{Ecosystem: t.Ecosystem, Raw: t.Reference + " " + t.Integrity + " from " + t.Address}
-			switch hash, private := published(t, u.Raw); {
-			case private:
-				u.Reason = "npm does not have this version, so there is no published file to compare with"
-			case hash != "" && len(parser.SHA512Digests(hash)) == 0:
-				u.Reason = "npm published no sha512 of this version, so the file from this address cannot be compared"
-			default:
+			raw := t.Reference + " " + cmp.Or(t.Integrity, "without a digest")
+			if t.Address != "" {
+				raw = t.Reference + " " + t.Integrity + " from " + t.Address
+			}
+			hash, reason := published(t, raw)
+			if reason == "" && t.Address != "" && hash != "" && len(parser.SHA512Digests(hash)) == 0 {
+				reason = "npm published no sha512 of this version, so the file from this address cannot be compared"
+			}
+			if reason == "" {
 				return false
 			}
-			wf.Unsupported = append(wf.Unsupported, u)
+			wf.Unsupported = append(wf.Unsupported, parser.UnsupportedRef{Ecosystem: t.Ecosystem, Raw: raw, Reason: reason})
 			return true
 		})
 	}

@@ -52,6 +52,9 @@ type Report struct {
 	Undeclared []string `json:"undeclared,omitempty"`
 	// NotCovered are declared dependencies that nothing is checked for.
 	NotCovered []string `json:"not_covered,omitempty"`
+	// Unnamed says in words how many private packages the lists above leave out,
+	// and what the check found about them.
+	Unnamed []string `json:"unnamed,omitempty"`
 }
 
 // Policy names a policy by the digest of its text.

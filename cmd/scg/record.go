@@ -29,12 +29,15 @@ import (
 type recording struct {
 	wanted     bool
 	file, repo string
+	// private has the report name private packages too.
+	private bool
 }
 
 func recordingFlags(fs *flag.FlagSet) *recording {
 	r := &recording{}
 	fs.BoolVar(&r.wanted, "record", false, "have the platform sign a record of this check, whatever its result (needs a key)")
 	fs.StringVar(&r.file, "record-file", "", "like --record, and write the signed record to this path")
+	fs.BoolVar(&r.private, "record-private", false, "with --record or --record-file: name the private packages in the record too, which sends their names to the platform")
 	fs.StringVar(&r.repo, "repo", "", "repository name for the record (default: detected from CI variables or .git/config)")
 	return r
 }
@@ -75,6 +78,8 @@ func (r *recording) make(ctx context.Context, client *platform.Client, lockfile 
 		return none, errors.New("a record needs the key of an organization: run 'scg login' or set SCG_API_KEY")
 	case out.LockfileSHA256 == "":
 		return none, errors.New("without a valid lockfile nothing was checked")
+	case out.Private == nil:
+		return none, errors.New("nothing was checked, and without the policy of the repository nobody knows which names must stay here")
 	}
 	name, err := repo.Detect(filepath.Dir(lockfile), r.repo)
 	if err != nil {
@@ -87,7 +92,10 @@ func (r *recording) make(ctx context.Context, client *platform.Client, lockfile 
 			return none, err
 		}
 	}
-	sent := reportOf(out, filepath.Dir(lockfile), checked)
+	sent := reportOf(out, filepath.Dir(lockfile), r.private, checked)
+	if len(sent.Entries) == 0 {
+		return none, errors.New("every package of the lockfile is private, so the record would name none; --record-private names them")
+	}
 	sent.Repo, sent.Commit = name, repo.Commit(filepath.Dir(lockfile))
 	body, err := json.Marshal(sent)
 	if err != nil {
@@ -140,13 +148,15 @@ func sameReport(sent []byte, signed record.Report) bool {
 }
 
 // reportOf says what was found, and of every entry of the lockfile, which lies in
-// dir, what is known.
-func reportOf(out checkOutcome, dir string, checked error) record.Report {
+// dir, what is known. Private packages are counted, and named only if nameAll.
+func reportOf(out checkOutcome, dir string, nameAll bool, checked error) record.Report {
+	unnamed := func(ecosystem, declaration string) bool { return !nameAll && out.Private(ecosystem, declaration) }
 	r := record.Report{
 		ToolVersion: version, CheckedAt: time.Now().UTC().Truncate(time.Second), Result: out.result(checked),
 		LockfileSHA256: out.LockfileSHA256, Policies: out.Policies.Named(), Entries: []record.Entry{},
 	}
 	unchecked := 0
+	hidden := map[string]int{}   // private entries by their status
 	seen := map[[3]string]bool{} // a lockfile names a tool once for each step
 	for _, e := range out.Entries {
 		entry := record.Entry{Ecosystem: e.Ecosystem, Reference: e.Reference, Digest: e.Hash, Status: record.StatusUnchecked}
@@ -161,6 +171,10 @@ func reportOf(out checkOutcome, dir string, checked error) record.Report {
 			continue
 		}
 		seen[id] = true
+		if unnamed(e.Ecosystem, e.Reference) {
+			hidden[entry.Status]++
+			continue
+		}
 		if verdict, ok := out.Verdicts[lookup.Ref{Ecosystem: e.Ecosystem, Reference: e.Reference}]; ok {
 			entry.Action, entry.Reasons = verdict.Action, verdict.Reasons
 		}
@@ -169,11 +183,21 @@ func reportOf(out checkOutcome, dir string, checked error) record.Report {
 			unchecked++
 		}
 	}
+	n := hidden[record.StatusVerified] + hidden[record.StatusChanged] + hidden[record.StatusUnchecked]
 	r.Problems = slices.Clone(out.Problems)
-	if unchecked > 0 {
-		r.Problems = append(r.Problems, fmt.Sprintf("%d of %d entries of the lockfile could not be confirmed.", unchecked, len(r.Entries)))
+	if unchecked += hidden[record.StatusUnchecked]; unchecked > 0 {
+		r.Problems = append(r.Problems, fmt.Sprintf("%d of %d entries of the lockfile could not be confirmed.", unchecked, len(r.Entries)+n))
 	}
+	if n > 0 {
+		r.Unnamed = append(r.Unnamed, fmt.Sprintf("%s not named: %d verified, %d changed, %d not verified.",
+			counted(n, "private package of the lockfile is", "private packages of the lockfile are"), hidden[record.StatusVerified], hidden[record.StatusChanged], hidden[record.StatusUnchecked]))
+	}
+	differences, notCovered := 0, map[lookup.Ref]bool{}
 	for _, c := range out.Selection {
+		if unnamed(c.Ecosystem, c.Reference) {
+			differences++
+			continue
+		}
 		c.Where = within(dir, c.Where)
 		text := c.String()
 		if c.Reason != "" {
@@ -182,9 +206,26 @@ func reportOf(out checkOutcome, dir string, checked error) record.Report {
 		r.Undeclared = append(r.Undeclared, text)
 	}
 	for _, u := range out.NotCovered {
-		r.NotCovered = append(r.NotCovered, u.Raw+": "+u.Reason)
+		if unnamed(u.Ecosystem, u.Raw) {
+			notCovered[lookup.Ref{Ecosystem: u.Ecosystem, Reference: u.Raw}] = true
+			continue
+		}
+		r.NotCovered = append(r.NotCovered, within(dir, u.Raw)+": "+u.Reason)
+	}
+	if differences > 0 {
+		r.Unnamed = append(r.Unnamed, counted(differences, "difference between project and lockfile concerns a private package", "differences between project and lockfile concern private packages")+", not named here.")
+	}
+	if n := len(notCovered); n > 0 {
+		r.Unnamed = append(r.Unnamed, counted(n, "private package that is not covered is", "private packages that are not covered are")+" not named.")
 	}
 	return r
+}
+
+func counted(n int, one, more string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, more)
 }
 
 // within names a file as seen from dir: where the project lies on somebody's

@@ -22,3 +22,14 @@ func TestRead_RefusesAnExpensivePolicyOfTheOrganization(t *testing.T) {
 		t.Errorf("%v, %+v", err, set)
 	}
 }
+
+// It would say where credentials of the user are sent.
+func TestRead_TheOrganizationDeclaresNothingPrivate(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(api.PolicyResponse{Text: "version: 1\nprivate: [{package: 'pypi:acme-*'}]"})
+	}))
+	defer srv.Close()
+	if _, err := Read(t.Context(), platform.NewClient(srv.URL, "scg_test"), t.TempDir()); err == nil || !strings.Contains(err.Error(), "private belongs into") {
+		t.Error(err)
+	}
+}

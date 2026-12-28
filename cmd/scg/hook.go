@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/data-insights-ai/rho-scg/internal/advise"
@@ -58,19 +61,31 @@ func doHook(ctx context.Context, client *platform.Client, in io.Reader, out io.W
 	if len(packages) == 0 {
 		return nil
 	}
-	action, reason := policy.Ask, ""
-	if advisor, err := quickAdvisor(ctx, client, call.Dir); err != nil {
-		reason = err.Error()
-	} else {
-		answers := advisor.Advise(ctx, packages)
-		action, _ = advise.Strictest(answers)
-		reason = advise.Explain(answers)
+	// A command can go to another repository, which has its own policy and its own
+	// private packages.
+	byDir := map[string][]install.Package{}
+	for _, p := range packages {
+		byDir[p.Dir] = append(byDir[p.Dir], p)
+	}
+	action, reasons := policy.Allow, []string{}
+	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
+		advisor, err := quickAdvisor(ctx, client, dir)
+		if err != nil {
+			action, reasons = policy.Worse(action, policy.Ask), append(reasons, err.Error())
+			continue
+		}
+		answers := advisor.Advise(ctx, byDir[dir])
+		strictest, _ := advise.Strictest(answers)
+		action = policy.Worse(action, strictest)
+		if why := advise.Explain(answers); why != "" {
+			reasons = append(reasons, why)
+		}
 	}
 	decision := map[policy.Action]string{policy.Ask: "ask", policy.Block: "deny"}[action]
 	if decision == "" {
 		return nil
 	}
 	return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{
-		"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": "SCG: " + reason,
+		"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": "SCG: " + strings.Join(reasons, "\n"),
 	}})
 }

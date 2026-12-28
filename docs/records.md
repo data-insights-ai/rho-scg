@@ -7,6 +7,7 @@ a key of your organization, and a plan that includes records.
 ```bash
 scg check --record                         # sign it; the platform keeps it
 scg check --record-file scg-record.json    # the same, and write the signed record to a file
+scg check --record --record-private        # name private packages in it too
 scg record verify scg-record.json          # verify and read it, offline
 ```
 
@@ -59,8 +60,17 @@ It does not prove
 - The repository is named as for `scg watch`: `--repo`, `SCG_REPO`, the variables of
   GitHub Actions and GitLab, or the git remote, always without credentials. The commit
   comes from `.git`, else from `GITHUB_SHA` or `CI_COMMIT_SHA`.
-- Names of private packages in the lockfile or in the list of what is not covered are
-  sent as they stand there. Without `--record` no report is sent.
+- Packages that `.scg.yaml` declares private are not named. `unnamed` says how many the
+  record leaves out, how many of them were verified, changed or not verified, and how
+  many differences and uncovered declarations concern them. If you need them by name, for
+  an SBOM made from the record, add `--record-private` (`record-private: 'true'` in the
+  action): their names, versions and digests are then sent to the platform and stored in
+  the record. A lockfile with private packages only gets a record only that way.
+- Everything else is sent as it is declared: the names of public packages, declarations
+  that are not covered, with their addresses but without credentials, and the paths of files.
+- The digest of the lockfile is that of `scg.lock` as it lies in the repository. That file
+  contains the digest of `scg.private.lock`, but no name from it.
+- If `.scg.yaml` cannot be read, nobody knows which names are private: there is no record.
 
 ## When there is no record
 

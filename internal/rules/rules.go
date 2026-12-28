@@ -3,14 +3,9 @@
 package rules
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -25,8 +20,6 @@ const SourceDefault = "default"
 // Policy is a policy and where it came from.
 type Policy struct {
 	Source string
-	// SHA256 is the hex digest of its text.
-	SHA256 string
 	policy.Policy
 }
 
@@ -39,96 +32,83 @@ type Verdict struct {
 	Reasons []record.Reason `json:"reasons,omitempty"`
 }
 
-// Read returns the policy of the organization the client has a key of, and the
-// one of the repository dir lies in. Beside an error stands what could be read: it
-// may refuse something, but it is not all that applies.
+// Read returns the policy of the repository dir lies in, and the one of the
+// organization the client has a key of. There is no set without all of them.
 func Read(ctx context.Context, client *platform.Client, dir string) (Set, error) {
-	var set Set
-	var errs []error
-	if client.IsConfigured() {
-		text, err := client.OrganizationPolicy(ctx)
-		if err == nil && text != "" {
-			err = set.add(record.SourceOrganization, "", []byte(text))
-		}
-		if err != nil {
-			errs = append(errs, &unread{record.SourceOrganization, fmt.Errorf("the policy of your organization could not be read: %w", err)})
-		}
-	}
-	if err := set.addRepository(dir); err != nil {
-		errs = append(errs, &unread{record.SourceRepository, fmt.Errorf("read policy: %w", err)})
-	}
-	return set, errors.Join(errs...)
-}
-
-// unread is a policy that could not be read.
-type unread struct {
-	source string
-	error
-}
-
-func (u *unread) Unwrap() error { return u.error }
-
-// Problems says for a record which policies an error of Read is about. The text
-// of the error stays here: it can quote the policy and name local paths.
-func Problems(err error) []string {
-	all, ok := err.(interface{ Unwrap() []error }) //nolint:errorlint // what errors.Join made in Read
-	if !ok {
-		return nil
-	}
-	var out []string
-	for _, one := range all.Unwrap() {
-		u, ok := errors.AsType[*unread](one)
-		if !ok {
-			continue
-		}
-		why := "it is not a valid policy, or not readable"
-		switch {
-		case errors.Is(u, platform.ErrUnauthorized):
-			why = "the platform rejected the key"
-		case errors.Is(u, platform.ErrRateLimited):
-			why = "the request limit of the platform was reached"
-		case errors.Is(u, platform.ErrUnavailable), errors.Is(u, context.DeadlineExceeded):
-			why = "the platform did not answer"
-		}
-		out = append(out, "The policy of the "+u.source+" was not applied: "+why+".")
-	}
-	return out
-}
-
-func (s *Set) addRepository(dir string) error {
-	found, err := policy.Find(dir)
-	if err != nil || found.Path == "" {
-		return err
-	}
-	f, err := os.Open(found.Path)
+	set, err := Repository(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-	text, err := io.ReadAll(io.LimitReader(f, policy.MaxFile+1))
-	if err != nil {
-		return err
+	if set, err = set.WithOrganization(ctx, client); err != nil {
+		return nil, err
 	}
-	return s.add(record.SourceRepository, found.Path, text)
+	return set, nil
 }
 
-// add judges by the very text whose digest it notes.
-func (s *Set) add(source, path string, text []byte) error {
-	p, err := policy.Read(bytes.NewReader(text))
+// Repository reads the policy of the repository dir lies in. It declares which
+// packages are private, so it comes before every request that names one: if it
+// cannot be read, nobody knows which names must stay here.
+func Repository(dir string) (Set, error) {
+	p, err := policy.Find(dir)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("read policy: %w", err)
 	}
-	p.Path = path
-	sum := sha256.Sum256(text)
-	*s = append(*s, Policy{Source: source, SHA256: hex.EncodeToString(sum[:]), Policy: p})
-	return nil
+	if p.Path == "" {
+		return nil, nil
+	}
+	return Set{{record.SourceRepository, p}}, nil
+}
+
+// WithOrganization adds the policy of the organization. Beside an error stands the
+// set without it: that may refuse something, but it is not all that applies.
+func (s Set) WithOrganization(ctx context.Context, client *platform.Client) (Set, error) {
+	if !client.IsConfigured() {
+		return s, nil
+	}
+	text, err := client.OrganizationPolicy(ctx)
+	if err == nil && text == "" {
+		return s, nil
+	}
+	var p policy.Policy
+	if err == nil {
+		p, err = policy.Read(strings.NewReader(text)) // it may not declare private packages
+	}
+	if err != nil {
+		return s, fmt.Errorf("the policy of your organization could not be read: %w", err)
+	}
+	return append(Set{{record.SourceOrganization, p}}, s...), nil
+}
+
+// OfRepository is the policy that declares the private packages.
+func (s Set) OfRepository() policy.Policy {
+	for _, p := range s {
+		if p.Source == record.SourceRepository {
+			return p.Policy
+		}
+	}
+	return policy.Default()
+}
+
+// Problem says for a record why the policy of the organization is missing. The
+// text of the error stays here: it can quote the policy.
+func Problem(err error) string {
+	why := "it is not a valid policy"
+	switch {
+	case errors.Is(err, platform.ErrUnauthorized):
+		why = "the platform rejected the key"
+	case errors.Is(err, platform.ErrRateLimited):
+		why = "the request limit of the platform was reached"
+	case errors.Is(err, platform.ErrUnavailable), errors.Is(err, context.DeadlineExceeded):
+		why = "the platform did not answer"
+	}
+	return "The policy of the organization was not applied: " + why + "."
 }
 
 // Judge asks every policy by itself, so an exception in one lifts no rule of the
 // other. Without any, the defaults answer.
 func (s Set) Judge(f policy.Facts, now time.Time) Verdict {
 	if len(s) == 0 {
-		s = Set{{Source: SourceDefault, Policy: policy.Default()}}
+		s = Set{{SourceDefault, policy.Default()}}
 	}
 	v := Verdict{Action: policy.Allow}
 	for _, p := range s {

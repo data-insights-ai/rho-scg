@@ -13,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed or was incomplete; `--record-file PATH` writes it to a file, and
   `scg record verify FILE` verifies and shows it without asking anybody. The GitHub
   Action has the inputs `record` and `record-file`. A record of an incomplete check says
-  what was missing. [docs/records.md](docs/records.md)
-  says what a record proves.
+  what was missing. Private packages are counted, not named, unless you add
+  `--record-private` (`record-private` in the action).
+  [docs/records.md](docs/records.md) says what a record proves.
 - With a key, `scg check`, `add`, `hook` and `mcp` also apply the policy of your
   organization. It and `.scg.yaml` are judged separately and the stricter answer
   counts; reasons name the policy they come from. If it cannot be read, the check is
@@ -22,17 +23,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `by` in an exception says who accepted it. `scg check` lists what passed only
   because of an exception; `--json` has it under `accepted`.
 - The packages `policy` and `record` can be imported.
+- `private` in `.scg.yaml` declares packages from your own registry. npm packages are
+  read there with the credentials of your own npm configuration, recorded and compared
+  like public ones; private Python packages and images are listed as not covered. The
+  platform is asked about none of them. A public package that takes the place of a
+  private one is a finding in `scg check` and refused by `scg add`
+  ([docs/private-registries.md](docs/private-registries.md)).
+- `scg.private.lock` records the private packages, so that the platform does not see
+  their names when it signs `scg.lock`. Commit both files.
+- `policy.Policy.Private`, `SHA256` and `PrivateRegistry`, `policy.Facts.Registry`. `policy.Read`, which
+  reads the policy of an organization, refuses `private`.
+- `changes[].kind` in the JSON output can be `moved`: the package belongs to another
+  registry than the one it was recorded from.
 
 ### Changed
 
-- `scg check` compares the digests also if a policy cannot be read, so that broken
-  policy no longer hides drift: exit code 1 for what was found, else 2.
+- `scg check` ends with exit code 2 before it asks about any package if `.scg.yaml` cannot
+  be read, because it can declare private ones. If only the policy of the organization is
+  missing, it still compares the digests: exit code 1 for what was found, else 2.
 
 ### Fixed
 
 - Drift that was found before the time limit ran out was reported as a timeout, exit
   code 2 instead of 1.
+- `scg hook` applies the `.scg.yaml` of the directory a command changes to, and follows
+  `cd` with a relative path correctly.
 - An answer of the platform without a digest counted as drift; it is not verified.
+
+Older versions of `scg` refuse a `.scg.yaml` with `private`.
 
 ## [0.11.0] - 2026-12-28
 

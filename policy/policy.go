@@ -4,6 +4,9 @@ package policy
 
 import (
 	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -76,10 +79,14 @@ const defaultMinimumAge = 3 * 24 * time.Hour
 // Policy is what a repository demands of a package.
 type Policy struct {
 	// Path is the file it was read from, empty for the defaults.
-	Path       string
+	Path string
+	// SHA256 is the hex digest of its text, empty for the defaults.
+	SHA256     string
 	MinimumAge time.Duration
 	Rules      map[string]Action
 	Exceptions []Exception
+	// Private are the packages from registries of one's own.
+	Private []Private
 }
 
 // Exception is a package somebody accepted in spite of a rule.
@@ -117,7 +124,7 @@ func Find(dir string) (Policy, error) {
 			return Policy{}, err
 		}
 		defer func() { _ = f.Close() }()
-		p, err := Read(f)
+		p, err := read(f, true)
 		if err != nil {
 			return Policy{}, fmt.Errorf("%s: %w", path, err)
 		}
@@ -136,9 +143,15 @@ var (
 	separator  = regexp.MustCompile(`[-_.]+`)
 )
 
-// Read refuses what it does not understand: a misspelled rule that is ignored
+// Read reads a policy from anywhere but the repository itself, such as that of an
+// organization. It may not declare private packages: only who has the repository
+// says where a command line sends requests with credentials of its user.
+//
+// What it does not understand is refused: a misspelled rule that is ignored
 // protects nobody.
-func Read(r io.Reader) (Policy, error) {
+func Read(r io.Reader) (Policy, error) { return read(r, false) }
+
+func read(r io.Reader, ofRepository bool) (Policy, error) {
 	data, err := io.ReadAll(io.LimitReader(r, MaxFile+1))
 	if err != nil {
 		return Policy{}, err
@@ -154,6 +167,7 @@ func Read(r io.Reader) (Policy, error) {
 		MinimumAge string            `yaml:"minimum_age"`
 		Rules      map[string]Action `yaml:"rules"`
 		Exceptions []Exception       `yaml:"exceptions"`
+		Private    []Private         `yaml:"private"`
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -175,7 +189,15 @@ func Read(r io.Reader) (Policy, error) {
 			return Policy{}, fmt.Errorf("nothing follows %s; leave it out for the default", key)
 		}
 	}
+	if file.Private != nil && !ofRepository {
+		return Policy{}, errors.New("private belongs into the " + FileName + " of a repository; elsewhere it could send credentials to an address their owner never chose")
+	}
 	p := Default()
+	sum := sha256.Sum256(data)
+	p.SHA256 = hex.EncodeToString(sum[:])
+	if p.Private, err = readPrivate(file.Private); err != nil {
+		return Policy{}, err
+	}
 	known := slices.Sorted(maps.Keys(p.Rules))
 	if file.MinimumAge != "" {
 		if p.MinimumAge, err = age(file.MinimumAge); err != nil {
@@ -254,6 +276,8 @@ type Facts struct {
 	NotFound bool
 	// OtherFile: it would be installed from a file with another digest.
 	OtherFile bool
+	// Registry is the private one the package belongs to, empty for a public one.
+	Registry string
 }
 
 // Reason is a rule that applies to a version, and what follows from it.
@@ -295,7 +319,10 @@ func (p Policy) Judge(f Facts, now time.Time) Verdict {
 		return v
 	}
 	if f.OtherFile {
-		add(RuleOtherFile, "the install would take another file than the one the public registry has under this name")
+		add(RuleOtherFile, "the install would take another file than the one "+cmp.Or(f.Registry, "the public registry")+" has under this name")
+	}
+	if f.Registry != "" {
+		return v // how it was published is known of public packages only
 	}
 	switch hasHistory := f.Ecosystem == string(api.EcoNPM) || f.Ecosystem == string(api.EcoPyPI); {
 	case !hasHistory:

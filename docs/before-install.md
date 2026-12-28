@@ -98,7 +98,7 @@ rules:                     # allow, ask or block; what is not named stays at ask
   unsigned: ask            # without the registry's signature
   file_added: block        # a file was added after the release
   yanked: block            # withdrawn by its maintainers
-  not_found: block         # the public registry does not have it
+  not_found: block         # its registry does not have it
   other_file: block        # the install would take another file than the published one
   unknown_history: ask     # how it was published is not known
 exceptions:
@@ -108,6 +108,9 @@ exceptions:
     by: Dana Example              # who accepted it; may be left out
     until: 2027-03-31             # the last day; leave it out for no end
 ```
+
+Packages from your own registry are declared in the same file, under `private`:
+[private-registries.md](private-registries.md).
 
 An exception names `npm`, `pypi`, `github_action` or `docker` and an exact version or
 none; ranges are refused. The file is looked for from the current directory up to the
@@ -134,9 +137,10 @@ Without a key it is not fetched and does not apply, so give CI a key.
 
 `scg check` applies the policies as well: a recorded version that a rule blocks fails the check
 with exit code 1, one that asks is listed. One the registry does not have was not
-verified: exit code 2, whatever the policy says. A policy that cannot be read, or names a
-rule that does not exist, makes the check incomplete: exit code 2, unless it found
-something else. What passes only because of an exception is listed.
+verified: exit code 2, whatever the policy says. If the policy of the
+organization cannot be read, or names a rule that does not exist, the check is incomplete:
+exit code 2, unless it found something else. If `.scg.yaml` cannot be read, the check ends
+with exit code 2 before it asks about any package, because that file can declare private ones. What passes only because of an exception is listed.
 
 SCG knows most about npm. PyPI does not say who published a version, so of these only
 `recent`, `provenance_lost`, `file_added` and `yanked` occur there; for GitHub Actions

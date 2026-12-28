@@ -42,6 +42,8 @@ var (
 	// a 5xx. Distinct from every other error because it says nothing about the
 	// supply chain, only about the service.
 	ErrUnavailable = errors.New("platform unavailable")
+	// ErrPrivate means the platform was not asked about a private package.
+	ErrPrivate = errors.New("declared private, so the platform was not asked about it")
 )
 
 const (
@@ -66,6 +68,10 @@ type Client struct {
 	MaxRetries int
 	// RetryBackoff is the base delay between attempts; it doubles each time.
 	RetryBackoff time.Duration
+
+	// Private names the packages the platform must not hear of, if set. Callers leave
+	// them out; whoever forgets gets ErrPrivate.
+	Private func(ecosystem, reference string) bool
 
 	// In-memory cache (5 min TTL).
 	mu    sync.RWMutex
@@ -119,8 +125,18 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+func (c *Client) checkPublic(ecosystem, reference string) error {
+	if c.Private != nil && c.Private(ecosystem, reference) {
+		return ErrPrivate
+	}
+	return nil
+}
+
 // Resolve fetches a pre-computed resolution from the platform.
 func (c *Client) Resolve(ctx context.Context, ecosystem, reference string) (*api.ResolveResponse, error) {
+	if err := c.checkPublic(ecosystem, reference); err != nil {
+		return nil, err
+	}
 	cacheKey := "resolve:" + ecosystem + ":" + reference
 	if cached, ok := getCache[*api.ResolveResponse](c, cacheKey); ok {
 		return cached, nil
@@ -139,6 +155,9 @@ func (c *Client) Resolve(ctx context.Context, ecosystem, reference string) (*api
 // Newest is the version a package manager installs when it is told none. On npm
 // name may carry a tag, as in react@next.
 func (c *Client) Newest(ctx context.Context, ecosystem, name string) (string, error) {
+	if err := c.checkPublic(ecosystem, name); err != nil {
+		return "", err
+	}
 	var resp struct {
 		Version string `json:"version"`
 	}
@@ -159,6 +178,11 @@ func (c *Client) Newest(ctx context.Context, ecosystem, name string) (string, er
 func (c *Client) ResolveBatch(ctx context.Context, refs []api.BatchRef) ([]api.BatchItem, error) {
 	if len(refs) == 0 {
 		return nil, nil
+	}
+	for _, ref := range refs {
+		if err := c.checkPublic(ref.Ecosystem, ref.Reference); err != nil {
+			return nil, err
+		}
 	}
 	var items []api.BatchItem
 	for len(refs) > 0 {
@@ -196,6 +220,9 @@ const (
 
 // FetchProfile fetches a curated security profile from the platform.
 func (c *Client) FetchProfile(ctx context.Context, ecosystem, reference string) (*api.ProfileResponse, error) {
+	if err := c.checkPublic(ecosystem, reference); err != nil {
+		return nil, err
+	}
 	cacheKey := "profile:" + ecosystem + ":" + reference
 	if cached, ok := getCache[*api.ProfileResponse](c, cacheKey); ok {
 		return cached, nil

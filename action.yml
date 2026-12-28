@@ -58,6 +58,10 @@ inputs:
     description: 'Like record, and write the signed record to this path'
     required: false
     default: ''
+  record-private:
+    description: 'Name private packages in the record too, which sends their names to the platform. By default the record says only how many there are.'
+    required: false
+    default: 'false'
   watch:
     description: >-
       In init mode, upload the signed lockfile afterwards so the platform
@@ -188,6 +192,7 @@ runs:
         SCG_TIMEOUT: ${{ inputs.timeout }}
         SCG_RECORD: ${{ inputs.record }}
         SCG_RECORD_FILE: ${{ inputs.record-file }}
+        SCG_RECORD_PRIVATE: ${{ inputs.record-private }}
         SCG_WATCH: ${{ inputs.watch }}
         SCG_REPO_NAME: ${{ inputs.repo }}
       run: |
@@ -213,6 +218,9 @@ runs:
               ARGS+=(--record)
               if [ -n "$SCG_RECORD_FILE" ]; then
                 ARGS+=(--record-file "$SCG_RECORD_FILE")
+              fi
+              if [ "$SCG_RECORD_PRIVATE" = "true" ]; then
+                ARGS+=(--record-private)
               fi
               if [ -n "$SCG_REPO_NAME" ]; then
                 ARGS+=(--repo "$SCG_REPO_NAME")

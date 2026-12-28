@@ -1,0 +1,141 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/data-insights-ai/rho-scg/policy"
+	"github.com/data-insights-ai/rho-scg/record"
+)
+
+// A record says how many private packages it does not name, and names them only if
+// somebody wants that.
+func TestRecord_PrivatePackages(t *testing.T) {
+	a := newAcme(t)
+	a.write("requirements.txt", "acme-lib==1.0\nhttpx==0.28.1\n")
+	a.wants(ExitClean, "", "init")
+
+	a.wants(ExitClean, "1 private package of the lockfile is not named", "check", "--record-file", "r.json")
+	got := a.sent[0]
+	lock, _ := fileDigest("scg.lock")
+	if got.Result != record.ResultPassed || got.LockfileSHA256 != lock || len(got.Entries) != 2 || len(got.Problems) != 0 {
+		t.Errorf("%+v", got)
+	}
+	if want := []string{"1 private package of the lockfile is not named: 1 verified, 0 changed, 0 not verified.", "1 private package that is not covered is not named."}; !slices.Equal(got.Unnamed, want) {
+		t.Errorf("%q", got.Unnamed)
+	}
+	var shown bytes.Buffer
+	if err := verifyRecord("r.json", &shown); err != nil || !strings.Contains(shown.String(), got.Unnamed[0]) {
+		t.Errorf("%v\n%s", err, shown.String())
+	}
+
+	// What is wrong with them is said, also without their names.
+	a.digest = "sha512-ZXZpbA=="
+	a.lock(acmeUI, strings.ReplaceAll(acmeOld, "old", "new"), leftPad)
+	a.wants(ExitFinding, "CRITICAL DRIFT", "check", "--record")
+	got = a.sent[1]
+	if got.Result != record.ResultFailed || len(got.Undeclared) != 0 || len(got.Unnamed) != 3 || !strings.Contains(got.Unnamed[0], "1 changed") || !strings.HasPrefix(got.Unnamed[1], "1 difference") {
+		t.Errorf("%+v", got)
+	}
+	a.write(filepath.Join(os.Getenv("HOME"), ".npmrc"), "registry="+a.registry)
+	a.lock(acmeUI, leftPad)
+	a.wants(ExitOperational, "without credentials", "check", "--record")
+	if got = a.sent[2]; got.Result != record.ResultIncomplete || !slices.Contains(got.Problems, "1 of 3 entries of the lockfile could not be confirmed.") || !strings.Contains(got.Unnamed[0], "1 not verified") {
+		t.Errorf("%+v", got)
+	}
+	a.platformHeardNothing()
+
+	a.wants(ExitUsage, "needs --record", "check", "--record-private")
+	a.wants(ExitOperational, "without credentials", "check", "--record", "--record-private")
+	if got = a.sent[3]; len(got.Entries) != 3 || len(got.Unnamed) != 0 || !strings.Contains(strings.Join(got.NotCovered, " "), "acme-lib") ||
+		!slices.ContainsFunc(got.Entries, func(e record.Entry) bool { return e.Reference == "@acme/ui@1.0.0" }) {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestRecord_OnlyPrivatePackages(t *testing.T) {
+	a := newAcme(t)
+	a.lock(acmeUI)
+	a.wants(ExitClean, "", "init")
+	a.wants(ExitOperational, "--record-private names them", "check", "--record")
+	a.platformHeardNothing()
+	a.wants(ExitClean, "Recorded", "check", "--record", "--record-private")
+}
+
+// A pull request that takes the declarations away does not make the names public.
+func TestRecord_PackagesNoLongerDeclared(t *testing.T) {
+	a := newAcme(t)
+	a.lock(acmeUI, acmeOld, leftPad)
+	a.write("requirements.txt", "acme-lib==1.0\n")
+	a.wants(ExitClean, "", "init")
+	a.write(policy.FileName, "version: 1")
+	a.lock(strings.ReplaceAll(acmeUI, "1.0.0", "1.1.0"), acmeOld, leftPad)
+	a.wants(ExitFinding, "@acme/ui@1.1.0", "check", "--record")
+	a.platformHeardNothing()
+}
+
+// Nobody knows then which names are private, so nobody is told any.
+func TestPrivatePackages_UnreadablePolicy(t *testing.T) {
+	a := newAcme(t)
+	a.write(".github/workflows/ci.yml", "jobs:\n  build:\n    steps:\n      - {id: tool, uses: 'docker://registry.acme.example/tool:1'}\n")
+	a.wants(ExitClean, "", "init")
+	declared, _ := os.ReadFile(policy.FileName)
+	a.heard = nil
+	for name, broken := range map[string]string{"a misspelled word": string(declared) + "privat: []\n", "no YAML": "{", "empty": ""} {
+		a.write(policy.FileName, broken)
+		a.wants(ExitOperational, "nobody was asked", "check")
+		a.wants(ExitOperational, "nobody was asked", "check", "--record", "--record-private")
+		a.wants(ExitOperational, "read policy", "init", "--watch")
+		a.wants(ExitOperational, "read policy", "audit")
+		a.wants(ExitOperational, "read policy", "scope", "--step", "tool")
+		a.wants(ExitOperational, "read policy", "watch")
+		a.wants(ExitOperational, "read policy", "add", "--dry-run", "npm:@acme/ui")
+		if got := a.hook(".", "npm i @acme/ui"); !strings.Contains(got, "read policy") || !strings.Contains(got, `"ask"`) {
+			t.Errorf("hook: %s", got)
+		}
+		var out bytes.Buffer
+		call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_packages","arguments":{"packages":[{"ecosystem":"npm","name":"@acme/ui"}]}}}`
+		if err := mcpServer(newClient()).Serve(t.Context(), strings.NewReader(call), &out); err != nil || !strings.Contains(out.String(), `"isError":true`) {
+			t.Errorf("mcp: %s, %v", out.String(), err)
+		}
+		if len(a.heard) != 0 {
+			t.Errorf("%s: the platform heard %q", name, a.heard)
+			a.heard = nil
+		}
+	}
+}
+
+// The policy of the repository a command goes to counts, not that of the one it
+// starts in.
+func TestHook_InAnotherRepository(t *testing.T) {
+	a := newAcme(t)
+	elsewhere := t.TempDir()
+	here, _ := os.Getwd()
+	for _, command := range []string{"cd " + here + " && npm i @acme/ui left-pad", "npm --prefix " + here + " i @acme/ui", "npm i left-pad && npm i --prefix=" + here + " @acme/ui"} {
+		if got := a.hook(elsewhere, command); !strings.Contains(got, "declared private") {
+			t.Errorf("%s: %s", command, got)
+		}
+	}
+	a.write("web/package.json", "{}")
+	a.write(".git/HEAD", "")
+	if got := a.hook(filepath.Dir(here), "cd "+filepath.Base(here)+" && cd web && npm i @acme/ui"); !strings.Contains(got, "declared private") {
+		t.Errorf("relative: %s", got)
+	}
+	a.hook(here, "npm i left-pad")
+	a.platformHeardNothing()
+}
+
+func (a *acme) hook(dir, command string) string {
+	a.t.Helper()
+	in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": dir, "tool_input": map[string]string{"command": command}})
+	var out bytes.Buffer
+	if err := doHook(a.t.Context(), newClient(), bytes.NewReader(in), &out); err != nil {
+		a.t.Error(err)
+	}
+	return out.String()
+}

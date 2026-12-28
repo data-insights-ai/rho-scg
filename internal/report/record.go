@@ -14,6 +14,9 @@ import (
 // RecordMade says that a check was recorded.
 func RecordMade(w io.Writer, r record.Record, file string) {
 	Success(w, "Recorded for %s as %s, result: %s", printable(r.Organization), printable(r.ID), printable(r.Report.Result))
+	for _, left := range r.Report.Unnamed {
+		Printf(w, "    %s\n", Dim(printable(left)))
+	}
 	if file != "" {
 		Printf(w, "    %s\n", Dim("Signed record in "+file+"; read it with: scg record verify "+file))
 	}
@@ -72,6 +75,7 @@ func Record(w io.Writer, r record.Record) {
 	}
 	list("Differences between project and lockfile", got.Undeclared)
 	list("Not covered, so never checked", got.NotCovered)
+	list("Left out of these lists", got.Unnamed)
 
 	Printf(w, "\n  %s\n", Bold("What the platform itself knew when it signed"))
 	known := map[lookup.Ref]record.Confirmation{}

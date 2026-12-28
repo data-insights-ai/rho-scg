@@ -80,7 +80,9 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 	switch name {
 	case "cd", "pushd":
 		if len(rest) == 1 && !strings.ContainsAny(rest[0], "$`~") {
-			if r.dir = rest[0]; !filepath.IsAbs(rest[0]) {
+			if filepath.IsAbs(rest[0]) {
+				r.dir = rest[0]
+			} else {
 				r.dir = filepath.Join(r.dir, rest[0])
 			}
 		}
@@ -118,7 +120,7 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 	before := len(r.found)
 	installs := r.tool(name, t, rest, foreign, depth)
 	if piped && installs && len(r.found) == before {
-		r.found = append(r.found, Package{Ecosystem: t.eco, Raw: "what xargs passes on", Unclear: inVariable})
+		r.found = append(r.found, Package{Ecosystem: t.eco, Raw: "what xargs passes on", Unclear: inVariable, Dir: r.dir})
 	}
 	if foreign {
 		for i := before; i < len(r.found); i++ {
@@ -165,7 +167,9 @@ func (r *reader) inside(t tool, args []string, foreign bool, depth int) {
 			}
 			if hasFlag(t.packages, flag) {
 				for p := range strings.SplitSeq(value, ",") {
-					r.found = append(r.found, parseWord(t.eco, p))
+					found := parseWord(t.eco, p)
+					found.Dir = r.dir
+					r.found = append(r.found, found)
 				}
 			}
 			foreign = foreign || hasFlag(t.elsewhere, flag)
@@ -263,6 +267,7 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 		ranges = declared(dir)
 	}
 	for i, p := range out {
+		out[i].Dir = dir
 		switch {
 		case p.Local:
 		case foreign:

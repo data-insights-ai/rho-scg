@@ -18,6 +18,7 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/fault"
 	"github.com/data-insights-ai/rho-scg/internal/install"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
+	"github.com/data-insights-ai/rho-scg/internal/private"
 	"github.com/data-insights-ai/rho-scg/internal/report"
 	"github.com/data-insights-ai/rho-scg/internal/rules"
 	"github.com/data-insights-ai/rho-scg/policy"
@@ -34,6 +35,7 @@ func newAdvisor(ctx context.Context, client *platform.Client, dir string) (advis
 	if err != nil {
 		return advise.Advisor{}, fault.Operationalf("%w", err)
 	}
+	client.Private = private.New(policies.OfRepository(), dir).Has
 	return advise.Advisor{Platform: client, Policies: policies, Again: askAgain}, nil
 }
 
@@ -164,6 +166,7 @@ func checkBefore(ctx context.Context, client *platform.Client, m install.Manager
 	if err != nil {
 		return nil, "", nil, err
 	}
+	advisor.Private = private.New(advisor.Policies.OfRepository(), ".")
 	report.Println(os.Stdout)
 	answers = advisor.Advise(ctx, packages)
 	dependencies = "not checked: only the named packages were looked at"
@@ -187,10 +190,11 @@ func checkBefore(ctx context.Context, client *platform.Client, m install.Manager
 }
 
 // compareWithPlan has the package manager say which files it would install. The
-// named ones must be those the public registry has; their answers are changed if
+// named ones must be those the registry they belong to has; their answers are changed if
 // not. The others are judged like them with a key: without one the allowance is
 // too small, express brings sixty.
 func compareWithPlan(ctx context.Context, client *platform.Client, advisor advise.Advisor, m install.Manager, named []advise.Answer) (dependencies string, brought []advise.Answer, planned *install.Plan, err error) {
+	isPrivate := func(p install.Package) bool { return client.Private(string(p.Ecosystem), p.Name) }
 	var exact []install.Package
 	var at []int
 	for i, a := range named {
@@ -205,6 +209,9 @@ func compareWithPlan(ctx context.Context, client *platform.Client, advisor advis
 	if errors.Is(err, install.ErrNoPlan) {
 		if where := install.Elsewhere(".", exact); where != "" {
 			for _, i := range at {
+				if isPrivate(named[i].Package) {
+					continue // and not checked anyway
+				}
 				named[i].Uncheck("this project may take it from another registry than the public one (" + where + "), and " + m.Name + " does not say which file it would install")
 			}
 		}
@@ -222,15 +229,15 @@ func compareWithPlan(ctx context.Context, client *platform.Client, advisor advis
 	// Where they come from costs no question to the platform. A lock file of pnpm
 	// does not name another registry; the settings do.
 	for i, p := range plan.Brought {
-		if p.Unclear == "" && p.Address == "" {
+		if p.Unclear == "" && p.Address == "" && !isPrivate(p) {
 			if where := install.Elsewhere(".", []install.Package{p}); where != "" {
 				plan.Brought[i].Unclear = "may come from another registry than the public one (" + where + ")"
 			}
 		}
 	}
-	foreign := slices.DeleteFunc(plan.Brought, func(p install.Package) bool { return p.Unclear == "" && p.Address == "" })
+	foreign := slices.DeleteFunc(plan.Brought, func(p install.Package) bool { return p.Unclear == "" && p.Address == "" && !isPrivate(p) })
 	for i, p := range foreign {
-		if p.Unclear == "" {
+		if p.Unclear == "" && !isPrivate(p) {
 			foreign[i].Unclear = "comes from " + p.Address + ", not from the public registry"
 		}
 	}

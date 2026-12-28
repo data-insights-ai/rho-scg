@@ -28,10 +28,11 @@ make cover-gate # total coverage of 75 % or more; raise it, never lower it
 | `manifest` | the lockfile, its canonical bytes, the pinned platform key |
 | `cmd/scg` | flags, order of steps, exit codes |
 | `internal/project` | which files are read; `init` and `check` read the same |
-| `internal/baseline` | creating, signing and reading `scg.lock` |
+| `internal/baseline` | creating, signing and reading `scg.lock` and `scg.private.lock` |
 | `internal/selection` | declared dependencies against recorded ones |
 | `internal/drift`, `internal/lookup` | recorded digests against current ones |
 | `internal/rules` | the policies that apply together: the repository's and the organization's |
+| `internal/private` | packages the repository declares private, read at their own registry |
 | `internal/scope`, `internal/audit` | secrets against profiles; the whole report |
 | `internal/report` | output for people, JSON, SARIF |
 | `internal/platform`, `internal/login`, `internal/config` | the API client, signing in, settings |
@@ -46,9 +47,15 @@ More: `docs/architecture.md`, `docs/security-model.md`, `docs/lessons.md`.
 
 ## Rules
 
-- **The platform is the only resolver.** The CLI never calls GitHub, Docker Hub,
-  PyPI or npm, needs no token of theirs, and has no fallback. What the platform
-  does not know is "not found".
+- **The platform is the only resolver of public packages.** For these the CLI never
+  calls GitHub, Docker Hub, PyPI or npm, needs no token of theirs, and has no
+  fallback. What the platform does not know is "not found".
+- **Private packages are the one exception.** What `.scg.yaml` of the repository
+  declares private is read at the declared registry (`internal/private`), and no
+  request to the platform may name it: a new command that sends names first reads the
+  policy (`rules.Repository`), ends if that fails, and sets `platform.Client.Private`. Credentials come from the user's own configuration for
+  exactly the declared address, never from the repository, and go nowhere else
+  (`docs/private-registries.md`).
 - **The trust anchor is compiled in.** Signatures verify against
   `manifest.PlatformPublicKey`, never against the key in the file; only
   `ed25519-platform` counts; only `manifest.CanonicalJSON` makes the signed

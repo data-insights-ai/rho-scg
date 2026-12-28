@@ -30,11 +30,12 @@ scg init [--workflows DIR] [--lockfile PATH]
   digests, and write a signed lockfile (scg.lock).
   Exit: 0 = success, 2 = operational
 
-scg check [--lockfile PATH] [--record] [--record-file PATH]
+scg check [--lockfile PATH] [--record] [--record-file PATH] [--record-private]
   Validate the lockfile against live resolution. Detects tag hijacking,
   dependency confusion, and unauthorized changes.
   Applies .scg.yaml and, with a key, the policy of the organization.
   --record has the platform sign a record of the result (needs a key).
+  It counts private packages; --record-private names them, only if the user wants that.
   Exit: 0 = clean, 1 = drift, a dependency outside the baseline or a
   version a policy refuses, 2 = operational
 
@@ -126,9 +127,11 @@ An agent or automation should invoke SCG when:
 | `SCG_API_KEY` | Recommended | Raises the request budget from 15 dependencies an hour (anonymous) to your plan's limit |
 | `SCG_PLATFORM_URL` | Optional | Platform endpoint; defaults to `https://scg.data-insights.ai` |
 
-`GITHUB_TOKEN` is **not** used and not needed. The CLI never calls GitHub,
-Docker Hub, npm or PyPI — all resolution goes through the SCG platform, which
-holds the registry credentials server-side.
+`GITHUB_TOKEN` is **not** used and not needed. For public
+packages the CLI never calls GitHub, Docker Hub, npm or PyPI: the SCG platform
+resolves them. npm packages that `.scg.yaml` declares `private` are read at the
+declared registry with the credentials of the user's own npm configuration; commit
+`scg.private.lock` together with `scg.lock` (docs/private-registries.md).
 
 ### Exit codes
 

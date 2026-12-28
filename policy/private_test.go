@@ -1,0 +1,96 @@
+package policy
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const ofRepository = `
+version: 1
+private:
+  - {package: "npm:@acme/*", registry: "https://NPM.acme.example:443/npm"}
+  - {package: "npm:acme-*", registry: "https://npm.pkg.github.com/"}
+  - {package: "npm:tool", registry: "http://127.0.0.1:4873"}
+  - {package: "pypi:Acme_*"}
+  - {package: "docker:registry.acme.example:5000/*"}
+  - {package: "docker:docker.io/acme/app"}
+`
+
+func TestPrivateRegistry(t *testing.T) {
+	p, err := read(strings.NewReader(ofRepository), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const acme, github, none, public = "https://npm.acme.example/npm/", "https://npm.pkg.github.com/", "", "public"
+	for declaration, want := range map[string]string{
+		"npm @acme/ui": acme, "npm @acme/ui@1.0.0": acme, "npm @Acme/UI@next": acme, "npm /@acme/ui@1.0.0": acme, "npm @acme/ui@https://x.example/a@b.tgz": acme,
+		"npm @acme/ui@1.0.0 sha512-YWJj from https://x.example/ui.tgz": acme,
+		"npm acme-tool@1.0.0": github, "npm tool": "http://127.0.0.1:4873/", "npm tool@1.0.0": "http://127.0.0.1:4873/",
+		"npm @acmee/ui": public, "npm @other/acme-ui": public, "npm tools": public, "npm acme": public, "pypi tool": public,
+		"pypi acme-lib": none, "pypi ACME.lib@1.0": none, "pypi acme__lib[x]>=1": none, "pypi acme": public,
+		"docker registry.acme.example:5000/team/app:1": none, "docker Registry.acme.example:5000/app@sha256:00": none, "docker registry.acme.example/app": public,
+		"docker registry.acme.example.evil.example:5000/app": public, "docker FROM registry.acme.example:5000/app x y": none,
+		"docker acme/app": none, "docker acme/app:1": none, "docker index.docker.io/acme/app": none, "docker acme/application": public, "docker node:20": public,
+	} {
+		eco, name, _ := strings.Cut(declaration, " ")
+		registry, private := p.PrivateRegistry(eco, name)
+		if !private {
+			registry = public
+		}
+		if registry != want {
+			t.Errorf("%s: %q, want %q", declaration, registry, want)
+		}
+	}
+}
+
+func TestRead_RefusesUnclearPrivatePackages(t *testing.T) {
+	for entry, want := range map[string]string{
+		`{package: "npm:*", registry: "https://a.example"}`:                    "not like",
+		`{package: "npm:@acme*", registry: "https://a.example"}`:               "not like",
+		`{package: "npm:@acme", registry: "https://a.example"}`:                "not like",
+		`{package: "npm:@acme/*/x", registry: "https://a.example"}`:            "not like",
+		`{package: "cargo:acme", registry: "https://a.example"}`:               "not like",
+		`{package: "docker:registry.acme.example"}`:                            "without an image",
+		`{package: "docker:registry.acme.example*"}`:                           "not like",
+		`{package: "docker:registry.acme.example/*", registry: "https://a.b"}`: "npm only",
+		`{package: "pypi:acme", registry: "https://a.example"}`:                "npm only",
+		`{package: "npm:@acme/*"}`:                                             "missing",
+		`{package: "npm:@acme/*", registry: "http://a.example"}`:               "https://",
+		`{package: "npm:@acme/*", registry: "http://localhost:1"}`:             "https://",
+		`{package: "npm:@acme/*", registry: "ftp://a.example"}`:                "https://",
+		`{package: "npm:@acme/*", registry: "https://user:pw@a.example"}`:      "plain address",
+		`{package: "npm:@acme/*", registry: "https://a.example/a/../b"}`:       "plain address",
+		`{package: "npm:@acme/*", registry: "https://a.example/%2e%2e/b"}`:     "plain address",
+		`{package: "npm:@acme/*", registry: "https://a.example/?x=1"}`:         "plain address",
+		`{package: "npm:@acme/*", registry: "https://a.example/#x"}`:           "plain address",
+		`{package: "npm:@acme/*", registry: "https:///x"}`:                     "plain address",
+		`{package: "npm:@acme/*", registry: "https://a.example", token: x}`:    "token",
+	} {
+		if _, err := read(strings.NewReader("version: 1\nprivate: ["+entry+"]"), true); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v; want %q", entry, err, want)
+		}
+	}
+	many := "version: 1\nprivate:\n" + strings.Repeat("  - {package: 'pypi:acme'}\n", maxPrivate+1)
+	if _, err := read(strings.NewReader(many), true); err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Errorf("too many: %v", err)
+	}
+}
+
+// Whoever writes the policy of an organization does not choose where the command
+// line of its members sends their credentials.
+func TestRead_OrganizationsDeclareNoRegistry(t *testing.T) {
+	for _, text := range []string{ofRepository, "version: 1\nprivate: []"} {
+		if _, err := Read(strings.NewReader(text)); err == nil || !strings.Contains(err.Error(), "of a repository") {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(ofRepository), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := Find(dir); err != nil || len(p.Private) != 6 {
+		t.Errorf("the file of a repository: %d entries, %v", len(p.Private), err)
+	}
+}

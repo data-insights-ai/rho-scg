@@ -3,8 +3,8 @@
 // SCG prevents supply chain attacks by enforcing dependency integrity
 // and secret least-privilege across CI/CD pipelines.
 //
-// All resolution goes through the SCG Platform (scg.data-insights.ai).
-// No GitHub token, Docker Hub account, or registry credentials needed.
+// Public packages are resolved by the SCG Platform (scg.data-insights.ai).
+// Only packages the repository declares private are read at their own registry.
 package main
 
 import (
@@ -158,6 +158,10 @@ func runCheck(ctx context.Context, args []string) error {
 	verbose := fs.Bool("verbose", false, "show detailed resolution progress")
 	if err := parseFlags(fs, args); err != nil {
 		return err
+	}
+
+	if recording.private && !recording.asked() {
+		return fault.Usagef("--record-private needs --record or --record-file")
 	}
 
 	limit, err := parseTimeout(*timeout)
@@ -328,6 +332,7 @@ Flags (where they apply; scg <command> -h lists them):
   --sarif PATH          Write findings as SARIF (check only, for code scanning)
   --record              Have the platform sign a record of the check (check only)
   --record-file PATH    The same, and write the signed record to PATH
+  --record-private      Name private packages in the record too
   --timeout DURATION    Overall time limit, e.g. 90s or 5m (default 5m, 0 disables)
   --workflows DIR       Workflow directory (default: .github/workflows)
 

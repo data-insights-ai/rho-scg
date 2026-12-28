@@ -81,6 +81,7 @@ applies beside it: [docs/before-install.md](docs/before-install.md).
 
 ```bash
 scg check --record-file scg-record.json    # needs a key and a plan with records
+                                           # --record-private names private packages in it
 scg record verify scg-record.json          # offline
 ```
 
@@ -154,9 +155,9 @@ Zero-config by default. Optional environment variables:
 | `SCG_LOCKFILE` | `scg.lock` | Lockfile path |
 | `SCG_WORKFLOW_DIR` | `.github/workflows` | Workflow directory |
 
-`GITHUB_TOKEN` is not read by the CLI. All resolution goes through the platform,
+`GITHUB_TOKEN` is not read by the CLI. Public packages are resolved by the platform,
 which holds the registry credentials server-side; you need no GitHub token,
-Docker Hub account or registry credentials of any kind.
+Docker Hub account or registry credentials for them.
 
 ### Exit codes
 
@@ -184,9 +185,14 @@ about SCG's availability.
 These files are read in the root of the project (`-root`). Lock files and
 Dockerfiles in subdirectories, and formats SCG does not read, are listed as not
 covered. An npm or pnpm lock file must demand the file npm published: another
-`sha512` is a finding, whatever address the package comes from. A private npm
-package whose lock file entry names another address is listed as not covered;
-without an address, as pnpm writes it, `scg init` stops at it.
+`sha512` is a finding, whatever address the package comes from.
+
+Packages from your own registry are declared in `.scg.yaml`. SCG then reads npm packages
+there, with the credentials npm has, and never names them to the platform; a public
+package of the same name is a finding:
+[docs/private-registries.md](docs/private-registries.md). One that is not declared is
+listed as not covered if its lock file entry names another address; without an address,
+as pnpm writes it, `scg init` stops at it.
 
 A version 1 `scg.lock` lacks that record, so a changed address can go unnoticed.
 Renew it with `scg update`.
@@ -217,6 +223,7 @@ Enterprise. Each package has a public page, for example
 | [Security Model](docs/security-model.md) | Threat model, trust boundaries, input validation |
 | [Before an install](docs/before-install.md) | `scg add`, the hook, the MCP server and the policies |
 | [Records](docs/records.md) | Signed records of a check, and what they prove |
+| [Private Registries](docs/private-registries.md) | Declaring your own packages, credentials, what the platform sees |
 | [Signing](docs/signing.md) | How the platform signs, and what that proves |
 | [Getting Started](docs/getting-started.md) | Installation, first run, CI integration |
 | [Lockfile Spec](docs/lockfile-spec.md) | `scg.lock` format, fields, signing |

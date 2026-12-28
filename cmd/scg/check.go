@@ -15,6 +15,7 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/fault"
 	"github.com/data-insights-ai/rho-scg/internal/lookup"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
+	"github.com/data-insights-ai/rho-scg/internal/private"
 	"github.com/data-insights-ai/rho-scg/internal/project"
 	"github.com/data-insights-ai/rho-scg/internal/report"
 	"github.com/data-insights-ai/rho-scg/internal/rules"
@@ -52,6 +53,9 @@ type checkOutcome struct {
 	Selection []selection.Change
 	// NotCovered are declared dependencies nothing is checked for.
 	NotCovered []parser.UnsupportedRef
+	// Private reports whether a name or a declaration is about a private package.
+	// It is nil if that is not known; then no name may leave this machine.
+	Private func(ecosystem, declaration string) bool
 }
 
 func doCheck(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, lockfilePath, sarifPath string) error {
@@ -70,13 +74,21 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 		return out, fault.Operationalf("read lockfile: %w", err)
 	}
 
+	root := project.Root(projectRoot, workflowDir)
+	policies, err := rules.Repository(root)
+	if err != nil { // before anybody is asked: a package it declares private must not be named
+		return out, fault.Operationalf("%w; nobody was asked about any package, because it can declare some private", err)
+	}
+	registries := private.New(policies.OfRepository(), root)
+	registries.Remember(lf)
+	out.Private = registries.Has
+
 	// 2. Compare what the project declares now with what was reviewed.
 	//
 	// Drift iterates the baseline, so a dependency added after the baseline
 	// was written never reaches it. This comparison is the one that notices.
 	// A file that cannot be read is reported last: a drift found in the rest
 	// is worth more, but without either the check is incomplete.
-	root := project.Root(projectRoot, workflowDir)
 	declared, unread := project.Read(root, workflowDir)
 	switch {
 	case unread != nil:
@@ -86,6 +98,7 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 		if len(declared) == 0 {
 			report.Warning(os.Stdout, "no project files found from here; pass -root if the project lies elsewhere")
 		}
+		registries.Exclude(declared)
 		out.Selection = selection.Compare(declared, lf)
 		for _, wf := range declared {
 			out.NotCovered = append(out.NotCovered, wf.Unsupported...)
@@ -95,15 +108,15 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 			report.Warning(os.Stdout, "%s was written by an older scg and does not say what it leaves out; run 'scg update'", lockfilePath)
 		}
 	}
+	out.Selection = registries.Changes(out.Selection)
 
 	// 3. Detect drift (continues on per-tool errors).
-	// A policy that cannot be read is reported like an unreadable project file.
-	policies, unjudged := rules.Read(ctx, newClient(), root)
+	policies, unjudged := policies.WithOrganization(ctx, newClient())
 	if unjudged != nil {
 		report.Warning(os.Stdout, "%v", unjudged)
-		out.Problems = append(out.Problems, rules.Problems(unjudged)...)
+		out.Problems = append(out.Problems, rules.Problem(unjudged))
 	}
-	resolvers := buildResolvers()
+	resolvers := registries.Wrap(buildResolvers())
 	entries, notices := drift.Compare(ctx, lf, resolvers, logger)
 	results, warnings := drift.Findings(entries)
 	out.Entries, out.Policies = entries, policies
@@ -188,7 +201,9 @@ func (out *checkOutcome) applyPolicies(lf *manifest.Lockfile, resolvers map[api.
 			for _, tool := range step.Tools {
 				id := lookup.Ref{Ecosystem: tool.Ecosystem, Reference: tool.Reference}
 				_, seen := out.Verdicts[id]
-				r, ok := resolvers[api.Ecosystem(tool.Ecosystem)].(*platform.Resolver)
+				r, ok := resolvers[api.Ecosystem(tool.Ecosystem)].(interface {
+					Answered(reference string) *resolver.Resolution
+				})
 				if !ok || seen {
 					continue
 				}

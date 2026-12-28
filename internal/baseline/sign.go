@@ -8,11 +8,24 @@ import (
 	"github.com/data-insights-ai/rho-scg/manifest"
 )
 
-// Read reads a lockfile and verifies its signature against the key
-// compiled into this binary, not the one the file carries: verifying against
-// that proves only that whoever wrote the file also signed it, which any
-// attacker can do with a key pair of their own.
+// Read reads a lockfile with its private packages, once Signed has verified it.
+// Its content is then no longer the one that was signed.
 func Read(path string) (*manifest.Lockfile, error) {
+	lf, err := Signed(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := join(lf, PrivateFile(path)); err != nil {
+		return nil, err
+	}
+	return lf, nil
+}
+
+// Signed reads a lockfile as it was signed, without its private packages, and
+// verifies the signature against the key compiled into this binary, not the one
+// the file carries: verifying against that proves only that whoever wrote the file
+// also signed it, which any attacker can do with a key pair of their own.
+func Signed(path string) (*manifest.Lockfile, error) {
 	lf, err := manifest.ReadLockfile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read lockfile: %w", err)
