@@ -55,6 +55,8 @@ const (
 	NoticeNewPublisher   = "new_publisher"   // by somebody who published no earlier version
 	NoticeProvenanceLost = "provenance_lost" // by hand, where earlier versions came from CI
 	NoticeInstallScript  = "install_script"  // runs a script at install, no earlier version did
+	NoticeNewDependency  = "new_dependency"  // brings a package that is itself only days old
+	NoticeOffBranch      = "off_branch"      // a commit on no branch, where earlier versions were on one
 	NoticeUnsigned       = "unsigned"        // without the registry's signature
 	NoticeFileAdded      = "file_added"      // a file was added after the release
 	NoticeYanked         = "yanked"          // withdrawn by its maintainers

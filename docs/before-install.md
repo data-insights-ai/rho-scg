@@ -90,6 +90,8 @@ rules:                     # allow, ask or block; what is not named stays at ask
   provenance_lost: block   # published by hand, where earlier versions came from CI
   new_publisher: ask       # by somebody who published no earlier version
   install_script: ask      # runs a script at install, no earlier version did
+  new_dependency: ask      # brings in a package that is itself only days old
+  off_branch: ask          # an action whose commit is on no branch, unlike earlier versions
   unsigned: ask            # without the registry's signature
   file_added: block        # a file was added after the release
   yanked: block            # withdrawn by its maintainers
@@ -112,6 +114,6 @@ with exit code 1, one that asks is listed. One the registry does not have was no
 verified: exit code 2, whatever the policy says. A policy that cannot be read, or names a
 rule that does not exist, stops the check with exit code 2.
 
-SCG knows how a version was published for npm and PyPI. npm tells more: PyPI does not
-say who published a version, so `new_publisher`, `provenance_lost`, `install_script`
-and `unsigned` do not occur there.
+SCG knows most about npm. PyPI does not say who published a version, so of these only
+`recent`, `provenance_lost`, `file_added` and `yanked` occur there; for GitHub Actions
+only `off_branch`.

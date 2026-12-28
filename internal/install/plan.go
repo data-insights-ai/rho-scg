@@ -167,7 +167,7 @@ func firstLine(out []byte) string {
 
 // setting is a line that names a registry, in the files of npm, yarn, bun, uv,
 // poetry and pip.
-var setting = regexp.MustCompile(`(?im)^[^#;\n]*(registry["']?\s*[=:]|registry\s+"|index-url|index_url|find-links|find_links|npmRegistryServer|\[install\.scopes|\[\[?tool\.(uv\.(index|sources)|poetry\.source)|\[\[index)[^\n]*`)
+var setting = regexp.MustCompile(`(?im)^[^#;\n]*(registr(y|ies)["']?\s*[=:]|registry\s+"|index-url|index_url|find-links|find_links|npmRegistryServer|\[install\.scopes|\[\[?tool\.(uv\.(index|sources)|poetry\.source)|\[\[index)[^\n]*`)
 
 var (
 	address = regexp.MustCompile(`(?i)[a-z+]+://[^\s"',]*`)
@@ -187,7 +187,7 @@ func Elsewhere(dir string, packages []Package) string {
 		return ""
 	}
 	eco := packages[0].Ecosystem
-	files := []string{".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml"}
+	files := []string{".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", "pnpm-workspace.yaml", "rc", "config.yaml"}
 	if eco == api.EcoPyPI {
 		files = []string{"pyproject.toml", "uv.toml", "pip.conf"}
 	}
@@ -200,7 +200,8 @@ func Elsewhere(dir string, packages []Package) string {
 	}
 	dirs := repo.Upwards(dir)
 	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, home, filepath.Join(home, ".config", "uv"), filepath.Join(home, ".config", "pip"), filepath.Join(home, ".pip"))
+		dirs = append(dirs, home, filepath.Join(home, ".config", "uv"), filepath.Join(home, ".config", "pip"), filepath.Join(home, ".pip"),
+			filepath.Join(home, ".config", "pnpm"), filepath.Join(home, "Library", "Preferences", "pnpm"), filepath.Join(home, "Library", "Application Support", "pip"))
 	}
 	for _, d := range dirs {
 		for _, name := range files {
@@ -208,12 +209,19 @@ func Elsewhere(dir string, packages []Package) string {
 			if err != nil {
 				continue
 			}
-			for _, line := range setting.FindAllString(string(data), -1) {
+			lines := setting.FindAllString(string(data), -1)
+			// A value may go on over the next lines, in every format but that of npm.
+			// So where a registry is set, no other address may stand in the file at
+			// all; pyproject.toml has a good many others.
+			if len(lines) > 0 && name != ".npmrc" && name != "rc" && (name == "pyproject.toml" || !onlyPublic(string(data))) {
+				return filepath.Join(d, name)
+			}
+			for _, line := range lines {
 				scope, _, scoped := strings.Cut(strings.TrimSpace(line), ":registry")
 				if scoped && strings.HasPrefix(scope, "@") && !slices.ContainsFunc(packages, func(p Package) bool { return strings.HasPrefix(p.Name, scope+"/") }) {
 					continue
 				}
-				if !onlyPublic(line) {
+				if (name == ".npmrc" || name == "rc") && !onlyPublic(line) {
 					return filepath.Join(d, name)
 				}
 			}
