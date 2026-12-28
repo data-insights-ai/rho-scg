@@ -208,7 +208,15 @@ func compareWithPlan(ctx context.Context, client *platform.Client, advisor advis
 	if client.IsConfigured() {
 		return depsChecked, advisor.Advise(ctx, plan.Brought), nil
 	}
-	// Where they come from costs no question to the platform.
+	// Where they come from costs no question to the platform. A lock file of pnpm
+	// does not name another registry; the settings do.
+	for i, p := range plan.Brought {
+		if p.Unclear == "" && p.Address == "" {
+			if where := install.Elsewhere(".", []install.Package{p}); where != "" {
+				plan.Brought[i].Unclear = "may come from another registry than the public one (" + where + ")"
+			}
+		}
+	}
 	foreign := slices.DeleteFunc(plan.Brought, func(p install.Package) bool { return p.Unclear == "" && p.Address == "" })
 	for i, p := range foreign {
 		if p.Unclear == "" {

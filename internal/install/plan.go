@@ -74,7 +74,7 @@ func (m Manager) Plan(ctx context.Context, dir string, packages []Package) (Plan
 	cmd := exec.CommandContext(ctx, m.Name, append(m.Args(packages), how.args...)...)
 	cmd.Dir = work
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return Plan{}, fmt.Errorf("%s %w (%s)", m.Name, ErrNoPlan, firstLine(out))
+		return Plan{}, fmt.Errorf("%s could not say what it would install: %s", m.Name, firstLine(out))
 	}
 	after, err := readLock(work, how.lock)
 	if err != nil {
@@ -93,7 +93,7 @@ func standsAlone(dir, lock string) bool {
 	var file struct {
 		Workspaces json.RawMessage `json:"workspaces"`
 	}
-	if json.Unmarshal(data, &file) != nil || file.Workspaces != nil {
+	if json.Unmarshal(data, &file) != nil || file.Workspaces != nil || besides.Match(data) {
 		return false
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "pnpm-workspace.yaml")); err == nil && bytes.Contains(data, []byte("packages:")) {
@@ -111,6 +111,9 @@ func standsAlone(dir, lock string) bool {
 	}
 	return true
 }
+
+// besides are dependencies that lie next to the project, not in the copy.
+var besides = regexp.MustCompile(`:\s*"(file|link|portal|workspace|catalog):|:\s*"\.{0,2}/`)
 
 func readLock(dir, name string) ([]Package, error) {
 	data, err := os.ReadFile(filepath.Join(dir, name))
@@ -164,9 +167,18 @@ func firstLine(out []byte) string {
 
 // setting is a line that names a registry, in the files of npm, yarn, bun, uv,
 // poetry and pip.
-var setting = regexp.MustCompile(`(?im)^[^#;\n]*(registry["']?\s*[=:]|registry\s+"|index-url|index_url|npmRegistryServer|\[\[?tool\.(uv\.index|poetry\.source)|\[\[index)[^\n]*`)
+var setting = regexp.MustCompile(`(?im)^[^#;\n]*(registry["']?\s*[=:]|registry\s+"|index-url|index_url|find-links|find_links|npmRegistryServer|\[install\.scopes|\[\[?tool\.(uv\.(index|sources)|poetry\.source)|\[\[index)[^\n]*`)
 
-var public = regexp.MustCompile(`(?i)https?://(registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org)(/|"|'|\s|$)`)
+var (
+	address = regexp.MustCompile(`(?i)[a-z+]+://[^\s"',]*`)
+	public  = regexp.MustCompile(`(?i)^https?://(registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org)(/|$)`)
+)
+
+// onlyPublic: it names addresses, and all of them are public registries.
+func onlyPublic(value string) bool {
+	found := address.FindAllString(value, -1)
+	return len(found) > 0 && !slices.ContainsFunc(found, func(a string) bool { return !public.MatchString(a) })
+}
 
 // Elsewhere says which setting may have the packages come from another registry
 // than the public one, empty if there is none.
@@ -182,7 +194,7 @@ func Elsewhere(dir string, packages []Package) string {
 	for _, variable := range os.Environ() {
 		name, value, _ := strings.Cut(variable, "=")
 		python := strings.HasPrefix(strings.ToLower(name), "pip_") || strings.HasPrefix(strings.ToLower(name), "uv_")
-		if indexVariable.MatchString(name) && python == (eco == api.EcoPyPI) && value != "" && !public.MatchString(value) {
+		if indexVariable.MatchString(name) && python == (eco == api.EcoPyPI) && value != "" && !onlyPublic(value) {
 			return "the variable " + name
 		}
 	}
@@ -201,7 +213,7 @@ func Elsewhere(dir string, packages []Package) string {
 				if scoped && strings.HasPrefix(scope, "@") && !slices.ContainsFunc(packages, func(p Package) bool { return strings.HasPrefix(p.Name, scope+"/") }) {
 					continue
 				}
-				if !public.MatchString(line) {
+				if !onlyPublic(line) {
 					return filepath.Join(d, name)
 				}
 			}

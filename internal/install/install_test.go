@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -102,6 +103,9 @@ func TestCommands(t *testing.T) {
 		"npm install -f express":                   "express@",
 		"npm i express -f":                         "express@",
 		"npm i -w web express":                     "express@",
+		"npm install -p express":                   "express@",
+		"npm -p install express":                   "express@",
+		"npx -p foo bar":                           "foo@",
 		"pnpm add -w lodash":                       "lodash@",
 		"pip install -f https://x flask":           "?flask",
 		"pip install --timeout 60 flask":           "flask@",
@@ -261,11 +265,21 @@ func TestPlan(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "package-lock.json")); err == nil {
 		t.Error("the project itself was changed")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"workspaces":["a"]}`), 0o600); err != nil {
+	for _, text := range []string{`{"workspaces":["a"]}`, `{"dependencies":{"a":"file:../a"}}`} {
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := npm.Plan(t.Context(), dir, nil); !errors.Is(err, ErrNoPlan) {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := npm.Plan(t.Context(), dir, nil); !errors.Is(err, ErrNoPlan) {
-		t.Errorf("a workspace: %v", err)
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := npm.Plan(ended, dir, nil); err == nil || errors.Is(err, ErrNoPlan) {
+		t.Errorf("a run that failed counts as a manager without plans: %v", err)
 	}
 }
 
@@ -282,6 +296,9 @@ func TestElsewhere(t *testing.T) {
 		{".npmrc", "@acme:registry=https://npm.acme.example/", "a", false},
 		{".npmrc", "@acme:registry=https://npm.acme.example/", "@acme/ui", true},
 		{".yarnrc.yml", "npmRegistryServer: \"https://npm.acme.example\"", "a", true},
+		{".npmrc", "registry=https://npm.acme.example/ ; not https://registry.npmjs.org/", "a", true},
+		{"bunfig.toml", "[install.scopes]\nacme = \"https://x\"", "a", true},
+		{"uv.toml", "find-links = [\"https://x\"]", "pypi:a", true},
 		{"pyproject.toml", "[[tool.uv.index]]\nurl = \"https://x\"", "pypi:a", true},
 		{"pyproject.toml", "[project]\nname = \"registry\"", "pypi:a", false},
 	} {
@@ -297,6 +314,11 @@ func TestElsewhere(t *testing.T) {
 			t.Errorf("%s with %q for %s: %q", tt.file, tt.text, tt.name, got)
 		}
 	}
+	t.Setenv("PIP_EXTRA_INDEX_URL", "https://pypi.org/simple https://x/simple")
+	if Elsewhere(t.TempDir(), []Package{Parse(api.EcoPyPI, "a")}) == "" {
+		t.Error("the second address of a variable was overlooked")
+	}
+	t.Setenv("PIP_EXTRA_INDEX_URL", "")
 	t.Setenv("npm_config_registry", "https://npm.acme.example")
 	if Elsewhere(t.TempDir(), []Package{Parse(api.EcoNPM, "a")}) == "" || Elsewhere(t.TempDir(), []Package{Parse(api.EcoPyPI, "a")}) != "" {
 		t.Error("the variable of npm is not npm's alone")

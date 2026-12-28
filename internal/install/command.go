@@ -177,7 +177,8 @@ func subcommand(sub, rest []string, t tool) (other []string, ok bool) {
 			return append(other, rest[i:]...), true
 		case strings.HasPrefix(rest[i], "-"):
 			other = append(other, rest[i])
-			if (hasFlag(t.valued, rest[i]) || hasFlag(t.elsewhere, rest[i]) || hasFlag(t.packages, rest[i])) && i+1 < len(rest) {
+			names := hasFlag(t.packages, rest[i]) && (rest[i] != "-p" || t.eco != api.EcoNPM) // npm -p is a switch
+			if (hasFlag(t.valued, rest[i]) || hasFlag(t.elsewhere, rest[i]) || names) && i+1 < len(rest) {
 				i++
 				other = append(other, rest[i])
 			}
@@ -220,7 +221,8 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 			}
 			continue
 		}
-		takes := hasFlag(t.valued, flag) || hasFlag(t.elsewhere, flag) || hasFlag(t.packages, flag)
+		names := hasFlag(t.packages, flag) && (runs || t.eco == api.EcoPyPI)
+		takes := hasFlag(t.valued, flag) || hasFlag(t.elsewhere, flag) || names
 		if takes && !joined && i+1 < len(args) {
 			i++
 			value = args[i]
@@ -230,7 +232,7 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 		if flag == "--tag" && t.eco == api.EcoNPM {
 			tag = value
 		}
-		if hasFlag(t.packages, flag) && (runs || t.eco == api.EcoPyPI) {
+		if names {
 			for p := range strings.SplitSeq(value, ",") {
 				out = append(out, parseWord(t.eco, p))
 			}
