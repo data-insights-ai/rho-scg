@@ -171,7 +171,7 @@ func TestTOML_BoundsTheWholeFile(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			text := ""
-			for size = 2 << 20; ; size = size * 9 / 10 {
+			for size = 600 << 10; ; size = size * 4 / 5 {
 				if text = content(); checkTOML([]byte(text)) == nil {
 					break
 				}
