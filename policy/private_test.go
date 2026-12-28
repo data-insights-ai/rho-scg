@@ -26,12 +26,13 @@ func TestPrivateRegistry(t *testing.T) {
 	const acme, github, none, public = "https://npm.acme.example/npm/", "https://npm.pkg.github.com/", "", "public"
 	for declaration, want := range map[string]string{
 		"npm @acme/ui": acme, "npm @acme/ui@1.0.0": acme, "npm @Acme/UI@next": acme, "npm /@acme/ui@1.0.0": acme, "npm @acme/ui@https://x.example/a@b.tgz": acme,
-		"npm @acme/ui@1.0.0 sha512-YWJj from https://x.example/ui.tgz": acme,
 		"npm acme-tool@1.0.0": github, "npm tool": "http://127.0.0.1:4873/", "npm tool@1.0.0": "http://127.0.0.1:4873/",
 		"npm @acmee/ui": public, "npm @other/acme-ui": public, "npm tools": public, "npm acme": public, "pypi tool": public,
 		"pypi acme-lib": none, "pypi ACME.lib@1.0": none, "pypi acme__lib[x]>=1": none, "pypi acme": public,
 		"docker registry.acme.example:5000/team/app:1": none, "docker Registry.acme.example:5000/app@sha256:00": none, "docker registry.acme.example/app": public,
-		"docker registry.acme.example.evil.example:5000/app": public, "docker FROM registry.acme.example:5000/app x y": none,
+		"docker registry.acme.example.evil.example:5000/app": public, "docker FROM registry.acme.example:5000/app x y": none, "docker --from=registry.acme.example:5000/app": none, "docker mirror.example/registry.acme.example:5000/app": none,
+		"npm foo@npm:@acme/ui@1.0.0": none, "npm @acme%2fui@1.0.0": none, "npm git+ssh://git@host/acme-x": none, "npm npm:@acme/ui@1": acme,
+		"pypi git+https://host/acme-x": none, "pypi -e x#egg=acme-x": none, "github_action docker://registry.acme.example:5000/x": public,
 		"docker acme/app": none, "docker acme/app:1": none, "docker index.docker.io/acme/app": none, "docker acme/application": public, "docker node:20": public,
 	} {
 		eco, name, _ := strings.Cut(declaration, " ")

@@ -33,8 +33,9 @@ type acme struct {
 }
 
 const (
-	acmeUI  = `"node_modules/@acme/ui":{"version":"1.0.0","resolved":"https://npm.acme.example/@acme/ui/-/ui-1.0.0.tgz","integrity":"sha512-YWJj"}`
-	acmeOld = `"node_modules/@acme/old":{"version":"1.0.0","resolved":"https://npm.acme.example/@acme/old/-/old-1.0.0.tgz","integrity":"sha512-YWJj"}`
+	acmeUI = `"node_modules/@acme/ui":{"version":"1.0.0","resolved":"https://npm.acme.example/@acme/ui/-/ui-1.0.0.tgz","integrity":"sha512-YWJj"}`
+	// acmeOld is one whose registry, REGISTRY, states no sha512, as GitLab does.
+	acmeOld = `"node_modules/@acme/old":{"version":"1.0.0","resolved":"REGISTRY/@acme/old/-/old-1.0.0.tgz","integrity":"sha512-YWJj"}`
 	leftPad = `"node_modules/left-pad":{"version":"1.3.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz","integrity":"sha512-aA=="}`
 )
 
@@ -127,7 +128,7 @@ func (a *acme) declare(registry string) {
 }
 
 func (a *acme) lock(entries ...string) {
-	a.write("package-lock.json", `{"lockfileVersion":3,"packages":{`+strings.Join(entries, ",")+`}}`)
+	a.write("package-lock.json", `{"lockfileVersion":3,"packages":{`+strings.ReplaceAll(strings.Join(entries, ","), "REGISTRY", a.registry)+`}}`)
 }
 
 // run runs a command and says what it printed and with which code it would end.
@@ -184,9 +185,9 @@ func (a *acme) platformHeardNothing() {
 func TestPrivatePackages_ThePlatformNeverHearsOfThem(t *testing.T) {
 	a := newAcme(t)
 	a.lock(acmeUI, acmeOld, leftPad)
-	a.write("requirements.txt", "acme-lib==1.0\nAcme_Other>=2\nhttpx==0.28.1\n")
-	a.write("Dockerfile", "ARG V\nFROM registry.acme.example/base:1\nFROM registry.acme.example/base:$V\nFROM node:20\n")
-	a.write(".github/workflows/ci.yml", "jobs:\n  build:\n    steps:\n      - {id: tool, uses: 'docker://registry.acme.example/tool:1'}\n      - {id: open, uses: 'docker://alpine:3'}\n")
+	a.write("requirements.txt", "acme-lib==1.0\nAcme_Other>=2\ngit+https://git.example/acme-x\n-e git+https://git.example/x#egg=acme-x\n--extra-index-url https://pypi.acme.example/simple\nhttpx==0.28.1\n")
+	a.write("Dockerfile", "ARG V\nCOPY --from=registry.acme.example/$V x y\nFROM registry.acme.example/base:1\nFROM registry.acme.example/base:$V\nFROM node:20\n")
+	a.write(".github/workflows/ci.yml", "jobs:\n  build:\n    steps:\n      - {id: tool, uses: 'docker://registry.acme.example/tool:1'}\n      - {id: var, uses: 'docker://registry.acme.example/tool:${{ matrix.v }}'}\n      - {id: open, uses: 'docker://alpine:3'}\n")
 
 	a.wants(ExitClean, "scg.private.lock", "init", "--watch")
 	public, err := os.ReadFile("scg.lock")
@@ -197,7 +198,7 @@ func TestPrivatePackages_ThePlatformNeverHearsOfThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"@acme/ui@1.0.0", "@acme/old@1.0.0", "acme-lib@1.0", "Acme_Other", "registry.acme.example/base:1", "registry.acme.example/tool:1", "sha512-YWJj", "states no sha512"} {
+	for _, want := range []string{"@acme/ui@1.0.0", "@acme/old@1.0.0", "acme-lib@1.0", "Acme_Other", "registry.acme.example/base:1", "registry.acme.example/tool:1", "egg=acme-x", "git.example/acme-x", "tool:${{ matrix.v }}", "sha512-YWJj", "states no sha512"} {
 		if !strings.Contains(string(hidden), want) {
 			t.Errorf("scg.private.lock lacks %s:\n%s", want, hidden)
 		}
@@ -226,6 +227,11 @@ func TestPrivatePackages_ThePlatformNeverHearsOfThem(t *testing.T) {
 	// Also not once they are no longer declared.
 	a.write(policy.FileName, "version: 1")
 	a.wants(ExitFinding, "another registry than recorded: @acme/ui", "check", "--sarif", "out.sarif")
+	a.wants(ExitFinding, "another registry than recorded: registry.acme.example/tool:1", "check")
+	a.wants(ExitFinding, "", "audit")
+	a.wants(ExitOperational, "declared private", "scope", "--step", "tool")
+	a.write("scg.private.lock", `{"version":1}`)
+	a.wants(ExitFinding, "not the file that was signed", "scope", "--step", "tool")
 	a.platformHeardNothing()
 }
 
@@ -246,6 +252,22 @@ func TestPrivatePackages_WatchRefusesAnOlderRecord(t *testing.T) {
 	a.platformHeardNothing()
 }
 
+// An address in what is not covered can name one as well.
+func TestPrivatePackages_WatchRefusesWhatIsNotCovered(t *testing.T) {
+	a := newAcme(t)
+	declared, _ := os.ReadFile(policy.FileName)
+	a.write(policy.FileName, "version: 1")
+	a.lock(leftPad)
+	a.write("requirements.txt", "git+https://git.example/acme-x\n")
+	a.wants(ExitClean, "", "init")
+	a.write(policy.FileName, string(declared))
+	a.heard = nil
+	a.wants(ExitFinding, "scg update", "watch")
+	if len(a.heard) != 0 {
+		t.Errorf("uploaded: %v", a.heard)
+	}
+}
+
 // What a package from elsewhere under a private name leads to.
 func TestPrivatePackages_FromElsewhereAreAFinding(t *testing.T) {
 	a := newAcme(t)
@@ -261,6 +283,8 @@ func TestPrivatePackages_FromElsewhereAreAFinding(t *testing.T) {
 	// A higher version, which only npmjs has.
 	a.lock(strings.NewReplacer("npm.acme.example", "registry.npmjs.org", "1.0.0", "99.0.0").Replace(acmeUI), leftPad)
 	a.wants(ExitFinding, "declared private", "check")
+	a.wants(ExitFinding, "public package of the same name", "update")
+	a.lock(strings.ReplaceAll(acmeUI, "1.0.0", "99.0.0"), leftPad)
 	a.wants(ExitFinding, "from elsewhere is not yours", "update")
 
 	// The registry has another file now.
@@ -346,20 +370,23 @@ func TestAdd_PrivatePackages(t *testing.T) {
 		code           int
 		want           string
 	}{
-		"from the private registry":           {"@acme/ui", acmeUI, "k", ExitClean, "@acme/ui@1.0.0"},
-		"without a key":                       {"@acme/ui", acmeUI, "", ExitClean, "@acme/ui@1.0.0"},
-		"npmjs has one of this name":          {"@acme/ui", evil, "k", ExitFinding, "another file than the one " + a.registry},
-		"no digest in the lock file":          {"@acme/ui", strings.Replace(acmeUI, "sha512-YWJj", "", 1), "k", ExitOperational, "is not known"},
-		"a version it does not have":          {"@acme/ui@2.0.0", strings.ReplaceAll(evil, "1.0.0", "2.0.0"), "k", ExitFinding, "does not have @acme/ui@2.0.0"},
-		"a name it does not have":             {"@acme/new", evil, "k", ExitFinding, "does not have @acme/new"},
-		"no digest in the registry":           {"@acme/old", acmeOld, "k", ExitOperational, "states no sha512"},
-		"brought along":                       {"left-pad@1.3.0", leftPad + "," + acmeUI, "k", ExitClean, "left-pad"},
-		"brought along, without a key":        {"left-pad@1.3.0", leftPad + "," + acmeUI, "", ExitClean, "left-pad"},
-		"brought along from npmjs":            {"left-pad@1.3.0", leftPad + "," + evil, "k", ExitFinding, "@acme/ui@1.0.0"},
-		"brought along from npmjs, by nobody": {"left-pad@1.3.0", leftPad + "," + evil, "", ExitFinding, "@acme/ui@1.0.0"},
+		"from the private registry":                           {"@acme/ui", acmeUI, "k", ExitClean, "@acme/ui@1.0.0"},
+		"without a key":                                       {"@acme/ui", acmeUI, "", ExitClean, "@acme/ui@1.0.0"},
+		"npmjs has one of this name":                          {"@acme/ui", evil, "k", ExitFinding, "another file than the one " + a.registry},
+		"no digest in the lock file":                          {"@acme/ui", strings.Replace(acmeUI, "sha512-YWJj", "", 1), "k", ExitOperational, "is not known"},
+		"a version it does not have":                          {"@acme/ui@2.0.0", strings.ReplaceAll(acmeUI, "1.0.0", "2.0.0"), "k", ExitFinding, "does not have @acme/ui@2.0.0"},
+		"a name it does not have":                             {"@acme/new", acmeUI, "k", ExitFinding, "does not have @acme/new"},
+		"no digest in the registry":                           {"@acme/old", acmeOld, "k", ExitOperational, "states no sha512"},
+		"npmjs, with the same file":                           {"@acme/ui", strings.Replace(acmeUI, "npm.acme.example", "registry.npmjs.org", 1), "k", ExitFinding, "another file than the one"},
+		"npmjs, and no digest in the registry":                {"@acme/old", strings.Replace(acmeOld, "REGISTRY", "https://registry.npmjs.org", 1), "k", ExitFinding, "another file than the one"},
+		"brought along":                                       {"left-pad@1.3.0", leftPad + "," + acmeUI, "k", ExitClean, "left-pad"},
+		"brought along, without a key":                        {"left-pad@1.3.0", leftPad + "," + acmeUI, "", ExitClean, "left-pad"},
+		"brought along from npmjs, no digest in the registry": {"left-pad", leftPad + "," + strings.Replace(acmeOld, "REGISTRY", "https://registry.npmjs.org", 1), "k", ExitFinding, "@acme/old@1.0.0"},
+		"brought along from npmjs":                            {"left-pad@1.3.0", leftPad + "," + evil, "k", ExitFinding, "@acme/ui@1.0.0"},
+		"brought along from npmjs, by nobody":                 {"left-pad@1.3.0", leftPad + "," + evil, "", ExitFinding, "@acme/ui@1.0.0"},
 	} {
 		t.Setenv("SCG_API_KEY", tt.key)
-		a.write(os.Getenv("LOCK"), `{"lockfileVersion":3,"packages":{`+tt.lock+`}}`)
+		a.write(os.Getenv("LOCK"), `{"lockfileVersion":3,"packages":{`+strings.ReplaceAll(tt.lock, "REGISTRY", a.registry)+`}}`)
 		out, code := a.run("add", tt.packages)
 		_, err := os.Stat(log)
 		if code != tt.code || (err == nil) != (code == ExitClean) || !strings.Contains(out, tt.want) {
@@ -369,4 +396,43 @@ func TestAdd_PrivatePackages(t *testing.T) {
 		_ = os.Remove("package-lock.json")
 	}
 	a.platformHeardNothing()
+}
+
+// A lock file that names the public registry for a private name is a finding,
+// also where there is no digest to compare.
+func TestPrivatePackages_FromAPublicHost(t *testing.T) {
+	a := newAcme(t)
+	a.lock(acmeOld, leftPad)
+	a.wants(ExitClean, "Commit both", "init")
+	a.wants(ExitClean, "no drift", "check")
+	for name, tt := range map[string]struct {
+		old, new string
+		want     string
+	}{
+		"where npm keeps it":   {"REGISTRY", "https://registry.npmjs.org", "takes it from the public registry"},
+		"at another path":      {"REGISTRY/@acme/old", "https://registry.npmjs.org/x", "takes it from the public registry"},
+		"written differently":  {"REGISTRY", "http://Registry.NPMJS.org.:443", "takes it from the public registry"},
+		"without a sha512":     {`REGISTRY/@acme/old/-/old-1.0.0.tgz","integrity":"sha512-YWJj"`, `http://registry.yarnpkg.com/x.tgz"`, "takes it from the public registry"},
+		"from any other host":  {"REGISTRY", "https://evil.example", "does not say that it comes from there"},
+		"from no host at all":  {`"resolved":"REGISTRY/@acme/old/-/old-1.0.0.tgz",`, "", "does not say that it comes from there"},
+		"the file it recorded": {"", "", ""},
+	} {
+		a.lock(strings.Replace(acmeOld, tt.old, tt.new, 1), leftPad)
+		if tt.want == "" {
+			a.wants(ExitClean, "", "check")
+			continue
+		}
+		if out, code := a.run("check"); code != ExitFinding || !strings.Contains(out, "@acme/old") {
+			t.Errorf("%s: check: exit code %d:\n%s", name, code, out)
+		}
+		a.wants(ExitFinding, tt.want, "update")
+	}
+	a.platformHeardNothing()
+
+	// With the digest the private registry has.
+	a.lock(acmeUI, leftPad)
+	a.wants(ExitClean, "", "init")
+	a.lock(strings.Replace(acmeUI, "npm.acme.example", "registry.npmjs.org", 1), leftPad)
+	a.wants(ExitFinding, "takes it from the public registry", "check")
+	a.wants(ExitFinding, "takes it from the public registry", "audit")
 }

@@ -306,3 +306,18 @@ func TestNPMPackageParser_ReadsKeysAsNPMDoes(t *testing.T) {
 		t.Error("a key given twice was accepted")
 	}
 }
+
+// Address leaves out what may be a password, and with it a host that has a port.
+func TestNPMPackageParser_Host(t *testing.T) {
+	for address, want := range map[string]string{
+		"": "",
+		"https://NPM.acme.example:4873/@a/b/-/b-1.0.0.tgz":    "npm.acme.example:4873",
+		"https://user:pw@npm.acme.example/@a/b/-/b-1.0.0.tgz": "npm.acme.example",
+		"https://registry.npmjs.org/@a/b/-/b-1.0.0.tgz":       "registry.npmjs.org",
+	} {
+		file, err := (&NPMPackageParser{}).Parse("package-lock.json", []byte(`{"lockfileVersion":3,"packages":{"node_modules/@a/b":{"version":"1.0.0","integrity":"sha512-aA==","resolved":"`+address+`"}}}`))
+		if err != nil || len(file.Tools) != 1 || file.Tools[0].Host != want {
+			t.Errorf("%s: %+v, %v", address, file, err)
+		}
+	}
+}

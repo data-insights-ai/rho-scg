@@ -31,6 +31,12 @@ var (
 	dockerPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*(/\*)?$`)
 	hostPattern   = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])(:[0-9]+)?$`)
 	pathPattern   = regexp.MustCompile(`^(/[A-Za-z0-9~_@-][A-Za-z0-9~._@-]*)*/?$`)
+	// clearReference are references whose name can be told without doubt, in small letters.
+	clearReference = map[string]*regexp.Regexp{
+		string(api.EcoNPM):    regexp.MustCompile(`^(@[a-z0-9~._-]+/)?[a-z0-9~._-]+(@[a-z0-9~._+-]*)?$`),
+		string(api.EcoPyPI):   regexp.MustCompile(`^[a-z0-9._-]+(@[a-z0-9._+!-]*)?$`),
+		string(api.EcoDocker): regexp.MustCompile(`^[a-z0-9._-]+(:[0-9]+)?(/[a-z0-9._-]+)*(:[a-z0-9._-]+)?(@[a-z0-9]+:[a-f0-9]+)?$`),
+	}
 )
 
 func readPrivate(entries []Private) ([]Private, error) {
@@ -114,20 +120,23 @@ func privateName(ecosystem, s string) string {
 	return s
 }
 
-// PrivateRegistry says whether a name, a reference or a declaration is about a
-// package the repository declares private, and at which registry scg may read it:
-// none if it cannot. The first entry that matches counts.
-func (p Policy) PrivateRegistry(ecosystem, declaration string) (registry string, private bool) {
-	if len(p.Private) == 0 {
-		return "", false
-	}
-	for word := range strings.FieldsSeq(declaration) { // a declaration that is not covered may have several
-		name := privateName(ecosystem, word)
-		for _, e := range p.Private {
-			if e.ecosystem == ecosystem && (name == e.name || e.all && strings.HasPrefix(name, e.name)) {
-				return e.Registry, true
-			}
+// PrivateRegistry says whether a name or a reference is about a package the
+// repository declares private, and at which registry scg may read it: none if it
+// cannot. The first entry that matches counts.
+//
+// Anything else than name@version could contain a private name anywhere, as an
+// address does. In an ecosystem with private packages it counts as private.
+func (p Policy) PrivateRegistry(ecosystem, reference string) (registry string, private bool) {
+	name := privateName(ecosystem, reference)
+	declares := false
+	for _, e := range p.Private {
+		if e.ecosystem != ecosystem {
+			continue
+		}
+		declares = true
+		if name == e.name || e.all && strings.HasPrefix(name, e.name) {
+			return e.Registry, true
 		}
 	}
-	return "", false
+	return "", declares && !clearReference[ecosystem].MatchString(strings.ToLower(reference))
 }

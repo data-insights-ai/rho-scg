@@ -40,6 +40,10 @@ type ToolRef struct {
 	// the place the registry keeps this version.
 	Address string
 
+	// Host is the host of the address a lock file states for an npm package, with
+	// its port, in small letters; empty if it states none.
+	Host string
+
 	// Commit is what GitHub's workflow lock file fixes an action to.
 	Commit string
 }
@@ -79,6 +83,9 @@ type UnsupportedRef struct {
 
 	// Reason says why it is not in the baseline, in the reader's terms.
 	Reason string
+
+	// Host is that of ToolRef.
+	Host string `json:"-"`
 }
 
 // WorkflowFile represents a parsed CI/CD workflow file.

@@ -39,6 +39,9 @@ func Create(
 	ctx context.Context, logger *slog.Logger, root, path string, workflows []*parser.WorkflowFile, registries *private.Registries, resolvers map[api.Ecosystem]resolver.Resolver, signer Signer,
 ) (*Baseline, error) {
 	registries.Exclude(workflows)
+	if err := registries.FromPublic(); err != nil {
+		return nil, fmt.Errorf("no baseline is recorded: %w", err)
+	}
 	resolvers = registries.Wrap(resolvers)
 	uniqueTools := Tools(workflows)
 	logger.Info("found dependencies", "tools", len(uniqueTools))
@@ -53,15 +56,20 @@ func Create(
 			"-root; an empty lockfile would claim a protection it does not give", root)
 	}
 
-	elsewhere := map[lookup.Ref]bool{}
+	elsewhere := map[lookup.Ref]bool{} // and not at the registry a private one belongs to: strange
+	strange := map[lookup.Ref]bool{}
 	for _, wf := range workflows {
 		for _, t := range wf.Tools {
+			u := lookup.Ref{Ecosystem: t.Ecosystem, Reference: t.Reference}
 			if t.Address != "" {
-				elsewhere[lookup.Ref{Ecosystem: t.Ecosystem, Reference: t.Reference}] = true
+				elsewhere[u] = true
+			}
+			if !registries.SameHost(t.Ecosystem, t.Reference, t.Host) {
+				strange[u] = true
 			}
 		}
 	}
-	resolved, uncovered, err := resolveTools(ctx, logger, uniqueTools, elsewhere, resolvers)
+	resolved, uncovered, err := resolveTools(ctx, logger, uniqueTools, elsewhere, strange, resolvers)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +139,7 @@ func Tools(workflows []*parser.WorkflowFile) []lookup.Ref {
 // baseline: check would refuse to compare with it. One without a published file to
 // compare with is no failure: uncovered says why.
 func resolveTools(
-	ctx context.Context, logger *slog.Logger, tools []lookup.Ref, elsewhere map[lookup.Ref]bool, resolvers map[api.Ecosystem]resolver.Resolver,
+	ctx context.Context, logger *slog.Logger, tools []lookup.Ref, elsewhere, strange map[lookup.Ref]bool, resolvers map[api.Ecosystem]resolver.Resolver,
 ) (resolved map[lookup.Ref]*resolver.Resolution, uncovered map[lookup.Ref]string, err error) {
 	resolved, uncovered = make(map[lookup.Ref]*resolver.Resolution, len(tools)), map[lookup.Ref]string{}
 	results := lookup.Resolve(ctx, tools, resolvers, logger)
@@ -140,8 +148,10 @@ func resolveTools(
 		switch got := results[u]; {
 		case elsewhere[u] && errors.Is(got.Err, platform.ErrNotFound):
 			uncovered[u] = "npm does not have this version, so there is no published file to compare with"
+		case errors.Is(got.Err, private.ErrNoDigest) && strange[u]:
+			errs = append(errs, fmt.Errorf("resolve %s: %w, and the lock file does not say that it comes from there: a public package of the same name may have taken its place", u.Reference, got.Err))
 		case errors.Is(got.Err, private.ErrNoDigest):
-			uncovered[u] = "its private registry states no sha512, so there is nothing to compare with"
+			uncovered[u] = private.NoDigest
 		case got.Err != nil:
 			errs = append(errs, fmt.Errorf("resolve %s: %w", u.Reference, got.Err))
 		case got.Stale:

@@ -56,7 +56,7 @@ func TestResolveTools(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	resolved, _, err := resolveTools(ctx, logger, tools, nil, resolvers)
+	resolved, _, err := resolveTools(ctx, logger, tools, nil, nil, resolvers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestBuildLockfile(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	resolved, _, err := resolveTools(ctx, logger, tools, nil, resolvers)
+	resolved, _, err := resolveTools(ctx, logger, tools, nil, nil, resolvers)
 	if err != nil {
 		t.Fatal(err)
 	}

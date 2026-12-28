@@ -92,15 +92,16 @@ func (c *npmCollector) add(name, version, resolved, integrity string, bundled bo
 		if resolved != "" {
 			declared = name + "@" + resolved
 		}
-		c.unsupported(declared, reasonNotNPM)
+		c.unsupported(declared, resolved, reasonNotNPM)
 		return
 	}
 	if !strong && !bundled {
-		c.unsupported(declared, reasonNoIntegrity)
+		c.unsupported(declared, resolved, reasonNoIntegrity)
 	}
 	if key := declared + " " + integrity + " " + resolved; !c.seen[key] {
 		c.seen[key] = true
 		tool := makeNPMToolRef(name, version, integrity)
+		tool.Host = HostOf(resolved)
 		if !official {
 			tool.Address = withoutCredentials(resolved)
 		}
@@ -122,10 +123,11 @@ func SHA512Digests(integrity string) []string {
 	})
 }
 
-func (c *npmCollector) unsupported(raw, reason string) {
+func (c *npmCollector) unsupported(raw, address, reason string) {
 	if !c.seen["?"+raw] {
 		c.seen["?"+raw] = true
 		c.wf.unsupported("npm", raw, reason)
+		c.wf.Unsupported[len(c.wf.Unsupported)-1].Host = HostOf(address)
 	}
 }
 
@@ -154,6 +156,24 @@ func fromNPMRegistry(name, version, resolved string) bool {
 	u, err := url.Parse(resolved)
 	return err == nil && u.Scheme == "https" && (u.Host == "registry.npmjs.org" || u.Host == "registry.yarnpkg.com") &&
 		u.Path == "/"+name+"/-/"+name[strings.LastIndex(name, "/")+1:]+"-"+version+".tgz"
+}
+
+// HostOf is the host of an address, with its port, in small letters; empty if none can
+// be told.
+func HostOf(address string) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Host)
+}
+
+// PublicNPM reports whether a host, with or without a port, is one of the public npm
+// registry.
+func PublicNPM(host string) bool {
+	name, _, _ := strings.Cut(strings.ToLower(host), ":")
+	name = strings.TrimSuffix(name, ".")
+	return name == "registry.npmjs.org" || name == "registry.npmjs.com" || name == "registry.yarnpkg.com"
 }
 
 // dependencies reads the nested "dependencies" map of lockfile version 1.

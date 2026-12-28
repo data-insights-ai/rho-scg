@@ -115,6 +115,11 @@ func (a Advisor) advisePrivate(ctx context.Context, p install.Package) Answer {
 		out.Uncheck("declared private in " + policy.FileName + "; only scg add can say whether the install would take it from " + registry)
 		return out
 	}
+	if p.Public && p.Exact() && !parser.PublicNPM(parser.HostOf(registry)) {
+		out.Reference = p.Reference()
+		out.comparePrivate(a.Policy, registry, p)
+		return out
+	}
 	var res *resolver.Resolution
 	var err error
 	if !p.Exact() {
@@ -145,6 +150,11 @@ func (a Advisor) advisePrivate(ctx context.Context, p install.Package) Answer {
 
 // comparePrivate judges the file p would install by what the private registry has.
 func (a *Answer) comparePrivate(rules policy.Policy, registry string, p install.Package) {
+	other := policy.Facts{Ecosystem: a.Ecosystem, Reference: a.Reference, Registry: registry, OtherFile: true}
+	if p.Public && !parser.PublicNPM(parser.HostOf(registry)) {
+		a.judge(rules, other, time.Now()) // whatever its registry says or lacks
+		return
+	}
 	if a.Hash == "" {
 		return // the answer says why already
 	}
@@ -153,7 +163,8 @@ func (a *Answer) comparePrivate(rules policy.Policy, registry string, p install.
 		a.Uncheck("which file would be installed is not known, so it may be a public package of the same name")
 		return
 	}
-	a.judge(rules, policy.Facts{Ecosystem: a.Ecosystem, Reference: a.Reference, Registry: registry, OtherFile: !same}, time.Now())
+	other.OtherFile = !same
+	a.judge(rules, other, time.Now())
 }
 
 // resolve fills in the answers at indexes and returns those whose history the

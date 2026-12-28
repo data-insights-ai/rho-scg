@@ -15,6 +15,7 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/selection"
 	"github.com/data-insights-ai/rho-scg/internal/testutil"
 	"github.com/data-insights-ai/rho-scg/manifest"
+	"github.com/data-insights-ai/rho-scg/parser"
 	"github.com/data-insights-ai/rho-scg/policy"
 )
 
@@ -236,5 +237,28 @@ func TestRemember_NobodyIsAskedAboutAMovedPackage(t *testing.T) {
 	changes := r.Changes([]selection.Change{{Kind: "removed", Ecosystem: "npm", Reference: "gone@1.0.0"}, {Kind: "added", Ecosystem: "npm", Reference: "@acme/new@1.0.0"}})
 	if len(changes) != 5 || changes[1].Reason == "" || changes[2].Kind != "moved" {
 		t.Errorf("%+v", changes)
+	}
+}
+
+// A public package from an odd address is no private one from the public registry.
+func TestFromPublic(t *testing.T) {
+	r := repository(t, "https://npm.acme.example/", "")
+	npm := func(raw, host string) parser.UnsupportedRef {
+		return parser.UnsupportedRef{Ecosystem: "npm", Raw: raw, Host: host}
+	}
+	r.Exclude([]*parser.WorkflowFile{{Unsupported: []parser.UnsupportedRef{
+		npm("left-pad@http://registry.npmjs.org/x.tgz", "registry.npmjs.org"),
+		npm("@other/ui@http://registry.npmjs.org/x.tgz", "registry.npmjs.org"),
+		npm("@acme/ui@http://npm.acme.example/x.tgz", "npm.acme.example"),
+	}}})
+	if err := r.FromPublic(); err != nil {
+		t.Error(err)
+	}
+	r.Exclude([]*parser.WorkflowFile{{Unsupported: []parser.UnsupportedRef{
+		npm("@acme/ui@http://registry.npmjs.org:80/x.tgz", "registry.npmjs.org:80"),
+		npm("/@acme/b@1.0.0 http://registry.yarnpkg.com/x.tgz", "registry.yarnpkg.com"),
+	}}})
+	if err := r.FromPublic(); err == nil || !strings.Contains(err.Error(), "@acme/ui") || !strings.Contains(err.Error(), "@acme/b") {
+		t.Error(err)
 	}
 }

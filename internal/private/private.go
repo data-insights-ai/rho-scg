@@ -41,6 +41,16 @@ func (f *failure) Is(target error) bool { return target == f.kind }
 // NotRead is why a package of an ecosystem other than npm is not covered.
 const NotRead = "declared private in " + policy.FileName + "; scg reads private registries of npm only"
 
+// NoDigest is why a package is not covered whose registry has it without a sha512.
+const NoDigest = "its private registry states no sha512, so there is nothing to compare with"
+
+// Mark begins the reason in the private record for what is private and not covered:
+// public packages stand there as well.
+const Mark = "private: "
+
+// unread is where such a package was recorded from.
+const unread = "a registry that was not read"
+
 type key struct{ ecosystem, reference string }
 
 // Registries are the private registries of a repository.
@@ -52,6 +62,8 @@ type Registries struct {
 	// moved those that belong to another one now.
 	recorded map[key]string
 	moved    []selection.Change
+	// public are those for which a lock file names the public registry.
+	public []selection.Change
 
 	mu       sync.Mutex
 	packages map[string]func() (document, error)
@@ -79,6 +91,7 @@ func (r *Registries) Has(ecosystem, declaration string) bool {
 // to another registry now is not read there before somebody recorded it anew: the
 // address comes from whoever opens a pull request.
 func (r *Registries) Remember(lf *manifest.Lockfile) {
+	defer r.rememberUncovered(lf)
 	for _, p := range lf.Pipelines {
 		for _, s := range p.Steps {
 			for _, t := range s.Tools {
@@ -111,12 +124,43 @@ func (r *Registries) Remember(lf *manifest.Lockfile) {
 	}
 }
 
+// rememberUncovered does the same for private packages without a digest: once the
+// policy no longer declares them, nothing else says that they are private.
+func (r *Registries) rememberUncovered(lf *manifest.Lockfile) {
+	for _, p := range lf.Pipelines {
+		for _, n := range p.NotCovered {
+			reference, _, _ := strings.Cut(n.Declaration, " ")
+			id := key{n.Ecosystem, reference}
+			if _, seen := r.recorded[id]; seen || !strings.HasPrefix(n.Reason, Mark) {
+				continue
+			}
+			r.recorded[id] = unread
+			if i := strings.LastIndex(reference, "@"); i > 0 {
+				r.recorded[key{n.Ecosystem, reference[:i]}] = unread // as a profile is asked for
+			}
+			if _, private := r.rules.PrivateRegistry(n.Ecosystem, n.Declaration); !private {
+				r.moved = append(r.moved, selection.Change{
+					Kind: "moved", Ecosystem: n.Ecosystem, Reference: reference, Where: policy.FileName,
+					Reason: "recorded as private, but " + policy.FileName + " does not declare it any more",
+				})
+			}
+		}
+	}
+}
+
 // Changes adds to the differences between project and baseline those that concern
 // private registries.
 func (r *Registries) Changes(changes []selection.Change) []selection.Change {
 	for i, c := range changes {
 		if registry, private := r.rules.PrivateRegistry(c.Ecosystem, c.Reference); private && c.Kind == "added" {
 			changes[i].Reason = "declared private: 'scg update' records it only if " + registry + " has it"
+		}
+	}
+	for _, m := range r.public {
+		if !slices.ContainsFunc(changes, func(c selection.Change) bool {
+			return c.Kind == "altered" && c.Ecosystem == m.Ecosystem && c.Reference == m.Reference
+		}) {
+			changes = append(changes, m)
 		}
 	}
 	for _, m := range r.moved {
@@ -129,8 +173,59 @@ func (r *Registries) Changes(changes []selection.Change) []selection.Change {
 	return changes
 }
 
+// findPublic notes the private packages for which a lock file names the public
+// registry: somebody else's package may have taken their place, whatever is known of
+// its digest.
+func (r *Registries) findPublic(files []*parser.WorkflowFile) {
+	note := func(ecosystem, reference, where string) {
+		c := selection.Change{
+			Kind: "altered", Ecosystem: ecosystem, Reference: reference, Where: where,
+			Reason: "declared private, but the lock file takes it from the public registry: a public package of the same name may have taken its place",
+		}
+		registry, private := r.rules.PrivateRegistry(ecosystem, reference)
+		if private && !parser.PublicNPM(parser.HostOf(registry)) && !slices.Contains(r.public, c) {
+			r.public = append(r.public, c)
+		}
+	}
+	for _, wf := range files {
+		for _, t := range wf.Tools {
+			if parser.PublicNPM(t.Host) {
+				note(t.Ecosystem, t.Reference, wf.Path)
+			}
+		}
+		for _, u := range wf.Unsupported {
+			if parser.PublicNPM(u.Host) {
+				note(u.Ecosystem, nameOf(u.Raw), wf.Path)
+			}
+		}
+	}
+}
+
+// nameOf is the name in a declaration of npm that is not covered: name@address, or as
+// pnpm writes it, /name@version address.
+func nameOf(declaration string) string {
+	name, _, _ := strings.Cut(strings.TrimPrefix(declaration, "/"), " ")
+	scope := strings.HasPrefix(name, "@")
+	name, _, _ = strings.Cut(strings.TrimPrefix(name, "@"), "@")
+	if scope {
+		return "@" + name
+	}
+	return name
+}
+
+// FromPublic is the finding that a lock file takes a private package from the public
+// registry, nil if none does. Exclude has looked for it.
+func (r *Registries) FromPublic() error {
+	var errs []error
+	for _, c := range r.public {
+		errs = append(errs, fmt.Errorf("%s: %s", c.Reference, c.Reason))
+	}
+	return errors.Join(errs...)
+}
+
 // Exclude moves the private packages scg cannot read to what is not covered.
 func (r *Registries) Exclude(files []*parser.WorkflowFile) {
+	r.findPublic(files)
 	for _, wf := range files {
 		wf.Tools = slices.DeleteFunc(wf.Tools, func(t parser.ToolRef) bool {
 			registry, private := r.rules.PrivateRegistry(t.Ecosystem, t.Reference)
@@ -245,3 +340,15 @@ func (r *Registries) Newest(ctx context.Context, name, tag string) (string, erro
 	}
 	return version, nil
 }
+
+// SameHost reports whether a host is that of the registry the policy declares for a
+// package.
+func (r *Registries) SameHost(ecosystem, reference, host string) bool {
+	registry, _ := r.rules.PrivateRegistry(ecosystem, reference)
+	return host != "" && host == parser.HostOf(registry)
+}
+
+// HidesUncovered: a declaration that is not covered can contain a private name in
+// any form, in an address or an option. If there are private packages, none is shown
+// to the platform.
+func (r *Registries) HidesUncovered() bool { return len(r.rules.Private) > 0 }

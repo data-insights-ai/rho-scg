@@ -32,6 +32,7 @@ GitHub Actions cannot be declared.
 | What happened | What SCG says |
 |---|---|
 | The lock file demands another file than your registry has, for example one from npmjs under the same name | exit code 1, in `check`, `audit`, `init` and `update`; `scg add` refuses it (rule `other_file`) |
+| The lock file takes a package declared private from the public npm registry, whatever its digest and also if your registry states none | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` refuses it. Not if you declare the public registry itself as `registry` |
 | The lock file has a version that your registry does not have | exit code 1: `check` reports it as not in the baseline, `update` does not record it, `scg add` asks (rule `not_found`) |
 | Your registry has another file under a recorded version | exit code 1, like every drift |
 | `.scg.yaml` names another registry than the one the package was recorded from | exit code 1; nobody is asked before `scg update` |
@@ -49,7 +50,10 @@ answers for these too; SCG notices only if the answer still points to npmjs. Res
 your scope or names in such a registry.
 
 A registry that states no `sha512` (GitLab states a SHA-1 only) gives SCG nothing to
-compare with: these packages are listed as not covered.
+compare with. These packages are listed as not covered, and only if the lock file says that
+they come from the host of the declared registry. Otherwise `scg init` and `scg update`
+fail with exit code 1. pnpm often leaves the address out; set
+`lockfile-include-tarball-url=true` in its configuration for such a registry.
 
 ## Credentials
 
@@ -80,8 +84,12 @@ credential helpers of Docker. SCG starts no program to get a password.
 The platform signs `scg.lock` and therefore sees what is in it. Private packages are
 recorded in `scg.private.lock` beside it; `scg.lock` contains only the SHA-256 digest of
 its content, which includes a random value, so that names cannot be guessed from the digest.
-The signature thus covers both. **Commit both files.** `scg watch` uploads `scg.lock` only:
-private packages are not watched.
+The signature thus covers both. **Commit both files.**
+
+Everything that is not covered is recorded in `scg.private.lock` too, also of public
+packages: an address or an option can contain a private name in any form.
+
+`scg watch` uploads `scg.lock` only: private packages are not watched.
 
 What the platform still sees when it signs: the paths of the files, the names of
 jobs, steps and secrets, the name of the repository, and every package that is not
@@ -91,6 +99,10 @@ it signs.
 After you declare packages that `scg.lock` already contains, run `scg update`. Until then
 `scg check` fails and `scg watch` refuses to upload the file. Older versions of `scg`
 refuse a `.scg.yaml` with `private`.
+
+If you no longer declare a recorded package, `scg check` and `scg audit` fail and the
+platform is still not asked about it. `scg update` then treats it as public and asks the
+platform: remove the declaration only if its name may be known.
 
 Protect `.scg.yaml`, `scg.lock` and `scg.private.lock` with a code owner: who changes all
 three together changes what is compared with what.

@@ -122,18 +122,14 @@ func (r *Registries) fetch(ctx context.Context, registry, address, name string) 
 	return doc, nil
 }
 
-var publicHosts = map[string]bool{"registry.npmjs.org": true, "registry.yarnpkg.com": true}
-
 // digest is the sha512 of a version, as npm writes it.
 func (d document) digest(registry, name, version string) (string, error) {
 	v, ok := d.Versions[version]
 	if !ok {
 		return "", &failure{ErrNotFound, fmt.Sprintf("%s does not have %s@%s; one from elsewhere is not yours", registry, name, version)}
 	}
-	if from, err := url.Parse(v.Dist.Tarball); err == nil && publicHosts[strings.ToLower(from.Host)] {
-		if own, err := url.Parse(registry); err != nil || !publicHosts[own.Host] {
-			return "", &failure{ErrNotFound, fmt.Sprintf("%s only passes on the public package %s@%s, which is not yours", registry, name, version)}
-		}
+	if parser.PublicNPM(parser.HostOf(v.Dist.Tarball)) && !parser.PublicNPM(parser.HostOf(registry)) {
+		return "", &failure{ErrNotFound, fmt.Sprintf("%s only passes on the public package %s@%s, which is not yours", registry, name, version)}
 	}
 	digests := parser.SHA512Digests(v.Dist.Integrity)
 	if len(digests) == 0 || len(v.Dist.Integrity) > maxDigest {
