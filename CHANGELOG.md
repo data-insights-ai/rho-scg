@@ -51,7 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scg init` and `scg check` read `.github/workflows/actions.lock`, which GitHub's
   `gh actions-lock` writes: the actions that other actions use are recorded and
   compared too. A project that has one needs `scg init` once more.
-- `parser.ForFile`, `parser.DeclaresUnread`, `parser.NotOwn` and
+- `parser.CheckYAML`, `parser.ForFile`, `parser.DeclaresUnread`, `parser.NotOwn` and
   `parser.AboutDockerfiles` say which files of a project are read.
 
 ### Security

@@ -25,7 +25,7 @@ var mayImport = map[string][]string{
 	"internal/login":     {"internal/config"},
 	"internal/lookup":    {"api", "resolver"},
 	"internal/platform":  {"api", "internal/config", "resolver"},
-	"policy":             {"api", "internal/repo"},
+	"policy":             {"api", "internal/repo", "parser"},
 	"record":             {"policy"},
 	"internal/install":   {"api", "internal/repo", "parser"},
 	"internal/rules":     {"internal/platform", "policy", "record"},

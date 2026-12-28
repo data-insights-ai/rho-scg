@@ -98,6 +98,26 @@ func TestRead_RefusesWhatItDoesNotUnderstand(t *testing.T) {
 	}
 }
 
+// A pull request can change the file: a few kilobytes must not cost gigabytes.
+func TestRead_RefusesWhatIsMadeToBeExpensive(t *testing.T) {
+	for name, tt := range map[string]struct{ text, want string }{
+		"one key many times":         {"version: 1\nrules: {" + strings.Repeat("a,", 900) + "a}", "occurs twice"},
+		"the same in a second file":  {"version: 1\n---\n{" + strings.Repeat("a,", 4000) + "a}", "more than one"},
+		"an alias":                   {"version: 1\nexceptions: [{package: &a 'npm:x', rule: yanked, reason: *a}]", "aliases"},
+		"an error for every element": {"version: 1\nexceptions: [" + strings.Repeat("a,", 20_000) + "a]", "cannot unmarshal"},
+	} {
+		start := time.Now()
+		_, err := Read(strings.NewReader(tt.text))
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %.200v; want something about %q", name, err, tt.want)
+			continue
+		}
+		if took := time.Since(start); len(err.Error()) > 1100 || took > time.Second {
+			t.Errorf("%s: %d bytes of error after %s", name, len(err.Error()), took)
+		}
+	}
+}
+
 func TestFind(t *testing.T) {
 	root := t.TempDir()
 	repo, below := filepath.Join(root, "repo"), filepath.Join(root, "repo", "web", "src")

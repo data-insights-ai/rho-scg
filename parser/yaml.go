@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 
@@ -55,6 +56,33 @@ func decodeYAML(content []byte, out any) error {
 		return err
 	}
 	return document.Decode(out)
+}
+
+// CheckYAML refuses a file that is expensive to decode, uses anchors, or holds
+// more than one document. An empty file passes.
+func CheckYAML(content []byte) error {
+	if err := checkYAML(content); err != nil {
+		return err
+	}
+	documents := yaml.NewDecoder(bytes.NewReader(content))
+	var document yaml.Node
+	if err := documents.Decode(&document); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return err
+	}
+	if hasAlias(&document) {
+		return errors.New("anchors with aliases are not read")
+	}
+	budget := yamlBudget{nodes: maxYAMLNodes, text: len(content)}
+	if err := budget.spend(&document, 0); err != nil {
+		return err
+	}
+	if err := documents.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return errors.New("there is more than one document in it; only one is read")
+	}
+	return nil
 }
 
 // yamlBudget is what a document may still hold, its aliases written out.
