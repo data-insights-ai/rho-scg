@@ -43,6 +43,12 @@ func main() {
 		err = runCheck(ctx, os.Args[2:])
 	case "update":
 		err = runInit(ctx, "update", os.Args[2:])
+	case "add":
+		err = runAdd(ctx, os.Args[2:])
+	case "mcp":
+		err = runMCP(ctx, os.Args[2:])
+	case "hook":
+		err = runHook(ctx, os.Args[2:])
 	case "scope":
 		err = runScope(ctx, os.Args[2:])
 	case "audit":
@@ -167,6 +173,7 @@ func runCheck(ctx context.Context, args []string) error {
 		result.Summary = &report.Summary{Total: outcome.Total, Verified: outcome.Verified, Drifted: len(outcome.Results), Unverified: len(outcome.Warnings)}
 		result.Drift = report.DriftEntries(outcome.Results)
 		result.Notices = report.NoticeEntries(outcome.Notices)
+		result.Refused = report.NoticeEntries(outcome.Refused)
 		result.Unverified = outcome.Warnings
 		result.Changes = report.ChangeEntries(outcome.Selection)
 		result.NotCovered = report.GapEntries(outcome.NotCovered)
@@ -175,6 +182,8 @@ func runCheck(ctx context.Context, args []string) error {
 			return "drift_detected"
 		case len(outcome.Selection) > 0:
 			return "baseline_outdated"
+		case len(outcome.Refused) > 0:
+			return "refused_by_policy"
 		}
 		return "error" // the lockfile itself
 	})
@@ -272,6 +281,8 @@ Usage:
   scg <command> [flags]
 
 Commands:
+  add       Check a package before it is installed, then install it:
+            allowed, a question, or refused, with the reason
   init      Scan workflows, resolve dependencies, write scg.lock
   check     Validate scg.lock against live state
   update    Re-resolve all dependencies, update scg.lock
@@ -281,6 +292,8 @@ Commands:
   watch     Upload scg.lock so the platform watches its tools for drift (per repository)
   unwatch   Stop watching this repository (--repo NAME, or --all)
   watches   List what your organization watches
+  mcp       Serve the check of "add" to AI agents (Model Context Protocol, stdio)
+  hook      Check the install commands of Claude Code before they run
   login     Sign this machine in to your SCG organization;
             --no-browser prints a link to open on another one
   logout    Forget the key stored by login
@@ -302,6 +315,7 @@ Environment:
   SCG_PLATFORM_URL   Platform URL (default: https://scg.data-insights.ai)
 
 Examples:
+  scg add express                   # check, then install what was checked
   scg init                          # scan and lock all dependencies
   scg check                         # verify nothing has drifted
   scg check --verbose               # show resolution details
@@ -314,7 +328,8 @@ Examples:
 Exit codes:
   0   clean — everything verified
   1   finding — drift, a dependency outside the baseline, a lockfile that
-      cannot be trusted, or a secret violation. Fail the build on this.
+      cannot be trusted, a version the policy (.scg.yaml) refuses, or a
+      secret violation. Fail the build on this.
   2   operational — SCG could not complete the check (platform unreachable,
       rate limited, or its data was stale). Not a finding; retry.
   64  usage — the command was called wrongly

@@ -1,0 +1,282 @@
+// Package policy judges what is known about a package by the rules of a
+// repository.
+package policy
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/data-insights-ai/rho-scg/api"
+)
+
+// FileName is the policy of a repository, at its root.
+const FileName = ".scg.yaml"
+
+// Action is what to do about a package.
+type Action string
+
+const (
+	Allow Action = "allow"
+	Ask   Action = "ask" // a person decides
+	Block Action = "block"
+)
+
+func (a Action) rank() int { return slices.Index([]Action{Allow, Ask, Block}, a) }
+
+// Worse is the stricter of two actions.
+func Worse(a, b Action) Action {
+	if b.rank() > a.rank() {
+		return b
+	}
+	return a
+}
+
+// The rules beside the platform's notices.
+const (
+	// RuleNotFound: the registry has no such package or version. The name may be
+	// mistyped or invented, or belong to a private registry.
+	RuleNotFound = "not_found"
+	// RuleUnknownHistory: how the version was published is not known.
+	RuleUnknownHistory = "unknown_history"
+)
+
+// defaults are the rules of a repository without a policy: nothing is refused,
+// and a person hears of everything unusual. The rule for a young version is
+// called like the platform's notice about it.
+func defaults() map[string]Action {
+	return map[string]Action{
+		api.NoticeRecent: Ask, api.NoticeNewPublisher: Ask, api.NoticeProvenanceLost: Ask, api.NoticeInstallScript: Ask,
+		api.NoticeUnsigned: Ask, api.NoticeFileAdded: Ask, api.NoticeYanked: Ask, RuleNotFound: Ask, RuleUnknownHistory: Ask,
+	}
+}
+
+const defaultMinimumAge = 3 * 24 * time.Hour
+
+// Policy is what a repository demands of a package.
+type Policy struct {
+	// Path is the file it was read from, empty for the defaults.
+	Path       string
+	MinimumAge time.Duration
+	Rules      map[string]Action
+	Exceptions []Exception
+}
+
+// Exception is a package somebody accepted in spite of a rule.
+type Exception struct {
+	// Package is ecosystem:name, or ecosystem:name@version.
+	Package string `yaml:"package"`
+	Rule    string `yaml:"rule"`
+	Reason  string `yaml:"reason"`
+	// Until is the last day it holds, as 2027-01-31; empty is for ever.
+	Until string `yaml:"until"`
+
+	end time.Time
+}
+
+// Default is the policy of a repository without one.
+func Default() Policy { return Policy{MinimumAge: defaultMinimumAge, Rules: defaults()} }
+
+// Find reads the policy of the repository that dir lies in, the default if it
+// has none.
+func Find(dir string) (Policy, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return Policy{}, err
+	}
+	for {
+		path := filepath.Join(dir, FileName)
+		f, err := os.Open(path)
+		if err == nil {
+			defer func() { _ = f.Close() }()
+			p, err := read(f)
+			if err != nil {
+				return Policy{}, fmt.Errorf("%s: %w", path, err)
+			}
+			p.Path = path
+			return p, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return Policy{}, err
+		}
+		_, err = os.Stat(filepath.Join(dir, ".git"))
+		if parent := filepath.Dir(dir); err != nil && parent != dir {
+			dir = parent
+			continue
+		}
+		return Default(), nil
+	}
+}
+
+const maxFile = 1 << 20
+
+// read refuses what it does not understand: a misspelled rule that is ignored
+// protects nobody.
+func read(r io.Reader) (Policy, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxFile+1))
+	if err != nil {
+		return Policy{}, err
+	}
+	if len(data) > maxFile {
+		return Policy{}, errors.New("larger than 1 MB")
+	}
+	var file struct {
+		Version    int               `yaml:"version"`
+		MinimumAge string            `yaml:"minimum_age"`
+		Rules      map[string]Action `yaml:"rules"`
+		Exceptions []Exception       `yaml:"exceptions"`
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&file); err != nil {
+		if errors.Is(err, io.EOF) {
+			return Policy{}, errors.New("empty; it needs at least version: 1")
+		}
+		return Policy{}, err
+	}
+	if file.Version != 1 {
+		return Policy{}, fmt.Errorf("version is %d; this scg reads version 1", file.Version)
+	}
+	p := Default()
+	known := slices.Sorted(maps.Keys(p.Rules))
+	if file.MinimumAge != "" {
+		if p.MinimumAge, err = age(file.MinimumAge); err != nil {
+			return Policy{}, fmt.Errorf("minimum_age: %w", err)
+		}
+	}
+	for rule, action := range file.Rules {
+		if _, ok := p.Rules[rule]; !ok {
+			return Policy{}, fmt.Errorf("no rule %q; there are %s", rule, strings.Join(known, ", "))
+		}
+		if action.rank() < 0 {
+			return Policy{}, fmt.Errorf("rule %s: %q is not allow, ask or block", rule, action)
+		}
+		p.Rules[rule] = action
+	}
+	for i, e := range file.Exceptions {
+		eco, name, _ := strings.Cut(e.Package, ":")
+		switch {
+		case eco == "" || name == "":
+			return Policy{}, fmt.Errorf("exception %d: package %q is not ecosystem:name or ecosystem:name@version", i+1, e.Package)
+		case !slices.Contains(known, e.Rule):
+			return Policy{}, fmt.Errorf("exception for %s: no rule %q; there are %s", e.Package, e.Rule, strings.Join(known, ", "))
+		case strings.TrimSpace(e.Reason) == "":
+			return Policy{}, fmt.Errorf("exception for %s: a reason is missing", e.Package)
+		}
+		if e.Until != "" {
+			day, err := time.Parse(time.DateOnly, e.Until)
+			if err != nil {
+				return Policy{}, fmt.Errorf("exception for %s: until %q is not a date like 2027-01-31", e.Package, e.Until)
+			}
+			e.end = day.AddDate(0, 0, 1)
+		}
+		p.Exceptions = append(p.Exceptions, e)
+	}
+	return p, nil
+}
+
+// age reads 3d, 2w or 36h.
+func age(s string) (time.Duration, error) {
+	for suffix, unit := range map[string]time.Duration{"h": time.Hour, "d": 24 * time.Hour, "w": 7 * 24 * time.Hour} {
+		if number, ok := strings.CutSuffix(s, suffix); ok {
+			if n, err := strconv.Atoi(number); err == nil && n >= 0 && n <= 10_000 {
+				return time.Duration(n) * unit, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("%q is not a time like 3d, 2w or 36h", s)
+}
+
+// Facts are what is known about a version.
+type Facts struct {
+	Ecosystem string
+	Reference string // name@version
+	// PublishedAt is zero if it is not known.
+	PublishedAt time.Time
+	Notices     []api.Notice
+	// NotFound: its registry does not have it.
+	NotFound bool
+}
+
+// Reason is a rule that applies to a version, and what follows from it.
+type Reason struct {
+	Rule   string `json:"rule"`
+	Detail string `json:"detail"`
+	Action Action `json:"action"`
+	// Accepted is the reason of the exception that lets it pass.
+	Accepted string `json:"accepted,omitempty"`
+}
+
+// Verdict is the strictest action of all reasons.
+type Verdict struct {
+	Action  Action   `json:"action"`
+	Reasons []Reason `json:"reasons,omitempty"`
+}
+
+// Judge applies the policy to a version.
+func (p Policy) Judge(f Facts, now time.Time) Verdict {
+	v := Verdict{Action: Allow}
+	add := func(rule, detail string) {
+		action, ok := p.Rules[rule]
+		if !ok {
+			action = Ask // a notice this scg does not know yet
+		}
+		r := Reason{Rule: rule, Detail: detail, Action: action}
+		if action != Allow {
+			if e := p.exception(f, rule, now); e != nil {
+				r.Action, r.Accepted = Allow, e.Reason
+			}
+		}
+		v.Reasons = append(v.Reasons, r)
+		v.Action = Worse(v.Action, r.Action)
+	}
+	if f.NotFound {
+		add(RuleNotFound, "the public registry does not have it: mistyped, invented, or from a private registry")
+		return v
+	}
+	switch hasHistory := f.Ecosystem == string(api.EcoNPM) || f.Ecosystem == string(api.EcoPyPI); {
+	case !hasHistory:
+	case f.PublishedAt.IsZero():
+		add(RuleUnknownHistory, "how it was published is not known")
+	case now.Sub(f.PublishedAt) < p.MinimumAge:
+		add(api.NoticeRecent, fmt.Sprintf("published %s ago; the minimum is %s", days(now.Sub(f.PublishedAt)), days(p.MinimumAge)))
+	}
+	for _, n := range f.Notices {
+		if n.Kind != api.NoticeRecent { // judged above, by the age this policy asks for
+			add(n.Kind, n.Detail)
+		}
+	}
+	return v
+}
+
+func days(d time.Duration) string {
+	if d < 48*time.Hour {
+		return fmt.Sprintf("%d hours", max(0, int(d.Hours())))
+	}
+	return fmt.Sprintf("%d days", int(d.Hours()/24))
+}
+
+func (p Policy) exception(f Facts, rule string, now time.Time) *Exception {
+	full := f.Ecosystem + ":" + f.Reference
+	name := full
+	if i := strings.LastIndex(f.Reference, "@"); i > 0 {
+		name = f.Ecosystem + ":" + f.Reference[:i]
+	}
+	for i, e := range p.Exceptions {
+		if e.Rule == rule && (e.Package == full || e.Package == name) && (e.end.IsZero() || now.Before(e.end)) {
+			return &p.Exceptions[i]
+		}
+	}
+	return nil
+}

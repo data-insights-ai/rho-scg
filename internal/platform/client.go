@@ -134,6 +134,21 @@ func (c *Client) Resolve(ctx context.Context, ecosystem, reference string) (*api
 	return &resp, nil
 }
 
+// Newest is the version a package manager installs when it is told none. On npm
+// name may carry a tag, as in react@next.
+func (c *Client) Newest(ctx context.Context, ecosystem, name string) (string, error) {
+	var resp struct {
+		Version string `json:"version"`
+	}
+	if err := c.get(ctx, "/v1/newest/"+url.PathEscape(ecosystem)+"/"+url.PathEscape(name), &resp); err != nil {
+		return "", err
+	}
+	if resp.Version == "" {
+		return "", errors.New("the platform named no version")
+	}
+	return resp.Version, nil
+}
+
 // ResolveBatch resolves many references in one request, which is one
 // request against the caller's rate limit, and primes the cache so the
 // per-reference Resolve calls that follow cost nothing. An older platform

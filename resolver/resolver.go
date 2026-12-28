@@ -29,6 +29,9 @@ type Resolution struct {
 	// ResolvedAt is when the resolution was performed.
 	ResolvedAt time.Time
 
+	// PublishedAt is when the version was published, zero if it is not known.
+	PublishedAt time.Time
+
 	// Notices are what is unusual about how the version was published.
 	Notices []api.Notice
 }
