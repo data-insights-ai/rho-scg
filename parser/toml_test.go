@@ -66,14 +66,7 @@ func TestTOML_WideFilesAreAffordable(t *testing.T) {
 	for i := 0; keys.Len() < size; i++ {
 		fmt.Fprintf(&keys, "%sk%d=1\n", strings.Repeat("a.", maxTOMLKeyParts-2), i)
 	}
-	header := "[" + strings.Repeat("a", maxTOMLKey-10) + "]\n"
-	var under strings.Builder
-	under.WriteString(header)
-	for i := 0; under.Len() < size; i++ {
-		fmt.Fprintf(&under, "%x=1\n", i)
-	}
 	for name, content := range map[string]string{
-		"long header":  under.String(),
 		"empty arrays": "a=[" + strings.Repeat("[],", size/3) + "]",
 		"empty tables": "a=[" + strings.Repeat("{},", size/3) + "]",
 		"table arrays": strings.Repeat("[[a]]\n", size/6),
@@ -89,9 +82,6 @@ func TestTOML_WideFilesAreAffordable(t *testing.T) {
 			took := time.Since(start)
 			runtime.ReadMemStats(&after)
 			t.Logf("%v: %s, %d MB allocated", err, took.Round(time.Millisecond), (after.TotalAlloc-before.TotalAlloc)>>20)
-			if name == "long header" && err != nil {
-				t.Error("refused")
-			}
 			if took > 20*time.Second {
 				t.Errorf("it took %s", took)
 			}
@@ -145,4 +135,64 @@ func nesting(v any) int {
 		return 0
 	}
 	return deepest + 1
+}
+
+// Every key of these is allowed; 2 MB of them took up to 3.3 GB. Each is cut to
+// the longest that is still read.
+func TestTOML_BoundsTheWholeFile(t *testing.T) {
+	size := 0
+	key := func(first string, parts int) string { return first + strings.Repeat(".b", parts-1) }
+	fill := func(before string, one func(i int) string, after string) string {
+		var b strings.Builder
+		b.WriteString(before)
+		for i := 0; b.Len() < size-200; i++ {
+			b.WriteString(one(i))
+		}
+		return b.String() + after
+	}
+	nested := key("a", 16) + "={" + strings.Repeat(key("a", 13)+"={", 6)
+	less := key("a", 16) + "={" + strings.Repeat(key("a", 13)+"={", 5)
+	for name, content := range map[string]func() string{
+		"nested tables": func() string {
+			return fill(nested, func(i int) string { return key(fmt.Sprint("k", i), 11) + "=1," }, "z=1"+strings.Repeat("}", 7))
+		},
+		"short keys inside": func() string {
+			return fill(nested, func(i int) string { return fmt.Sprintf("k%d=1,", i) }, "z=1"+strings.Repeat("}", 7))
+		},
+		"long header": func() string {
+			return fill("["+key("a", 16)+"]\n", func(i int) string { return key(fmt.Sprint("k", i), 16) + "=1\n" }, "")
+		},
+		"many headers": func() string {
+			return fill("", func(i int) string { return "[" + key(fmt.Sprint("k", i), 16) + "]\n" }, "")
+		},
+		"array of tables": func() string { return fill("a=[", func(int) string { return "{" + key("a", 16) + "=1}," }, "]") },
+		"empty tables": func() string {
+			return fill(less+"x=[", func(int) string { return "{}," }, "]"+strings.Repeat("}", 6))
+		},
+		"empty arrays": func() string {
+			return fill(less+"x=[", func(int) string { return "[]," }, "]"+strings.Repeat("}", 6))
+		},
+		"few parts": func() string {
+			return fill(strings.Repeat(key("a", 4)+"={", 4), func(i int) string { return key(fmt.Sprint("k", i), 4) + "=1," }, "z=1"+strings.Repeat("}", 4))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			text := ""
+			for size = 600 << 10; ; size = size * 4 / 5 {
+				if text = content(); checkTOML([]byte(text)) == nil {
+					break
+				}
+			}
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			var out map[string]any
+			err := decodeTOML([]byte(text), &out)
+			runtime.ReadMemStats(&after)
+			spent := (after.TotalAlloc - before.TotalAlloc) >> 20
+			t.Logf("%v: %d KB, %d MB allocated", err, len(text)>>10, spent)
+			if err != nil || spent > 400 {
+				t.Errorf("%d MB for one file", spent)
+			}
+		})
+	}
 }

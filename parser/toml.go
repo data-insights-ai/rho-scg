@@ -18,7 +18,22 @@ const (
 	// maxTOMLKey is how long a key may be together with its header and the tables
 	// it lies in: the library keeps this whole path for every key.
 	maxTOMLKey = 256
+	// maxTOMLPaths is what the paths of all keys, tables and arrays may cost
+	// together, each its length times its parts: the library stores the path again
+	// for every part. A real lock file of 700 KB needs less than half of it.
+	maxTOMLPaths = 16 << 20
 )
+
+// tomlPath is the way to a key: how long it is, and of how many parts.
+type tomlPath struct{ length, parts int }
+
+func (p tomlPath) plus(length, parts int) tomlPath {
+	return tomlPath{p.length + length, p.parts + parts}
+}
+
+// cost is what the library spends on a key at the end of the path, some of it
+// however short the path is.
+func (p tomlPath) cost() int { return p.parts * (p.length + 32) }
 
 // decodeTOML decodes content into out, unless it is made to be expensive.
 func decodeTOML(content []byte, out any) error {
@@ -38,10 +53,20 @@ func checkTOML(content []byte) error {
 // scanTOML also returns how deep the file is nested.
 func scanTOML(content []byte, most int) (deepest int, err error) {
 	depth, dots := 0, 0
-	start := 0       // of the key, if this is one
-	header := 0      // length of the last header
-	path := []int{0} // lengths of the paths of the keys that lead to each depth
-	value := false   // behind an equals sign, until its line or array ends
+	start := 0             // of the key, if this is one
+	header := tomlPath{}   // length of the last header
+	path := []tomlPath{{}} // of the keys that lead to each depth
+	cost := 0
+	spend := func(p tomlPath) error {
+		if p.length > maxTOMLKey {
+			return errors.New("a key that is too long")
+		}
+		if cost += p.cost(); cost > maxTOMLPaths {
+			return errors.New("too many long keys")
+		}
+		return nil
+	}
+	value := false // behind an equals sign, until its line or array ends
 	for i := 0; i < len(content); i++ {
 		switch c := content[i]; c {
 		case '#':
@@ -63,13 +88,19 @@ func scanTOML(content []byte, most int) (deepest int, err error) {
 			}
 			depth++
 			path = append(path[:depth], path[depth-1])
+			if value {
+				if err := spend(path[depth]); err != nil { // the library keeps one without keys too
+					return deepest, err
+				}
+			}
 			if deepest = max(deepest, depth); depth > most {
 				return deepest, errors.New("nested too deeply")
 			}
 		case ']', '}':
 			if !value {
-				if header = i - start; header > maxTOMLKey {
-					return deepest, errors.New("a key that is too long")
+				header = tomlPath{i - start, dots + 1}
+				if err := spend(header); err != nil {
+					return deepest, err
 				}
 			}
 			depth = max(0, depth-1)
@@ -78,8 +109,9 @@ func scanTOML(content []byte, most int) (deepest int, err error) {
 			if depth > 0 {
 				above = path[depth-1]
 			}
-			if path[depth] = above + i - start; path[depth] > maxTOMLKey {
-				return deepest, errors.New("a key that is too long")
+			path[depth] = above.plus(i-start, dots+1)
+			if err := spend(path[depth]); err != nil {
+				return deepest, err
 			}
 			dots, value = 0, true
 		case '\n':
