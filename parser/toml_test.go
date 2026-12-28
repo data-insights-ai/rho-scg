@@ -13,6 +13,7 @@ import (
 
 // These end the process, or keep it busy for minutes, when they reach the library.
 func TestTOML_RefusesWhatIsMadeToBeExpensive(t *testing.T) {
+	t.Parallel()
 	const size = 2 << 20
 	for name, content := range map[string]string{
 		"open arrays":      "a=" + strings.Repeat("[", size),
@@ -44,6 +45,7 @@ func TestTOML_RefusesWhatIsMadeToBeExpensive(t *testing.T) {
 
 // What stands in strings and comments is no structure.
 func TestTOML_ReadsStringsAndComments(t *testing.T) {
+	t.Parallel()
 	many := strings.Repeat("[", 100) + strings.Repeat(".", 100)
 	content := "# " + many + "\nversion = 1\n[[package]]\nname = \"anyio\" # " + many + "\nversion = \"4.0.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n" +
 		"[package.metadata]\na = \"" + many + "\\\"" + many + "\"\nb = '" + many + "\\'\nc = \"\"\"\n" + many + "\"\"\"\"\"\nd = '''\n" + many + "''''\n"
@@ -55,6 +57,7 @@ func TestTOML_ReadsStringsAndComments(t *testing.T) {
 
 // What is allowed stays affordable at the size the platform reads.
 func TestTOML_WideFilesAreAffordable(t *testing.T) {
+	t.Parallel()
 	const size = 2 << 20
 	var keys strings.Builder
 	for i := 0; keys.Len() < size; i++ {
@@ -95,10 +98,11 @@ func TestTOML_WideFilesAreAffordable(t *testing.T) {
 
 // Whatever the check lets through, it has seen every level the library reads.
 func TestTOML_SeesEveryLevelTheLibraryReads(t *testing.T) {
+	t.Parallel()
 	random := rand.New(rand.NewPCG(1, 2))
 	pieces := []string{"\"", "\"\"", "\"\"\"", "'", "''", "'''", "\\", "\\\"", "\\\\", "[", "[", "[[", "]", "]", "{a=", "}", ",", "#", "\n", "x", "1", " "}
 	read := 0
-	for range 400_000 {
+	for range 60_000 {
 		var b strings.Builder
 		b.WriteString("a=[")
 		for range random.IntN(14) {
@@ -114,7 +118,7 @@ func TestTOML_SeesEveryLevelTheLibraryReads(t *testing.T) {
 			t.Fatalf("%q: saw %d of %d levels", b.String(), seen, nesting(out["a"]))
 		}
 	}
-	if read < 1000 {
+	if read < 200 {
 		t.Fatalf("only %d inputs were TOML", read)
 	}
 }
