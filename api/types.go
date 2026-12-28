@@ -191,3 +191,19 @@ type OrgIntelEvent struct {
 	Details   map[string]any `json:"details,omitempty"`
 	Timestamp time.Time      `json:"timestamp"`
 }
+
+// RecordResponse is the platform's answer to a report of a check. The envelope
+// is a record.Envelope.
+type RecordResponse struct {
+	ID         string          `json:"id"`
+	RecordedAt time.Time       `json:"recorded_at"`
+	Envelope   json.RawMessage `json:"envelope"`
+}
+
+// PolicyResponse is the policy of an organization. Text is empty if it has none.
+type PolicyResponse struct {
+	Text      string    `json:"text"`
+	SHA256    string    `json:"sha256,omitempty"`
+	UpdatedAt time.Time `json:"updated_at,omitzero"`
+	UpdatedBy string    `json:"updated_by,omitempty"`
+}

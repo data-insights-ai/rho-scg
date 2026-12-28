@@ -14,12 +14,12 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/drift"
 	"github.com/data-insights-ai/rho-scg/internal/fault"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
-	"github.com/data-insights-ai/rho-scg/internal/policy"
 	"github.com/data-insights-ai/rho-scg/internal/project"
 	"github.com/data-insights-ai/rho-scg/internal/report"
 	"github.com/data-insights-ai/rho-scg/internal/selection"
 	"github.com/data-insights-ai/rho-scg/manifest"
 	"github.com/data-insights-ai/rho-scg/parser"
+	"github.com/data-insights-ai/rho-scg/policy"
 	"github.com/data-insights-ai/rho-scg/resolver"
 )
 

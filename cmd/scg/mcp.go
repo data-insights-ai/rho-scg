@@ -12,7 +12,7 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/install"
 	"github.com/data-insights-ai/rho-scg/internal/mcp"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
-	"github.com/data-insights-ai/rho-scg/internal/policy"
+	"github.com/data-insights-ai/rho-scg/policy"
 )
 
 func runMCP(ctx context.Context, args []string) error {

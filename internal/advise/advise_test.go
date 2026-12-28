@@ -5,7 +5,7 @@ import (
 
 	"github.com/data-insights-ai/rho-scg/api"
 	"github.com/data-insights-ai/rho-scg/internal/install"
-	"github.com/data-insights-ai/rho-scg/internal/policy"
+	"github.com/data-insights-ai/rho-scg/policy"
 )
 
 func TestCompare(t *testing.T) {

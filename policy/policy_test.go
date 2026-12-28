@@ -12,7 +12,7 @@ import (
 
 func mustRead(t *testing.T, text string) Policy {
 	t.Helper()
-	p, err := read(strings.NewReader(text))
+	p, err := Read(strings.NewReader(text))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestRead_RefusesWhatItDoesNotUnderstand(t *testing.T) {
 		"version: 1\nexceptions: [{package: 'npm:a', rule: nope, reason: x}]":                    "nope",
 		"version: 1\nexceptions: [{package: 'npm:a', rule: yanked, reason: x, until: tomorrow}]": "date",
 	} {
-		if _, err := read(strings.NewReader(text)); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := Read(strings.NewReader(text)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v; want something about %q", text, err, want)
 		}
 	}
@@ -146,7 +146,7 @@ func TestFind(t *testing.T) {
 
 // What the documentation shows has to work.
 func TestDocumentedPolicy(t *testing.T) {
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "before-install.md"))
+	doc, err := os.ReadFile(filepath.Join("..", "docs", "before-install.md"))
 	if err != nil {
 		t.Fatal(err)
 	}

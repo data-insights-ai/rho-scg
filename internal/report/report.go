@@ -17,10 +17,10 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/baseline"
 	"github.com/data-insights-ai/rho-scg/internal/drift"
 	"github.com/data-insights-ai/rho-scg/internal/lookup"
-	"github.com/data-insights-ai/rho-scg/internal/policy"
 	"github.com/data-insights-ai/rho-scg/internal/scope"
 	"github.com/data-insights-ai/rho-scg/internal/selection"
 	"github.com/data-insights-ai/rho-scg/parser"
+	"github.com/data-insights-ai/rho-scg/policy"
 	"github.com/data-insights-ai/rho-scg/resolver"
 )
 

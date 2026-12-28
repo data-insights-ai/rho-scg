@@ -25,9 +25,10 @@ var mayImport = map[string][]string{
 	"internal/login":     {"internal/config"},
 	"internal/lookup":    {"api", "resolver"},
 	"internal/platform":  {"api", "internal/config", "resolver"},
-	"internal/policy":    {"api", "internal/repo"},
+	"policy":             {"api", "internal/repo"},
+	"record":             {"policy"},
 	"internal/install":   {"api", "internal/repo", "parser"},
-	"internal/advise":    {"api", "internal/install", "internal/platform", "internal/policy", "parser"},
+	"internal/advise":    {"api", "internal/install", "internal/platform", "policy", "parser"},
 	"internal/mcp":       {},
 	"internal/project":   {"internal/fault", "parser"},
 	"internal/scope":     {"api", "internal/fault", "parser"},
@@ -35,10 +36,10 @@ var mayImport = map[string][]string{
 	"internal/drift":     {"api", "internal/lookup", "manifest", "resolver"},
 	"internal/baseline":  {"api", "internal/fault", "internal/lookup", "internal/platform", "internal/repo", "internal/selection", "manifest", "parser", "resolver"},
 	"internal/audit":     {"api", "internal/drift", "internal/fault", "internal/platform", "internal/scope", "internal/selection", "manifest", "parser", "resolver"},
-	"internal/report": {"api", "internal/advise", "internal/audit", "internal/baseline", "internal/config", "internal/drift", "internal/lookup", "internal/policy", "internal/scope",
+	"internal/report": {"api", "internal/advise", "internal/audit", "internal/baseline", "internal/config", "internal/drift", "internal/lookup", "policy", "internal/scope",
 		"internal/selection", "parser", "resolver"},
 	"cmd/scg": {"api", "internal/advise", "internal/audit", "internal/baseline", "internal/config", "internal/drift", "internal/fault", "internal/install", "internal/login", "internal/mcp",
-		"internal/platform", "internal/policy", "internal/project", "internal/repo", "internal/report", "internal/scope", "internal/selection", "manifest", "parser", "resolver"},
+		"internal/platform", "policy", "internal/project", "internal/repo", "internal/report", "internal/scope", "internal/selection", "manifest", "parser", "resolver"},
 }
 
 func TestPackagesImportOnlyWhatTheyMay(t *testing.T) {

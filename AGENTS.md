@@ -23,6 +23,8 @@ make cover-gate # total coverage of 75 % or more; raise it, never lower it
 | `api` | the contract with the platform: ecosystem names and wire types |
 | `resolver` | what resolves a reference to a digest |
 | `parser` | one parser per file format; the platform's public audit uses it too |
+| `policy` | the rules of a repository or an organization, and what they say about a version |
+| `record` | the signed record of a check |
 | `manifest` | the lockfile, its canonical bytes, the pinned platform key |
 | `cmd/scg` | flags, order of steps, exit codes |
 | `internal/project` | which files are read; `init` and `check` read the same |
@@ -34,7 +36,7 @@ make cover-gate # total coverage of 75 % or more; raise it, never lower it
 | `internal/platform`, `internal/login`, `internal/config` | the API client, signing in, settings |
 | `internal/fault` | failures of SCG and wrong usage, as opposed to findings |
 
-`api`, `resolver`, `parser` and `manifest` are public: `sigma-scg-platform`
+`api`, `resolver`, `parser`, `policy`, `record` and `manifest` are public: `sigma-scg-platform`
 imports them. `parser/dockerlex.go` and `dockerlines.go` read Dockerfiles as
 BuildKit does; compare a change with its parser on random files, because a
 difference can hide an image.

@@ -17,7 +17,7 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/advise"
 	"github.com/data-insights-ai/rho-scg/internal/install"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
-	"github.com/data-insights-ai/rho-scg/internal/policy"
+	"github.com/data-insights-ai/rho-scg/policy"
 )
 
 // packagePlatform knows a few packages:

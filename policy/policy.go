@@ -87,6 +87,8 @@ type Exception struct {
 	Package string `yaml:"package"`
 	Rule    string `yaml:"rule"`
 	Reason  string `yaml:"reason"`
+	// By is who accepted it.
+	By string `yaml:"by"`
 	// Until is the last day it holds, as 2027-01-31; empty is for ever.
 	Until string `yaml:"until"`
 
@@ -114,7 +116,7 @@ func Find(dir string) (Policy, error) {
 			return Policy{}, err
 		}
 		defer func() { _ = f.Close() }()
-		p, err := read(f)
+		p, err := Read(f)
 		if err != nil {
 			return Policy{}, fmt.Errorf("%s: %w", path, err)
 		}
@@ -124,7 +126,8 @@ func Find(dir string) (Policy, error) {
 	return Default(), nil
 }
 
-const maxFile = 1 << 20
+// MaxFile is the largest policy that is read.
+const MaxFile = 1 << 20
 
 var (
 	ecosystems = []string{string(api.EcoNPM), string(api.EcoPyPI), string(api.EcoGitHubAction), string(api.EcoDocker)}
@@ -132,14 +135,14 @@ var (
 	separator  = regexp.MustCompile(`[-_.]+`)
 )
 
-// read refuses what it does not understand: a misspelled rule that is ignored
+// Read refuses what it does not understand: a misspelled rule that is ignored
 // protects nobody.
-func read(r io.Reader) (Policy, error) {
-	data, err := io.ReadAll(io.LimitReader(r, maxFile+1))
+func Read(r io.Reader) (Policy, error) {
+	data, err := io.ReadAll(io.LimitReader(r, MaxFile+1))
 	if err != nil {
 		return Policy{}, err
 	}
-	if len(data) > maxFile {
+	if len(data) > MaxFile {
 		return Policy{}, errors.New("larger than 1 MB")
 	}
 	var file struct {
@@ -250,6 +253,8 @@ type Reason struct {
 	Action Action `json:"action"`
 	// Accepted is the reason of the exception that lets it pass.
 	Accepted string `json:"accepted,omitempty"`
+	// AcceptedBy is who accepted it, if the exception says so.
+	AcceptedBy string `json:"accepted_by,omitempty"`
 }
 
 // Verdict is the strictest action of all reasons.
@@ -269,7 +274,7 @@ func (p Policy) Judge(f Facts, now time.Time) Verdict {
 		r := Reason{Rule: rule, Detail: detail, Action: action}
 		if action != Allow {
 			if e := p.exception(f, rule, now); e != nil {
-				r.Action, r.Accepted = Allow, e.Reason
+				r.Action, r.Accepted, r.AcceptedBy = Allow, e.Reason, e.By
 			}
 		}
 		v.Reasons = append(v.Reasons, r)
