@@ -33,6 +33,7 @@ GitHub Actions cannot be declared.
 |---|---|
 | The lock file demands another file than your registry has, for example one from npmjs under the same name | exit code 1, in `check`, `audit`, `init` and `update`; `scg add` refuses it (rule `other_file`) |
 | The lock file takes a package declared private from the public npm registry, whatever its digest and also if your registry states none | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` refuses it. Not if you declare the public registry itself as `registry` |
+| The lock file has no `sha512` for a package declared private and takes it from another host than the declared registry, or does not say from where. Files and directories of the project are listed as not covered | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` does not install it |
 | The lock file has a version that your registry does not have | exit code 1: `check` reports it as not in the baseline, `update` does not record it, `scg add` asks (rule `not_found`) |
 | Your registry has another file under a recorded version | exit code 1, like every drift |
 | `.scg.yaml` names another registry than the one the package was recorded from | exit code 1; nobody is asked before `scg update` |
@@ -50,9 +51,12 @@ answers for these too; SCG notices only if the answer still points to npmjs. Res
 your scope or names in such a registry.
 
 A registry that states no `sha512` (GitLab states a SHA-1 only) gives SCG nothing to
-compare with. These packages are listed as not covered, and only if the lock file says that
-they come from the host of the declared registry. Otherwise `scg init` and `scg update`
-fail with exit code 1. pnpm often leaves the address out; set
+compare with. The same holds if the lock file has none. `scg init` and `scg update` then compare
+the address in the lock file with the one the registry states for this version
+(`dist.tarball`): the same host is not enough, since others may have packages there. If they
+are the same, the package is listed as not covered. If they differ, the exit code is 1. If
+one is missing or can be read in two ways (`..`, `%2F`, a query), the package is not verified: the
+exit code is 2 and nothing is recorded. pnpm often leaves the address out; set
 `lockfile-include-tarball-url=true` in its configuration for such a registry.
 
 ## Credentials

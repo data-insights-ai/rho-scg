@@ -54,7 +54,7 @@ func newAcme(t *testing.T) *acme {
 		case "/@acme/ui":
 			_, _ = fmt.Fprintf(w, `{"dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"dist":{"integrity":%q}}}}`, a.digest)
 		case "/@acme/old": // as GitLab answers
-			_, _ = fmt.Fprint(w, `{"dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"dist":{"shasum":"00"}}}}`)
+			_, _ = fmt.Fprintf(w, `{"dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"dist":{"shasum":"00","tarball":%q}}}}`, a.registry+"/@acme/old/-/old-1.0.0.tgz")
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -413,8 +413,11 @@ func TestPrivatePackages_FromAPublicHost(t *testing.T) {
 		"at another path":      {"REGISTRY/@acme/old", "https://registry.npmjs.org/x", "takes it from the public registry"},
 		"written differently":  {"REGISTRY", "http://Registry.NPMJS.org.:443", "takes it from the public registry"},
 		"without a sha512":     {`REGISTRY/@acme/old/-/old-1.0.0.tgz","integrity":"sha512-YWJj"`, `http://registry.yarnpkg.com/x.tgz"`, "takes it from the public registry"},
-		"from any other host":  {"REGISTRY", "https://evil.example", "does not say that it comes from there"},
-		"from no host at all":  {`"resolved":"REGISTRY/@acme/old/-/old-1.0.0.tgz",`, "", "does not say that it comes from there"},
+		"from any other host":  {"REGISTRY", "https://evil.example", "not the file"},
+		"of another project":   {"REGISTRY/@acme/old", "REGISTRY/other/@acme/old", "not the file"},
+		"foreign, no sha512":   {`REGISTRY/@acme/old/-/old-1.0.0.tgz","integrity":"sha512-YWJj"`, `https://evil.example/x.tgz"`, "does not take it from the declared registry"},
+		"unreadable host":      {`REGISTRY/@acme/old/-/old-1.0.0.tgz","integrity":"sha512-YWJj"`, `https://evil example/x.tgz"`, "does not take it from the declared registry"},
+		"project, no sha512":   {`REGISTRY/@acme/old/-/old-1.0.0.tgz","integrity":"sha512-YWJj"`, `REGISTRY/other/old-1.0.0.tgz"`, "not the file"},
 		"the file it recorded": {"", "", ""},
 	} {
 		a.lock(strings.Replace(acmeOld, tt.old, tt.new, 1), leftPad)
@@ -427,6 +430,16 @@ func TestPrivatePackages_FromAPublicHost(t *testing.T) {
 		}
 		a.wants(ExitFinding, tt.want, "update")
 	}
+	// Where the addresses cannot be compared, nothing is recorded.
+	for _, resolved := range []string{"", `"resolved":"REGISTRY/x/../@acme/old/-/old-1.0.0.tgz",`, `"resolved":"REGISTRY/@acme%2fold/-/old-1.0.0.tgz",`} {
+		a.lock(strings.Replace(acmeOld, `"resolved":"REGISTRY/@acme/old/-/old-1.0.0.tgz",`, resolved, 1), leftPad)
+		a.wants(ExitFinding, "@acme/old", "check")
+		a.wants(ExitOperational, "not verified", "update")
+	}
+	// The file the registry states needs no digest, and one of the repository no registry.
+	a.lock(strings.Replace(acmeOld, `,"integrity":"sha512-YWJj"`, "", 1), strings.Replace(acmeUI, `https://npm.acme.example/@acme/ui/-/ui-1.0.0.tgz","integrity":"sha512-YWJj"`, `file:vendor/ui.tgz"`, 1), leftPad)
+	a.wants(ExitClean, "", "update")
+	a.wants(ExitClean, "", "check")
 	a.platformHeardNothing()
 
 	// With the digest the private registry has.

@@ -62,8 +62,8 @@ type Registries struct {
 	// moved those that belong to another one now.
 	recorded map[key]string
 	moved    []selection.Change
-	// public are those for which a lock file names the public registry.
-	public []selection.Change
+	// foreign are those a lock file takes from elsewhere.
+	foreign []selection.Change
 
 	mu       sync.Mutex
 	packages map[string]func() (document, error)
@@ -156,7 +156,7 @@ func (r *Registries) Changes(changes []selection.Change) []selection.Change {
 			changes[i].Reason = "declared private: 'scg update' records it only if " + registry + " has it"
 		}
 	}
-	for _, m := range r.public {
+	for _, m := range r.foreign {
 		if !slices.ContainsFunc(changes, func(c selection.Change) bool {
 			return c.Kind == "altered" && c.Ecosystem == m.Ecosystem && c.Reference == m.Reference
 		}) {
@@ -173,29 +173,37 @@ func (r *Registries) Changes(changes []selection.Change) []selection.Change {
 	return changes
 }
 
-// findPublic notes the private packages for which a lock file names the public
-// registry: somebody else's package may have taken their place, whatever is known of
-// its digest.
-func (r *Registries) findPublic(files []*parser.WorkflowFile) {
-	note := func(ecosystem, reference, where string) {
-		c := selection.Change{
-			Kind: "altered", Ecosystem: ecosystem, Reference: reference, Where: where,
-			Reason: "declared private, but the lock file takes it from the public registry: a public package of the same name may have taken its place",
-		}
-		registry, private := r.rules.PrivateRegistry(ecosystem, reference)
-		if private && !parser.PublicNPM(parser.HostOf(registry)) && !slices.Contains(r.public, c) {
-			r.public = append(r.public, c)
+// findForeign notes the private packages a lock file takes from the public registry,
+// whatever is known of their digest, and those without a digest that it takes from
+// another host than the declared one: somebody else's may have taken their place.
+func (r *Registries) findForeign(files []*parser.WorkflowFile) {
+	note := func(ecosystem, reference, where, reason string) {
+		c := selection.Change{Kind: "altered", Ecosystem: ecosystem, Reference: reference, Where: where, Reason: "declared private, but the lock file " + reason}
+		if !slices.Contains(r.foreign, c) {
+			r.foreign = append(r.foreign, c)
 		}
 	}
+	const fromPublic = "takes it from the public registry: a public package of the same name may have taken its place"
 	for _, wf := range files {
 		for _, t := range wf.Tools {
-			if parser.PublicNPM(t.Host) {
-				note(t.Ecosystem, t.Reference, wf.Path)
+			registry, private := r.rules.PrivateRegistry(t.Ecosystem, t.Reference)
+			if private && parser.PublicNPM(t.Host) && !parser.PublicNPM(parser.HostOf(registry)) {
+				note(t.Ecosystem, t.Reference, wf.Path, fromPublic)
 			}
 		}
 		for _, u := range wf.Unsupported {
-			if parser.PublicNPM(u.Host) {
-				note(u.Ecosystem, nameOf(u.Raw), wf.Path)
+			if u.Ecosystem != string(api.EcoNPM) || u.Local {
+				continue
+			}
+			name := nameOf(u.Raw)
+			registry, private := r.rules.PrivateRegistry(u.Ecosystem, name)
+			host := parser.HostOf(registry)
+			switch {
+			case !private || parser.PublicNPM(u.Host) && parser.PublicNPM(host):
+			case parser.PublicNPM(u.Host):
+				note(u.Ecosystem, name, wf.Path, fromPublic)
+			case registry != "" && u.Host != host:
+				note(u.Ecosystem, name, wf.Path, "does not take it from the declared registry, and has no digest to compare")
 			}
 		}
 	}
@@ -207,17 +215,18 @@ func nameOf(declaration string) string {
 	name, _, _ := strings.Cut(strings.TrimPrefix(declaration, "/"), " ")
 	scope := strings.HasPrefix(name, "@")
 	name, _, _ = strings.Cut(strings.TrimPrefix(name, "@"), "@")
+	parts := strings.Split(name, "/") // old versions of pnpm write name/version
 	if scope {
-		return "@" + name
+		return "@" + strings.Join(parts[:min(len(parts), 2)], "/")
 	}
-	return name
+	return parts[0]
 }
 
-// FromPublic is the finding that a lock file takes a private package from the public
-// registry, nil if none does. Exclude has looked for it.
-func (r *Registries) FromPublic() error {
+// Foreign is the finding that a lock file takes a private package from elsewhere, nil if
+// none does. Exclude has looked for it.
+func (r *Registries) Foreign() error {
 	var errs []error
-	for _, c := range r.public {
+	for _, c := range r.foreign {
 		errs = append(errs, fmt.Errorf("%s: %s", c.Reference, c.Reason))
 	}
 	return errors.Join(errs...)
@@ -225,7 +234,7 @@ func (r *Registries) FromPublic() error {
 
 // Exclude moves the private packages scg cannot read to what is not covered.
 func (r *Registries) Exclude(files []*parser.WorkflowFile) {
-	r.findPublic(files)
+	r.findForeign(files)
 	for _, wf := range files {
 		wf.Tools = slices.DeleteFunc(wf.Tools, func(t parser.ToolRef) bool {
 			registry, private := r.rules.PrivateRegistry(t.Ecosystem, t.Reference)
@@ -341,11 +350,53 @@ func (r *Registries) Newest(ctx context.Context, name, tag string) (string, erro
 	return version, nil
 }
 
-// SameHost reports whether a host is that of the registry the policy declares for a
-// package.
-func (r *Registries) SameHost(ecosystem, reference, host string) bool {
-	registry, _ := r.rules.PrivateRegistry(ecosystem, reference)
-	return host != "" && host == parser.HostOf(registry)
+// CompareAddresses compares, where there is no digest to compare, the address in a lock
+// file with the one the declared registry states: others may have packages on its host.
+func (r *Registries) CompareAddresses(ctx context.Context, files []*parser.WorkflowFile) error {
+	var findings, unknown []error
+	compare := func(name, version, file string) {
+		registry, _ := r.rules.PrivateRegistry(string(api.EcoNPM), name)
+		if registry == "" {
+			return
+		}
+		doc, err := r.document(ctx, registry, name)
+		if err == nil {
+			_, err = doc.digest(registry, name, version)
+		}
+		stated := parser.FileOf(doc.Versions[version].Dist.Tarball)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			findings = append(findings, err)
+		case err != nil && !errors.Is(err, ErrNoDigest):
+			unknown = append(unknown, err)
+		case file == "" || stated == "":
+			unknown = append(unknown, fault.Operationalf("%s@%s is not verified: there is no digest, and the lock file or %s states no address to compare", name, version, registry))
+		case file != stated:
+			findings = append(findings, fmt.Errorf("%s@%s: there is no digest to compare, and the address in the lock file is not the file %s has: another package may have taken its place", name, version, registry))
+		}
+	}
+	for _, wf := range files {
+		for _, t := range wf.Tools {
+			if t.Ecosystem != string(api.EcoNPM) {
+				continue
+			}
+			if _, private := r.rules.PrivateRegistry(t.Ecosystem, t.Reference); !private {
+				continue
+			}
+			if _, err := r.Resolve(ctx, t.Ecosystem, t.Reference); errors.Is(err, ErrNoDigest) {
+				compare(t.Name, t.Version, t.File)
+			}
+		}
+		for _, u := range wf.Unsupported {
+			if u.Ecosystem == string(api.EcoNPM) && !u.Local {
+				compare(nameOf(u.Raw), u.Version, u.File)
+			}
+		}
+	}
+	if len(findings) > 0 {
+		return errors.Join(findings...)
+	}
+	return errors.Join(unknown...)
 }
 
 // HidesUncovered: a declaration that is not covered can contain a private name in

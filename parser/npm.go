@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"net/url"
@@ -92,16 +93,16 @@ func (c *npmCollector) add(name, version, resolved, integrity string, bundled bo
 		if resolved != "" {
 			declared = name + "@" + resolved
 		}
-		c.unsupported(declared, resolved, reasonNotNPM)
+		c.unsupported(declared, version, cmp.Or(resolved, version), reasonNotNPM)
 		return
 	}
 	if !strong && !bundled {
-		c.unsupported(declared, resolved, reasonNoIntegrity)
+		c.unsupported(declared, version, cmp.Or(resolved, version), reasonNoIntegrity)
 	}
 	if key := declared + " " + integrity + " " + resolved; !c.seen[key] {
 		c.seen[key] = true
 		tool := makeNPMToolRef(name, version, integrity)
-		tool.Host = HostOf(resolved)
+		tool.Host, tool.File = HostOf(resolved), FileOf(resolved)
 		if !official {
 			tool.Address = withoutCredentials(resolved)
 		}
@@ -123,11 +124,12 @@ func SHA512Digests(integrity string) []string {
 	})
 }
 
-func (c *npmCollector) unsupported(raw, address, reason string) {
+func (c *npmCollector) unsupported(raw, version, address, reason string) {
 	if !c.seen["?"+raw] {
 		c.seen["?"+raw] = true
 		c.wf.unsupported("npm", raw, reason)
-		c.wf.Unsupported[len(c.wf.Unsupported)-1].Host = HostOf(address)
+		u := &c.wf.Unsupported[len(c.wf.Unsupported)-1]
+		u.Version, u.Host, u.File, u.Local = version, HostOf(address), FileOf(address), local(address)
 	}
 }
 
@@ -165,7 +167,41 @@ func HostOf(address string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.ToLower(u.Host)
+	host := strings.ToLower(u.Host)
+	if port := map[string]string{"https": ":443", "http": ":80"}[u.Scheme]; port != "" {
+		host = strings.TrimSuffix(host, port)
+	}
+	return host
+}
+
+// FileOf is an http address in a form in which two can be compared, without
+// credentials and fragment. It is empty for one that programs may read differently.
+func FileOf(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.RawQuery != "" || u.ForceQuery || strings.ContainsAny(address, "\\ ") {
+		return ""
+	}
+	written := strings.ToLower(u.EscapedPath())
+	for _, code := range []string{"%2f", "%5c", "%25"} {
+		if strings.Contains(written, code) {
+			return ""
+		}
+	}
+	for i, segment := range strings.Split(u.Path, "/") {
+		if i > 0 && segment == "" || segment == "." || segment == ".." {
+			return ""
+		}
+	}
+	if u.Path == "" {
+		return ""
+	}
+	return u.Scheme + "://" + HostOf(address) + u.Path
+}
+
+// local reports whether a source is a file of the project; Windows reads two slashes
+// as a host.
+func local(source string) bool {
+	return strings.HasPrefix(source, "file:") && !strings.Contains(source, "//") && !strings.Contains(source, `\`)
 }
 
 // PublicNPM reports whether a host, with or without a port, is one of the public npm

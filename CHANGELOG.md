@@ -18,8 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scg.private.lock` records the private packages and, beside them, all that is not
   covered, so that the platform does not see private names when it signs `scg.lock`.
   Commit both files.
-- `policy.Policy.Private` and `PrivateRegistry`, `policy.Facts.Registry`. `parser.ToolRef.Host`,
-  `parser.UnsupportedRef.Host`, `parser.HostOf` and `parser.PublicNPM`. `policy.Read`, which
+- `policy.Policy.Private` and `PrivateRegistry`, `policy.Facts.Registry`. `parser.ToolRef.Host` and `File`,
+  `Version`, `Host`, `File` and `Local` of `parser.UnsupportedRef`, `parser.HostOf`, `FileOf` and `PublicNPM`. `policy.Read`, which
   reads the policy of an organization, refuses `private`.
 - `changes[].kind` in the JSON output can be `moved`: the package belongs to another
   registry than the one it was recorded from.
