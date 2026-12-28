@@ -1,6 +1,7 @@
 package install
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"os"
@@ -21,6 +22,11 @@ import (
 func Commands(command, dir string) []Package {
 	r := reader{dir: dir}
 	r.read(command, 0)
+	for i, p := range r.found {
+		if p.Dir == nowhere {
+			r.found[i].Dir, r.found[i].Unclear = dir, cmp.Or(p.Unclear, inUnknown)
+		}
+	}
 	return slices.DeleteFunc(r.found, func(p Package) bool { return p.Local })
 }
 
@@ -37,13 +43,41 @@ const (
 	inVariable = "stands in a variable or comes from another command, so SCG does not know what it is"
 	otherIndex = "comes from another registry than the public one, which SCG does not read"
 	preRelease = "may be another version than the newest because of a flag; name an exact one"
+	inUnknown  = "would be installed in a directory SCG cannot tell from the command, so it does not know which policy applies"
 	keepsRange = "stands in package.json already, so npm takes a version in its range; name an exact one"
 )
 
 func (r *reader) read(command string, depth int) {
+	var outside []string // where the shell around ( ) is
 	for _, words := range split(command) {
-		r.command(words, r.foreign, depth)
+		switch words[0] {
+		case subshell:
+			outside = append(outside, r.dir)
+		case subshellEnd:
+			if n := len(outside); n > 0 {
+				r.dir, outside = outside[n-1], outside[:n-1]
+			}
+		default:
+			r.command(words, r.foreign, depth)
+		}
 	}
+}
+
+// nowhere is a directory that cannot be told from the command. No path has a zero
+// byte, so nothing is found there.
+const nowhere = "\x00"
+
+// in is where path leads from dir.
+func in(dir, path string) string {
+	switch {
+	case path == "" || path == "-" || strings.ContainsAny(path, "$`~*?[{"):
+		return nowhere
+	case filepath.IsAbs(path):
+		return path
+	case dir == nowhere:
+		return nowhere
+	}
+	return filepath.Join(dir, path)
 }
 
 // indexVariable are the variables that name a registry for npm, pip or uv.
@@ -79,13 +113,17 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 	name, rest := program(words[0]), words[1:]
 	switch name {
 	case "cd", "pushd":
-		if len(rest) == 1 && !strings.ContainsAny(rest[0], "$`~") {
-			if filepath.IsAbs(rest[0]) {
-				r.dir = rest[0]
-			} else {
-				r.dir = filepath.Join(r.dir, rest[0])
-			}
+		for len(rest) > 1 && strings.HasPrefix(rest[0], "-") { // cd -P web
+			rest = rest[1:]
 		}
+		if len(rest) == 1 {
+			r.dir = in(r.dir, rest[0])
+		} else {
+			r.dir = nowhere
+		}
+		return
+	case "popd":
+		r.dir = nowhere
 		return
 	case "export":
 		for _, w := range rest {
@@ -97,7 +135,9 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 		if i := slices.IndexFunc(rest, func(w string) bool {
 			return strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.HasSuffix(w, "c")
 		}); i >= 0 && i+1 < len(rest) && depth < maxNested {
+			dir := r.dir
 			r.read(rest[i+1], depth+1)
+			r.dir = dir
 		}
 		return
 	case "volta", "conda", "mamba", "micromamba":
@@ -153,6 +193,7 @@ func (r *reader) tool(name string, t tool, rest []string, foreign bool, depth in
 
 // inside reads uv run and the like: flags, then a command.
 func (r *reader) inside(t tool, args []string, foreign bool, depth int) {
+	defer func(dir string) { r.dir = dir }(r.dir)
 	for i := 0; i < len(args); i++ {
 		flag, value, joined := strings.Cut(args[i], "=")
 		switch {
@@ -164,6 +205,9 @@ func (r *reader) inside(t tool, args []string, foreign bool, depth int) {
 			if !joined && i+1 < len(args) {
 				i++
 				value = args[i]
+			}
+			if hasFlag(t.chdir, flag) {
+				r.dir = in(r.dir, value)
 			}
 			if hasFlag(t.packages, flag) {
 				for p := range strings.SplitSeq(value, ",") {
@@ -247,10 +291,8 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 		}
 		foreign = foreign || hasFlag(t.elsewhere, flag)
 		another = another || hasFlag(t.newer, flag)
-		if flag == "--prefix" && t.ranged {
-			if dir = value; !filepath.IsAbs(value) {
-				dir = filepath.Join(r.dir, value)
-			}
+		if hasFlag(t.chdir, flag) {
+			dir = in(r.dir, value)
 		}
 		if flag == "--tag" && t.eco == api.EcoNPM {
 			tag = value

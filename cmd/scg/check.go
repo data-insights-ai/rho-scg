@@ -58,6 +58,11 @@ type checkOutcome struct {
 	Private func(ecosystem, declaration string) bool
 }
 
+// found: something is wrong with the dependencies, whatever else was not checked.
+func (out checkOutcome) found() bool {
+	return len(out.Results) > 0 || len(out.Selection) > 0 || len(out.Refused) > 0
+}
+
 func doCheck(ctx context.Context, logger *slog.Logger, projectRoot, workflowDir, lockfilePath, sarifPath string) error {
 	_, err := doCheckDetailed(ctx, logger, projectRoot, workflowDir, lockfilePath, sarifPath)
 	return err

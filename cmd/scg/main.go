@@ -270,7 +270,10 @@ func runAudit(ctx context.Context, args []string) error {
 	var outcome audit.Outcome
 	return finish(*jsonOut, &report.Document{Command: "audit"}, func() (err error) {
 		outcome, err = doAuditDetailed(ctx, logger, *workflowDir, *lockfile, resolvers)
-		return classifyDeadline(ctx, err, limit)
+		if outcome.Issues() == 0 {
+			err = classifyDeadline(ctx, err, limit)
+		}
+		return err
 	}, func(result *report.Document) string {
 		result.AuditDrift = report.DriftEntries(outcome.Drift)
 		result.Notices = report.NoticeEntries(outcome.Notices)

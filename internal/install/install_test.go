@@ -394,3 +394,61 @@ func TestReason(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// Whose policy applies depends on where a command installs.
+func TestCommands_Dir(t *testing.T) {
+	for command, want := range map[string]string{
+		"npm i a":                                        "/w",
+		"cd web && npm i a":                              "/w/web",
+		"cd web; cd ../api; npm i a":                     "/w/api",
+		"cd /x/y && npm i a && cd z && npm i b":          "/x/y /x/y/z",
+		"npm --prefix ../shop i a; npm i b":              "/shop /w",
+		"npm i a --prefix=/shop":                         "/shop",
+		"cd web && npm i --prefix sub a":                 "/w/web/sub",
+		"npx --prefix /shop a":                           "/shop",
+		"pnpm -C web add a":                              "/w/web",
+		"pnpm --dir=web add a":                           "/w/web",
+		"yarn --cwd web add a":                           "/w/web",
+		"bun add --cwd web a":                            "/w/web",
+		"uv add --directory web a":                       "/w/web",
+		"uvx --directory web a":                          "/w/web",
+		"uv run --project web --with a x.py":             "/w/web",
+		"uv --directory web run pip install a":           "/w/web",
+		"poetry -C web add a":                            "/w/web",
+		"pdm add -p web a":                               "/w/web",
+		"pip install --prefix /usr/local a":              "/w",
+		"echo a | (cd web && xargs npm i)":               "/w/web",
+		"(cd web && npm i a) && npm i b":                 "/w/web /w",
+		"(cd web; (cd x; npm i a); npm i b)":             "/w/web/x /w/web",
+		"echo $(cd web && npm i a) && npm i b":           "/w/web /w",
+		"echo \"$(cd web && npm i a)\"; npm i b":         "/w/web /w",
+		"echo `cd web; npm i a`; npm i b":                "/w/web /w",
+		"bash -c 'cd web && npm i a'; npm i b":           "/w/web /w",
+		"bash <<EOF\ncd web\nnpm i a\nEOF\nnpm i b":      "/w/web /w",
+		"cd -P -- web && npm i a":                        "/w/web",
+		"cd \"$DIR\" && npm i a; cd web; npm i b":        "? ?",
+		"cd ~/shop && npm i a; cd /x; npm i b":           "? /x",
+		"cd $(git rev-parse --show-toplevel) && npm i a": "?",
+		"cd && npm i a":                                  "?",
+		"cd - && npm i a":                                "?",
+		"popd; npm i a":                                  "?",
+		"cd ~/shop && npx vitest":                        "?",
+		"(cd ~/shop && npm i a); npm i b":                "? /w",
+		"npm --prefix \"$DIR\" i a; npm i b":             "? /w",
+		"pnpm -C ~/shop add a":                           "?",
+		"uv run --project $DIR --with a x.py":            "?",
+		"case x in x) cd web;; esac; npm i a":            "/w/web",
+	} {
+		var got []string
+		for _, p := range Commands(command, "/w") {
+			dir := filepath.ToSlash(p.Dir)
+			if p.Unclear == inUnknown {
+				dir = "?"
+			}
+			got = append(got, dir)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %q; want %q", command, got, want)
+		}
+	}
+}

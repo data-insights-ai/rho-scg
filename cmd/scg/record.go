@@ -242,11 +242,6 @@ func within(dir, path string) string {
 	return filepath.Base(path)
 }
 
-// found: the check found something, whatever else it could not do.
-func (out checkOutcome) found() bool {
-	return len(out.Results)+len(out.Selection)+len(out.Refused) > 0
-}
-
 func (out checkOutcome) result(checked error) string {
 	switch {
 	case out.found():

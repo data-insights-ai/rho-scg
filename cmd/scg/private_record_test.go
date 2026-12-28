@@ -110,9 +110,9 @@ func TestPrivatePackages_UnreadablePolicy(t *testing.T) {
 	}
 }
 
-// The policy of the repository a command goes to counts, not that of the one it
+// What the repository a command goes to declares private counts, not the one it
 // starts in.
-func TestHook_InAnotherRepository(t *testing.T) {
+func TestHook_PrivateInAnotherRepository(t *testing.T) {
 	a := newAcme(t)
 	elsewhere := t.TempDir()
 	here, _ := os.Getwd()
@@ -125,6 +125,17 @@ func TestHook_InAnotherRepository(t *testing.T) {
 	a.write(".git/HEAD", "")
 	if got := a.hook(filepath.Dir(here), "cd "+filepath.Base(here)+" && cd web && npm i @acme/ui"); !strings.Contains(got, "declared private") {
 		t.Errorf("relative: %s", got)
+	}
+	// Where it cannot tell the directory it asks, also about what would be fine here.
+	t.Setenv("DIR", here)
+	for _, command := range []string{"cd \"$DIR\" && npm i @acme/ui", "cd ~/shop && npm i @acme/ui", "npm i --prefix $DIR @acme/ui", "cd - && npx @acme/ui"} {
+		a.heard = nil
+		if got := a.hook(elsewhere, command); !strings.Contains(got, `"ask"`) || !strings.Contains(got, "which policy applies") {
+			t.Errorf("%s: %s", command, got)
+		}
+		if slices.ContainsFunc(a.heard, func(s string) bool { return strings.Contains(s, "acme") }) {
+			t.Errorf("%s: the platform heard %q", command, a.heard)
+		}
 	}
 	a.hook(here, "npm i left-pad")
 	a.platformHeardNothing()

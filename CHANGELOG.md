@@ -41,14 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scg check` ends with exit code 2 before it asks about any package if `.scg.yaml` cannot
   be read, because it can declare private ones. If only the policy of the organization is
   missing, it still compares the digests: exit code 1 for what was found, else 2.
-
-### Fixed
-
-- Drift that was found before the time limit ran out was reported as a timeout, exit
-  code 2 instead of 1.
-- `scg hook` applies the `.scg.yaml` of the directory a command changes to, and follows
-  `cd` with a relative path correctly.
-- An answer of the platform without a digest counted as drift; it is not verified.
+- `scg hook` asks if it cannot tell the directory a command installs into, as after
+  `cd "$DIR"` or `cd ~/shop`: it does not know which policy applies there.
 
 Older versions of `scg` refuse a `.scg.yaml` with `private`.
 
@@ -72,6 +66,12 @@ Older versions of `scg` refuse a `.scg.yaml` with `private`.
   compared too. A project that has one needs `scg init` once more.
 - `parser.CheckYAML`, `parser.ForFile`, `parser.DeclaresUnread`, `parser.NotOwn` and
   `parser.AboutDockerfiles` say which files of a project are read.
+
+### Fixed
+
+- `scg check` and `scg audit` reported drift as a timeout, exit code 2 instead of 1,
+  if the time limit ran out for another dependency.
+- An answer of the platform without a digest counted as drift; it is not verified.
 
 ### Security
 

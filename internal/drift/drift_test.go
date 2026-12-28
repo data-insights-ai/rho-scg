@@ -213,3 +213,13 @@ func TestDetectDrift_OneRequestPerLockfile(t *testing.T) {
 		t.Fatalf("fallback: %d single requests, drift %v", single.Load(), drift)
 	}
 }
+
+// An answer without a digest says nothing: neither verified nor changed.
+func TestDetectDrift_AnswerWithoutDigest(t *testing.T) {
+	lf := testutil.Lockfile(manifest.ToolEntry{Ecosystem: "github_action", Reference: "actions/checkout@v4", Hash: "abc123", Algorithm: "sha1"})
+	results, warnings, _ := Detect(t.Context(), lf,
+		map[api.Ecosystem]resolver.Resolver{api.EcoGitHubAction: &testutil.CountingResolver{}}, slog.New(slog.DiscardHandler))
+	if len(results) != 0 || len(warnings) != 1 || !strings.Contains(warnings[0], "no digest") {
+		t.Errorf("%+v, %q", results, warnings)
+	}
+}
