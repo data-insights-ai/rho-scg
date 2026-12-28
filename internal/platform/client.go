@@ -36,6 +36,8 @@ var (
 	ErrRateLimited = errors.New("platform rate limit exceeded")
 	// ErrNotFound means the platform has no record of the reference.
 	ErrNotFound = errors.New("not found in the platform database")
+	// ErrNoPackage means the public registry does not have it.
+	ErrNoPackage = fmt.Errorf("%w: the registry does not have it", ErrNotFound)
 	// ErrUnavailable means the platform could not answer — a network failure or
 	// a 5xx. Distinct from every other error because it says nothing about the
 	// supply chain, only about the service.
@@ -132,6 +134,21 @@ func (c *Client) Resolve(ctx context.Context, ecosystem, reference string) (*api
 
 	c.setCache(cacheKey, &resp)
 	return &resp, nil
+}
+
+// Newest is the version a package manager installs when it is told none. On npm
+// name may carry a tag, as in react@next.
+func (c *Client) Newest(ctx context.Context, ecosystem, name string) (string, error) {
+	var resp struct {
+		Version string `json:"version"`
+	}
+	if err := c.get(ctx, "/v1/newest/"+url.PathEscape(ecosystem)+"/"+url.PathEscape(name), &resp); err != nil {
+		return "", err
+	}
+	if resp.Version == "" {
+		return "", errors.New("the platform named no version")
+	}
+	return resp.Version, nil
 }
 
 // ResolveBatch resolves many references in one request, which is one
@@ -334,6 +351,12 @@ func statusError(resp *http.Response) error {
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return &rateLimitError{retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
 	case resp.StatusCode == http.StatusNotFound:
+		var body struct {
+			Code string `json:"code"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&body) == nil && body.Code == api.CodeNotFound {
+			return ErrNoPackage
+		}
 		return ErrNotFound
 	case resp.StatusCode >= 500:
 		return fmt.Errorf("%w: platform returned %d", ErrUnavailable, resp.StatusCode)

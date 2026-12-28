@@ -1,0 +1,143 @@
+package install
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/data-insights-ai/rho-scg/api"
+)
+
+// tool is a program that installs or runs packages, with the flags that matter.
+// They differ between programs: -w names a workspace for npm and is a switch for
+// pnpm, -f forces npm and names an index for pip.
+type tool struct {
+	eco api.Ecosystem
+	// installs, runs and creates are its subcommands. Of one that runs a package
+	// only the first argument is one; one that creates a project runs create-NAME.
+	installs, runs, creates []string
+	// valued are the flags whose value is the next word, elsewhere those that
+	// name another registry, packages those that name a package.
+	valued, elsewhere, packages []string
+	// newer are the flags that take a version nobody would get without them.
+	newer []string
+	// clusters: short flags may be written together, the last with a value.
+	clusters bool
+	// ranged: a package that package.json names already keeps to its range.
+	ranged bool
+}
+
+var pipFlags = tool{
+	valued: []string{
+		"-r", "--requirement", "-c", "--constraint", "-t", "--target", "--platform", "--python-version", "--implementation", "--abi", "--root", "--prefix",
+		"--src", "-C", "--config-settings", "--global-option", "--no-binary", "--only-binary", "--progress-bar", "--root-user-action", "--report", "--group",
+		"--upgrade-strategy", "--python", "--log", "--keyring-provider", "--proxy", "--retries", "--timeout", "--exists-action", "--trusted-host", "--cert",
+		"--client-cert", "--cache-dir", "--use-feature", "--use-deprecated", "-e", "--editable",
+	},
+	elsewhere: []string{"-i", "--index-url", "--extra-index-url", "-f", "--find-links"},
+	newer:     []string{"--pre"},
+}
+
+var uvFlags = tool{
+	valued: []string{
+		"-r", "--requirement", "--requirements", "-c", "--constraint", "--constraints", "--group", "--optional", "--extra", "--package", "--script", "-p", "--python",
+		"--directory", "--project", "--config-file", "--cache-dir", "--color", "--index-strategy", "--keyring-provider", "--resolution", "--prerelease", "--exclude-newer",
+		"--link-mode", "-C", "--config-setting", "--env-file", "--rev", "--tag", "--branch", "--bounds", "--marker", "-m", "-P", "--upgrade-package", "--with-requirements",
+		"--with-editable", "-e", "--editable", "-t", "--target", "--prefix", "--no-binary-package", "--no-build-package", "--python-platform", "--refresh-package",
+		"--reinstall-package", "--allow-insecure-host",
+	},
+	elsewhere: []string{"-i", "--index-url", "--extra-index-url", "--index", "--default-index", "-f", "--find-links"},
+	packages:  []string{"--with", "-w", "--from"},
+	newer:     []string{"--prerelease", "--pre"},
+}
+
+var tools = map[string]tool{
+	"npm": {
+		eco:      api.EcoNPM,
+		installs: []string{"install", "i", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "add", "install-test", "it"},
+		runs:     []string{"exec", "x"}, creates: []string{"create", "init", "innit"},
+		valued: []string{
+			"--prefix", "-w", "--workspace", "--tag", "--omit", "--include", "--cache", "--userconfig", "--globalconfig", "--loglevel", "--install-strategy", "--before",
+			"--otp", "--script-shell", "--location", "--depth", "--cpu", "--os", "--libc", "--fetch-timeout", "--maxsockets", "-c", "--call",
+		},
+		elsewhere: []string{"--registry"}, packages: []string{"--package", "-p"}, newer: []string{"--before"}, ranged: true,
+	},
+	"npx": {
+		eco: api.EcoNPM, runs: []string{""}, valued: []string{"-c", "--call", "-w", "--workspace", "--cache", "--prefix"},
+		elsewhere: []string{"--registry"}, packages: []string{"--package", "-p"},
+	},
+	"pnpm": {
+		eco: api.EcoNPM, installs: []string{"add", "install", "i"}, runs: []string{"dlx"}, creates: []string{"create"},
+		valued:    []string{"-C", "--dir", "--filter", "-F", "--filter-prod", "--store-dir", "--virtual-store-dir", "--loglevel", "--reporter", "-c", "--allow-build", "--modules-dir"},
+		elsewhere: []string{"--registry"}, packages: []string{"--package"},
+	},
+	"pnpx": {eco: api.EcoNPM, runs: []string{""}, packages: []string{"--package"}},
+	"yarn": {
+		eco: api.EcoNPM, installs: []string{"add", "global add"}, runs: []string{"dlx"}, creates: []string{"create"},
+		valued: []string{"--cwd", "--modules-folder", "--cache-folder", "--mutex", "--network-timeout", "--mode"}, elsewhere: []string{"--registry"}, packages: []string{"-p", "--package"},
+	},
+	"bun": {
+		eco: api.EcoNPM, installs: []string{"add", "a", "install", "i"}, runs: []string{"x"}, creates: []string{"create", "c"},
+		valued: []string{"--cwd", "-c", "--config", "--cache-dir", "--backend", "--network-concurrency", "--concurrent-scripts", "--filter"}, elsewhere: []string{"--registry"}, packages: []string{"-p", "--package"},
+	},
+	"bunx": {eco: api.EcoNPM, runs: []string{""}, packages: []string{"-p", "--package"}},
+	"pip": {
+		eco: api.EcoPyPI, installs: []string{"install"}, valued: pipFlags.valued, elsewhere: pipFlags.elsewhere, newer: pipFlags.newer,
+	},
+	"uv": {
+		eco: api.EcoPyPI, installs: []string{"add", "pip install", "tool install"}, runs: []string{"tool run"},
+		valued: uvFlags.valued, elsewhere: uvFlags.elsewhere, packages: uvFlags.packages, newer: uvFlags.newer,
+	},
+	"uvx": {eco: api.EcoPyPI, runs: []string{""}, valued: uvFlags.valued, elsewhere: uvFlags.elsewhere, packages: uvFlags.packages, newer: uvFlags.newer},
+	"poetry": {
+		eco: api.EcoPyPI, clusters: true, installs: []string{"add"}, valued: []string{"-G", "--group", "-E", "--extras", "--python", "--platform", "--markers", "--optional", "-C", "--directory", "-P", "--project"},
+		elsewhere: []string{"--source"}, newer: []string{"--allow-prereleases"},
+	},
+	"pipenv": {
+		eco: api.EcoPyPI, installs: []string{"install"}, valued: []string{"-r", "--requirements", "--python", "--categories", "-e", "--editable", "--extra-pip-args"},
+		elsewhere: []string{"-i", "--index", "--pypi-mirror"}, newer: []string{"--pre"},
+	},
+	"pdm": {
+		eco: api.EcoPyPI, clusters: true, installs: []string{"add"}, valued: []string{"-G", "--group", "-p", "--project", "-e", "--editable", "-L", "--lockfile", "--venv"}, newer: []string{"--prerelease", "--pre"},
+	},
+	"pipx": {
+		eco: api.EcoPyPI, installs: []string{"install"}, runs: []string{"run"}, valued: []string{"--python", "--suffix", "--pip-args", "--preinstall"},
+		elsewhere: []string{"-i", "--index-url"}, packages: []string{"--spec"},
+	},
+}
+
+var versioned = regexp.MustCompile(`^(pip|py(?:thon)?)[0-9.]*$`)
+
+// program is the name a path and a version stand for.
+func program(word string) string {
+	name := word[strings.LastIndexAny(word, `/\`)+1:]
+	name = strings.TrimSuffix(strings.TrimSuffix(name, ".exe"), ".cmd")
+	if m := versioned.FindStringSubmatch(name); m != nil {
+		if m[1] == "py" { // of Windows
+			return "python"
+		}
+		return m[1]
+	}
+	return name
+}
+
+// wrapper is a program that runs the command after its own flags.
+type wrapper struct {
+	valued []string
+	skip   int // how many words of its own follow, as the time of timeout
+}
+
+var wrappers = map[string]wrapper{
+	"sudo": {valued: []string{"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t", "--user", "--group", "--host", "--prompt", "--chdir", "--chroot"}}, "doas": {valued: []string{"-u", "-C"}},
+	"env": {valued: []string{"-u", "--unset", "-C", "--chdir"}}, "nice": {valued: []string{"-n"}}, "ionice": {valued: []string{"-c", "-n", "-p"}},
+	"timeout": {valued: []string{"-s", "--signal", "-k", "--kill-after"}, skip: 1}, "gtimeout": {valued: []string{"-s", "--signal", "-k", "--kill-after"}, skip: 1},
+	"xargs": {valued: []string{"-n", "-I", "-P", "-L", "-d", "-a", "-s", "-E", "-J", "-R"}}, "stdbuf": {valued: []string{"-i", "-o", "-e"}},
+	"command": {}, "time": {}, "nohup": {}, "exec": {}, "corepack": {}, "setsid": {},
+	"then": {}, "do": {}, "else": {}, "elif": {}, "if": {}, "while": {}, "until": {}, "!": {}, "{": {},
+}
+
+// environments run a command that installs into them, after flags of their own.
+// Those of uv may name packages.
+var environments = map[string][]string{"uv": {"run"}, "poetry": {"run"}, "pdm": {"run"}, "pipenv": {"run"}, "pnpm": {"exec"}, "yarn": {"exec"}}
+
+func hasFlag(list []string, flag string) bool { return slices.Contains(list, flag) }

@@ -55,6 +55,9 @@ const (
 	NoticeNewPublisher   = "new_publisher"   // by somebody who published no earlier version
 	NoticeProvenanceLost = "provenance_lost" // by hand, where earlier versions came from CI
 	NoticeInstallScript  = "install_script"  // runs a script at install, no earlier version did
+	NoticeNewDependency  = "new_dependency"  // brings a package that is itself only days old
+	NoticePublisherBurst = "publisher_burst" // the same account published for several projects at the same time
+	NoticeOffBranch      = "off_branch"      // a commit on no branch, where earlier versions were on one
 	NoticeUnsigned       = "unsigned"        // without the registry's signature
 	NoticeFileAdded      = "file_added"      // a file was added after the release
 	NoticeYanked         = "yanked"          // withdrawn by its maintainers
@@ -71,7 +74,13 @@ type BatchRef struct {
 type BatchItem struct {
 	ResolveResponse
 	Error string `json:"error,omitempty"`
+	// Code is CodeNotFound if the registry does not have the reference, as
+	// opposed to one it could not be asked about.
+	Code string `json:"code,omitempty"`
 }
+
+// CodeNotFound is the code of an answer about something that does not exist.
+const CodeNotFound = "not_found"
 
 // ProfileResponse is the platform's response for a profile request.
 type ProfileResponse struct {

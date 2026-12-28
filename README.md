@@ -65,6 +65,18 @@ the job by then: to run only recorded commits, pin them or use GitHub's own
 `.github/workflows/actions.lock`. From v0.11.0 on, SCG reads that file and compares
 the actions in it, including those that other actions use.
 
+### Before a package is installed
+
+```bash
+scg add express     # checks the newest version, then installs exactly that one
+```
+
+The answer is allow, ask or block, with the reason: a version only hours old, another
+publisher than before, a new install script, a name that does not exist. Claude Code
+gets the same check with `scg hook`, other AI agents with `scg mcp`, and
+`.scg.yaml` says what your repository refuses:
+[docs/before-install.md](docs/before-install.md).
+
 ## Which attacks this is about
 
 | What happened | What SCG compares |
@@ -83,6 +95,7 @@ record would not be warned by a comparison.
 | Command | Purpose | Exit Code |
 |---|---|---|
 | `scg init` | Read the project, resolve all dependencies, write `scg.lock` | 0 = success, 2 = operational |
+| `scg add PACKAGE...` | Check packages before they are installed, then install the versions that were checked (`--dry-run` only checks) | 0 = allowed, 1 = refused or left to a person, 2 = operational |
 | `scg check` | Verify the baseline signature, compare the project's current dependencies with the baseline, and compare the recorded entries with live state | 0 = clean, 1 = drift or a dependency outside the baseline, 2 = operational |
 | `scg update` | Re-resolve all dependencies, update `scg.lock` | 0 = success, 2 = operational |
 | `scg scope --step NAME` | Report which forbidden secrets a step can see (`--sanitize` clears them inside scg only) | 0 = clean, 1 = violations, 2 = operational |
@@ -92,6 +105,7 @@ record would not be warned by a comparison.
 | `scg watches [--json]` | List watched repositories and tools | 0 |
 | `scg intel [--watched\|--private] [--stix]` | Drift and burst events: the public feed, only your watched tools, or your organization's private feed | 0 |
 | `scg login` / `scg logout` | Sign this machine in to your organization by browser; `--no-browser` prints a link to open on another machine (stores a key, owner-only), or forget it | 0 |
+| `scg hook` / `scg mcp` | The check of `scg add` for Claude Code and for other AI agents | 0 |
 | `scg version` | Print version | 0 |
 
 `--json` on `init`, `check`, `scope`, `audit` and `watches` prints a structured

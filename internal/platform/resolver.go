@@ -22,8 +22,9 @@ type Resolver struct {
 }
 
 type freshnessInfo struct {
-	stale bool
-	age   time.Duration
+	stale  bool
+	age    time.Duration
+	answer *resolver.Resolution
 }
 
 // NewResolver creates a resolver backed by the platform API.
@@ -68,13 +69,6 @@ func (r *Resolver) Resolve(ctx context.Context, reference string) (*resolver.Res
 		return nil, err
 	}
 
-	r.mu.Lock()
-	r.freshness[reference] = freshnessInfo{
-		stale: resp.Stale,
-		age:   time.Duration(resp.AgeSeconds) * time.Second,
-	}
-	r.mu.Unlock()
-
 	// ResolvedAt is the platform's own last confirmation, not the moment we
 	// asked. Stamping time.Now() here would have made every answer look fresh
 	// regardless of how old the underlying data was.
@@ -83,13 +77,30 @@ func (r *Resolver) Resolve(ctx context.Context, reference string) (*resolver.Res
 		resolvedAt = time.Now()
 	}
 
-	return &resolver.Resolution{
-		Original:   reference,
-		Hash:       resp.Hash,
-		Algorithm:  resp.Algorithm,
-		Canonical:  reference + "@" + resp.Hash,
-		Source:     "platform:" + resp.Source,
-		ResolvedAt: resolvedAt,
-		Notices:    resp.Notices,
-	}, nil
+	answer := &resolver.Resolution{
+		Original:    reference,
+		Hash:        resp.Hash,
+		Algorithm:   resp.Algorithm,
+		Canonical:   reference + "@" + resp.Hash,
+		Source:      "platform:" + resp.Source,
+		ResolvedAt:  resolvedAt,
+		Notices:     resp.Notices,
+		PublishedAt: resp.PublishedAt,
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.freshness[reference] = freshnessInfo{
+		stale:  resp.Stale,
+		age:    time.Duration(resp.AgeSeconds) * time.Second,
+		answer: answer,
+	}
+	return answer, nil
+}
+
+// Answered is what the platform said about reference, nil if it was not asked or
+// gave no answer.
+func (r *Resolver) Answered(reference string) *resolver.Resolution {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.freshness[reference].answer
 }

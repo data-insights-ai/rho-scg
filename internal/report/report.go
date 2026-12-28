@@ -12,10 +12,12 @@ import (
 	"unicode"
 
 	"github.com/data-insights-ai/rho-scg/api"
+	"github.com/data-insights-ai/rho-scg/internal/advise"
 	"github.com/data-insights-ai/rho-scg/internal/audit"
 	"github.com/data-insights-ai/rho-scg/internal/baseline"
 	"github.com/data-insights-ai/rho-scg/internal/drift"
 	"github.com/data-insights-ai/rho-scg/internal/lookup"
+	"github.com/data-insights-ai/rho-scg/internal/policy"
 	"github.com/data-insights-ai/rho-scg/internal/scope"
 	"github.com/data-insights-ai/rho-scg/internal/selection"
 	"github.com/data-insights-ai/rho-scg/parser"
@@ -136,6 +138,41 @@ func Notices(w io.Writer, notices []drift.Notice) {
 	Printf(w, "\n  Worth a look (%d); this does not fail a check:\n", len(notices))
 	for _, n := range notices {
 		Warning(w, "%-40s %s", n.Reference, Dim(printable(n.Detail)))
+	}
+}
+
+// Refused lists what the policy at path blocks.
+func Refused(w io.Writer, path string, refused []drift.Notice) {
+	Printf(w, "\n  %s\n\n", Red(Bold("REFUSED BY THE POLICY")))
+	for _, n := range refused {
+		Failure(w, "%s: %s", n.Reference, n.Kind)
+		Printf(w, "      %s\n", Dim(printable(n.Detail)))
+	}
+	Printf(w, "\n  %s\n\n", Dim("Choose another version, or record an exception with a reason in "+path+"."))
+}
+
+// Advice says what follows from the answers about packages before an install.
+func Advice(w io.Writer, answers []advise.Answer) {
+	for _, a := range answers {
+		switch a.Action {
+		case policy.Allow:
+			Success(w, "%s", a.Reference)
+		case policy.Ask:
+			Warning(w, "%s", printable(a.Reference))
+		default:
+			Failure(w, "%s", a.Reference)
+		}
+		if a.Unchecked != "" {
+			Printf(w, "      not checked: %s\n", printable(a.Unchecked))
+		}
+		for _, r := range a.Reasons {
+			switch {
+			case r.Accepted != "":
+				Printf(w, "      %s\n", Dim(printable(r.Rule+": "+r.Detail+" (accepted: "+r.Accepted+")")))
+			case r.Action != policy.Allow:
+				Printf(w, "      %s: %s\n", r.Rule, printable(r.Detail))
+			}
+		}
 	}
 }
 

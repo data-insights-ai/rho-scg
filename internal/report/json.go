@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/data-insights-ai/rho-scg/internal/advise"
 	"github.com/data-insights-ai/rho-scg/internal/drift"
 	"github.com/data-insights-ai/rho-scg/internal/selection"
 	"github.com/data-insights-ai/rho-scg/parser"
@@ -16,7 +17,7 @@ type Document struct {
 	// keep it. Consumers pin what they parse.
 	SchemaVersion int    `json:"schema_version"`
 	Command       string `json:"command"`
-	Status        string `json:"status"` // "ok", "drift_detected", "baseline_outdated", "violations_found", "issues_found", "error"
+	Status        string `json:"status"` // "ok", "drift_detected", "baseline_outdated", "refused_by_policy", "violations_found", "issues_found", "ask", "blocked", "error"
 	ExitCode      int    `json:"exit_code"`
 
 	// Init fields
@@ -31,10 +32,18 @@ type Document struct {
 	Unverified []string        `json:"unverified,omitempty"`
 	// Notices are reasons to look at a dependency; they do not fail a check.
 	Notices []documentNotice `json:"notices,omitempty"`
+	// Refused are what the policy of the repository blocks.
+	Refused []documentNotice `json:"refused,omitempty"`
 	// Changes are the differences between project and baseline, NotCovered the
 	// dependencies nothing is checked for.
 	Changes    []documentChange `json:"changes,omitempty"`
 	NotCovered []documentGap    `json:"not_covered,omitempty"`
+
+	// Advice is what add found out about each package.
+	Advice []advise.Answer `json:"advice,omitempty"`
+	// Dependencies says whether what the packages bring along was checked too:
+	// "checked", or why not.
+	Dependencies string `json:"dependencies,omitempty"`
 
 	// Scope fields
 	Tool          string            `json:"tool,omitempty"`

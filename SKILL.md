@@ -41,6 +41,11 @@ scg update [--lockfile PATH]
   intentionally updating a dependency version.
   Exit: 0 = success, 2 = operational
 
+scg add [--dry-run] [--json] [npm:|pypi:]PACKAGE[@VERSION]...
+  Check packages before they are installed and install the checked versions.
+  Use it instead of npm install, pnpm add, uv add and the like.
+  Exit: 0 = allowed, 1 = refused or a person has to decide, 2 = not checked
+
 scg scope --step NAME [--job JOB]
   Audit the current environment against the security profile for the
   named step's tool. Reports which forbidden secrets the step can see.
@@ -79,6 +84,7 @@ An agent or automation should invoke SCG when:
 - A pull request modifies `.github/workflows/`, `Dockerfile`, `requirements.txt`, `package.json`, or similar CI config files
 - Before deploying or merging code that changes CI/CD configuration
 - As a pre-merge gate in any automated pipeline
+- Before installing a package: `scg add`. Show the user the reasons of an "ask"
 
 ### Machine-readable output
 

@@ -1,0 +1,341 @@
+package install
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/data-insights-ai/rho-scg/api"
+)
+
+// Commands lists the packages a shell command names for installation or
+// execution, read the way somebody writes it who hides nothing: this reminds a
+// person or an agent to check, it does not stop one that wants to get around it.
+//
+// An install without names takes what the lock file says and is no matter here,
+// nor is a directory or file of one's own.
+func Commands(command, dir string) []Package {
+	r := reader{dir: dir}
+	r.read(command, 0)
+	return slices.DeleteFunc(r.found, func(p Package) bool { return p.Local })
+}
+
+// reader walks through the commands of a line.
+type reader struct {
+	dir     string
+	foreign bool // an exported variable names another registry
+	found   []Package
+}
+
+const maxNested = 3
+
+const (
+	inVariable = "stands in a variable or comes from another command, so SCG does not know what it is"
+	otherIndex = "comes from another registry than the public one, which SCG does not read"
+	preRelease = "may be another version than the newest because of a flag; name an exact one"
+	keepsRange = "stands in package.json already, so npm takes a version in its range; name an exact one"
+)
+
+func (r *reader) read(command string, depth int) {
+	for _, words := range split(command) {
+		r.command(words, r.foreign, depth)
+	}
+}
+
+// indexVariable are the variables that name a registry for npm, pip or uv.
+var indexVariable = regexp.MustCompile(`(?i)^(p?npm_config_.*registry|bun_config_.*registry|yarn_.*registry.*|(pip|uv)_.*(index|find_links).*)$`)
+
+func (r *reader) command(words []string, foreign bool, depth int) {
+	piped := false // the arguments come from standard input
+	for len(words) > 0 {
+		name, _, assigned := strings.Cut(words[0], "=")
+		if assigned && isVariable(name) {
+			foreign = foreign || indexVariable.MatchString(name)
+			words = words[1:]
+			continue
+		}
+		w, ok := wrappers[program(words[0])]
+		if !ok {
+			break
+		}
+		piped = piped || words[0] == "xargs"
+		words = words[1:]
+		for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+			n := 1
+			if hasFlag(w.valued, words[0]) {
+				n = 2
+			}
+			words = words[min(n, len(words)):]
+		}
+		words = words[min(w.skip, len(words)):]
+	}
+	if len(words) == 0 {
+		return
+	}
+	name, rest := program(words[0]), words[1:]
+	switch name {
+	case "cd", "pushd":
+		if len(rest) == 1 && !strings.ContainsAny(rest[0], "$`~") {
+			if r.dir = rest[0]; !filepath.IsAbs(rest[0]) {
+				r.dir = filepath.Join(r.dir, rest[0])
+			}
+		}
+		return
+	case "export":
+		for _, w := range rest {
+			variable, _, ok := strings.Cut(w, "=")
+			r.foreign = r.foreign || ok && indexVariable.MatchString(variable)
+		}
+		return
+	case "sh", "bash", "zsh", "dash":
+		if i := slices.IndexFunc(rest, func(w string) bool {
+			return strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.HasSuffix(w, "c")
+		}); i >= 0 && i+1 < len(rest) && depth < maxNested {
+			r.read(rest[i+1], depth+1)
+		}
+		return
+	case "volta", "conda", "mamba", "micromamba":
+		if len(rest) > 0 && rest[0] == "run" && depth < maxNested {
+			r.inside(tool{valued: []string{"-n", "--name", "-p", "--prefix", "--cwd", "--node", "--npm", "--yarn", "--pnpm"}}, rest[1:], foreign, depth)
+		}
+		return
+	case "python":
+		if i := slices.Index(rest, "-m"); i >= 0 && i+1 < len(rest) && !slices.ContainsFunc(rest[:i], func(w string) bool { return !strings.HasPrefix(w, "-") }) {
+			name, rest = rest[i+1], rest[i+2:]
+		}
+	}
+	t, ok := tools[name]
+	if !ok {
+		return
+	}
+	if name == "yarn" && len(rest) > 2 && rest[0] == "workspace" {
+		rest = rest[2:]
+	}
+	before := len(r.found)
+	installs := r.tool(name, t, rest, foreign, depth)
+	if piped && installs && len(r.found) == before {
+		r.found = append(r.found, Package{Ecosystem: t.eco, Raw: "what xargs passes on", Unclear: inVariable})
+	}
+	if foreign {
+		for i := before; i < len(r.found); i++ {
+			r.found[i].Unclear = otherIndex
+		}
+	}
+}
+
+// tool reads the arguments of a program and reports whether it installs.
+func (r *reader) tool(name string, t tool, rest []string, foreign bool, depth int) bool {
+	for _, sub := range environments[name] {
+		if after, ok := subcommand([]string{sub}, rest, t); ok && depth < maxNested {
+			r.inside(t, after, foreign, depth)
+			return false
+		}
+	}
+	for _, kind := range []struct {
+		subs         []string
+		runs, create bool
+	}{{t.installs, false, false}, {t.runs, true, false}, {t.creates, true, true}} {
+		for _, sub := range kind.subs {
+			if after, ok := subcommand(strings.Fields(sub), rest, t); ok {
+				r.arguments(t, after, kind.runs, kind.create)
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// inside reads uv run and the like: flags, then a command.
+func (r *reader) inside(t tool, args []string, foreign bool, depth int) {
+	for i := 0; i < len(args); i++ {
+		flag, value, joined := strings.Cut(args[i], "=")
+		switch {
+		case args[i] == "--":
+		case !strings.HasPrefix(flag, "-"):
+			r.command(args[i:], foreign, depth+1)
+			return
+		case hasFlag(t.packages, flag), hasFlag(t.valued, flag), hasFlag(t.elsewhere, flag):
+			if !joined && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			if hasFlag(t.packages, flag) {
+				for p := range strings.SplitSeq(value, ",") {
+					r.found = append(r.found, parseWord(t.eco, p))
+				}
+			}
+			foreign = foreign || hasFlag(t.elsewhere, flag)
+		}
+	}
+}
+
+// subcommand finds the words of sub in rest, with flags in between, and returns
+// what else there is.
+func subcommand(sub, rest []string, t tool) (other []string, ok bool) {
+	for i := 0; i < len(rest); i++ {
+		switch {
+		case len(sub) == 0:
+			return append(other, rest[i:]...), true
+		case strings.HasPrefix(rest[i], "-"):
+			other = append(other, rest[i])
+			names := hasFlag(t.packages, rest[i]) && (rest[i] != "-p" || t.eco != api.EcoNPM) // npm -p is a switch
+			if (hasFlag(t.valued, rest[i]) || hasFlag(t.elsewhere, rest[i]) || names) && i+1 < len(rest) {
+				i++
+				other = append(other, rest[i])
+			}
+		case rest[i] == sub[0]:
+			sub = sub[1:]
+		default:
+			return nil, false
+		}
+	}
+	return other, len(sub) == 0
+}
+
+func parseWord(eco api.Ecosystem, raw string) Package {
+	p := Parse(eco, raw)
+	if strings.ContainsAny(raw, "$`") {
+		p.Unclear, p.Local = inVariable, false
+	}
+	return p
+}
+
+func (r *reader) arguments(t tool, args []string, runs, create bool) {
+	var (
+		out                     []Package
+		foreign, another, named bool
+		tag                     string
+		dir                     = r.dir
+	)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		flag, value, joined := strings.Cut(arg, "=")
+		if !strings.HasPrefix(arg, "-") {
+			switch {
+			case runs && named: // the program's own argument
+			case create:
+				out = append(out, parseWord(t.eco, creator(arg)))
+			case !runs || !r.installed(arg):
+				out = append(out, parseWord(t.eco, arg))
+			}
+			if name := parseWord(t.eco, arg).Name; runs && !create && name != "" {
+				if _, manager := tools[program(name)]; manager { // npx pnpm@9 add foo
+					r.command(append([]string{name}, args[i+1:]...), foreign, 1)
+				}
+			}
+			if named = true; runs {
+				break
+			}
+			continue
+		}
+		if len(arg) == 3 && t.clusters && hasFlag(t.valued, "-"+arg[2:]) { // -dG test
+			flag = "-" + arg[2:]
+		}
+		names := hasFlag(t.packages, flag) && (runs || t.eco == api.EcoPyPI)
+		takes := hasFlag(t.valued, flag) || hasFlag(t.elsewhere, flag) || names
+		if takes && !joined && i+1 < len(args) {
+			i++
+			value = args[i]
+		}
+		foreign = foreign || hasFlag(t.elsewhere, flag)
+		another = another || hasFlag(t.newer, flag)
+		if flag == "--prefix" && t.ranged {
+			if dir = value; !filepath.IsAbs(value) {
+				dir = filepath.Join(r.dir, value)
+			}
+		}
+		if flag == "--tag" && t.eco == api.EcoNPM {
+			tag = value
+		}
+		if names {
+			for p := range strings.SplitSeq(value, ",") {
+				out = append(out, parseWord(t.eco, p))
+			}
+			named = named || flag != "--with" && flag != "-w" // what runs is a program of that package
+		}
+	}
+	ranges := map[string]bool{}
+	if t.ranged && !runs {
+		ranges = declared(dir)
+	}
+	for i, p := range out {
+		switch {
+		case p.Local:
+		case foreign:
+			out[i].Unclear = otherIndex
+		case p.Unclear != "" || p.Exact():
+		case another:
+			out[i].Unclear = preRelease
+		case p.Version == "" && ranges[p.Name]:
+			out[i].Unclear = keepsRange
+		case p.Version == "":
+			out[i].Version = tag
+		}
+	}
+	r.found = append(r.found, out...)
+}
+
+// creator is the package that npm create NAME runs.
+func creator(raw string) string {
+	name, version := raw, ""
+	if i := strings.LastIndex(raw, "@"); i > 0 {
+		name, version = raw[:i], raw[i:]
+	}
+	scope, base, scoped := strings.Cut(name, "/")
+	switch {
+	case strings.HasPrefix(name, "@") && !scoped:
+		return name + "/create" + version
+	case strings.HasPrefix(name, "@"):
+		return scope + "/create-" + base + version
+	case scoped:
+		return raw // a repository
+	}
+	return "create-" + name + version
+}
+
+// installed: npx runs what the project has already.
+func (r *reader) installed(name string) bool {
+	if filepath.Base(name) != name {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(r.dir, "node_modules", ".bin", name))
+	return err == nil
+}
+
+// declared are the packages the package.json in dir names.
+func declared(dir string) map[string]bool {
+	out := map[string]bool{}
+	f, err := os.Open(filepath.Join(dir, "package.json"))
+	if err != nil {
+		return out
+	}
+	defer func() { _ = f.Close() }()
+	var file struct {
+		A map[string]any `json:"dependencies"`
+		B map[string]any `json:"devDependencies"`
+		C map[string]any `json:"optionalDependencies"`
+		D map[string]any `json:"peerDependencies"`
+	}
+	if json.NewDecoder(io.LimitReader(f, 4<<20)).Decode(&file) != nil {
+		return out
+	}
+	for _, m := range []map[string]any{file.A, file.B, file.C, file.D} {
+		for name := range m {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+func isVariable(s string) bool {
+	for i, r := range s {
+		if r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (i == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return s != ""
+}

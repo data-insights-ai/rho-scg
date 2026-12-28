@@ -12,14 +12,14 @@ import (
 )
 
 // WriteSARIFFile writes the SARIF report to path.
-func WriteSARIFFile(path, lockfilePath string, drift []drift.Result, selection []selection.Change, warnings []string) error {
+func WriteSARIFFile(path, lockfilePath string, drift []drift.Result, selection []selection.Change, refused []drift.Notice, warnings []string) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
 
-	if err := writeSARIF(f, lockfilePath, drift, selection, warnings); err != nil {
+	if err := writeSARIF(f, lockfilePath, drift, selection, refused, warnings); err != nil {
 		return err
 	}
 	return f.Close()
@@ -97,9 +97,10 @@ type sarifArtifact struct {
 // dedup and "dismissed" state off them: renaming one resurfaces every alert a
 // team has already triaged.
 const (
-	RuleDrift = "SCG001"
-	ruleStale = "SCG002"
-	ruleBase  = "SCG003"
+	RuleDrift   = "SCG001"
+	ruleStale   = "SCG002"
+	ruleBase    = "SCG003"
+	ruleRefused = "SCG004"
 )
 
 // writeSARIF renders drift findings and unverifiable entries as a SARIF report.
@@ -107,7 +108,7 @@ const (
 // lockfilePath locates the findings. A digest is not a source location, so
 // every result is attributed to the lockfile that pins it — which is the file
 // a reviewer has to change anyway.
-func writeSARIF(w io.Writer, lockfilePath string, drift []drift.Result, selection []selection.Change, warnings []string) error {
+func writeSARIF(w io.Writer, lockfilePath string, drift []drift.Result, selection []selection.Change, refused []drift.Notice, warnings []string) error {
 	report := sarifReport{
 		Schema:  sarifSchema,
 		Version: sarifVersion,
@@ -145,9 +146,17 @@ func writeSARIF(w io.Writer, lockfilePath string, drift []drift.Result, selectio
 							"scg.lock. Review the change, then run scg update."},
 						DefaultConfiguration: sarifRuleDefault{Level: "error"},
 					},
+					{
+						ID:               ruleRefused,
+						Name:             "DependencyRefusedByPolicy",
+						ShortDescription: sarifText{Text: "The policy of the repository refuses a dependency"},
+						FullDescription: sarifText{Text: "What is known about how this version was published breaks a rule " +
+							"that .scg.yaml sets to block. Choose another version, or record an exception with a reason there."},
+						DefaultConfiguration: sarifRuleDefault{Level: "error"},
+					},
 				},
 			}},
-			Results: sarifResults(lockfilePath, drift, selection, warnings),
+			Results: sarifResults(lockfilePath, drift, selection, refused, warnings),
 		}},
 	}
 
@@ -156,10 +165,10 @@ func writeSARIF(w io.Writer, lockfilePath string, drift []drift.Result, selectio
 	return enc.Encode(report)
 }
 
-func sarifResults(lockfilePath string, drift []drift.Result, selection []selection.Change, warnings []string) []sarifResult {
+func sarifResults(lockfilePath string, drift []drift.Result, selection []selection.Change, refused []drift.Notice, warnings []string) []sarifResult {
 	// Never nil: SARIF consumers treat a missing results array as a malformed
 	// run, whereas an empty one correctly means "clean".
-	results := make([]sarifResult, 0, len(drift)+len(selection)+len(warnings))
+	results := make([]sarifResult, 0, len(drift)+len(selection)+len(refused)+len(warnings))
 
 	loc := []sarifLocation{{
 		PhysicalLocation: sarifPhysicalLocation{
@@ -183,6 +192,15 @@ func sarifResults(lockfilePath string, drift []drift.Result, selection []selecti
 			RuleID:    ruleBase,
 			Level:     "error",
 			Message:   sarifText{Text: c.String()},
+			Locations: loc,
+		})
+	}
+
+	for _, n := range refused {
+		results = append(results, sarifResult{
+			RuleID:    ruleRefused,
+			Level:     "error",
+			Message:   sarifText{Text: fmt.Sprintf("%s (%s): %s: %s", n.Reference, n.Ecosystem, n.Kind, printable(n.Detail))},
 			Locations: loc,
 		})
 	}
