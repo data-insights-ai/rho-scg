@@ -122,6 +122,8 @@ func (a Advisor) resolve(ctx context.Context, out []Answer, indexes []int) (unkn
 			out[i].judge(a.Policy, facts, now)
 		case item.Error != "":
 			out[i].Uncheck("SCG could not check it: " + item.Error)
+		case item.Hash == "":
+			out[i].Uncheck("SCG gave no digest for it")
 		case item.Stale:
 			out[i].Uncheck("its registry could not be asked just now; what SCG knows is too old to rely on")
 		case !comparable && out[i].Package.Address != "":
@@ -161,8 +163,8 @@ func (a *Answer) judge(p policy.Policy, f policy.Facts, now time.Time) {
 // Compare changes the answer if p, the package as it would be installed, is
 // another file than the one the answer is about.
 func (a *Answer) Compare(rules policy.Policy, p install.Package) {
-	if a.Hash == "" {
-		return // the public registry has none; that is what the answer says already
+	if slices.ContainsFunc(a.Reasons, func(r policy.Reason) bool { return r.Rule == policy.RuleNotFound }) {
+		return // the public registry has no file to compare with, as the answer says already
 	}
 	switch same, comparable := sameFile(p, a.Hash); {
 	case p.Unclear != "":
