@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `parser.ForFile`, `parser.DeclaresUnread`, `parser.NotOwn` and
   `parser.AboutDockerfiles` say which files of a project are read.
 
+### Security
+
+- A crafted `uv.lock` or `poetry.lock` could end the process or keep it busy for
+  minutes. Deep nesting and keys of many parts are refused before parsing.
+
 ## [0.10.0] - 2026-12-25
 
 ### Removed

@@ -12,8 +12,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-
-	"github.com/BurntSushi/toml"
 )
 
 // PythonLockParser reads the three lock files a Python project actually
@@ -89,7 +87,7 @@ const (
 // a struct would also take "Package" for "package", which the tools ignore.
 func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolRef, error) {
 	var lock map[string]any
-	if err := toml.Unmarshal(content, &lock); err != nil {
+	if err := decodeTOML(content, &lock); err != nil {
 		return nil, fmt.Errorf("parse python lockfile %s: %w", path, err)
 	}
 	packages, ok := tomlTables(lock["package"])
