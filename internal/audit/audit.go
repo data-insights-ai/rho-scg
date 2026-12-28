@@ -42,6 +42,9 @@ type Outcome struct {
 	LockedEntries int
 }
 
+// Issues is how many findings there are.
+func (o Outcome) Issues() int { return len(o.Drift) + len(o.Violations) + len(o.Selection) }
+
 // audit compares a project with its baseline, if it has one, and the secrets of
 // this environment with the profiles of the tools its workflows run.
 func Run(

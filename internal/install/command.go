@@ -41,9 +41,27 @@ const (
 )
 
 func (r *reader) read(command string, depth int) {
+	var outside []string // where the shell around ( ) is
 	for _, words := range split(command) {
-		r.command(words, r.foreign, depth)
+		switch words[0] {
+		case subshell:
+			outside = append(outside, r.dir)
+		case subshellEnd:
+			if n := len(outside); n > 0 {
+				r.dir, outside = outside[n-1], outside[:n-1]
+			}
+		default:
+			r.command(words, r.foreign, depth)
+		}
 	}
+}
+
+// in is where path leads from dir.
+func in(dir, path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(dir, path)
 }
 
 // indexVariable are the variables that name a registry for npm, pip or uv.
@@ -80,9 +98,7 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 	switch name {
 	case "cd", "pushd":
 		if len(rest) == 1 && !strings.ContainsAny(rest[0], "$`~") {
-			if r.dir = rest[0]; !filepath.IsAbs(rest[0]) {
-				r.dir = filepath.Join(r.dir, rest[0])
-			}
+			r.dir = in(r.dir, rest[0])
 		}
 		return
 	case "export":
@@ -95,7 +111,9 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 		if i := slices.IndexFunc(rest, func(w string) bool {
 			return strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.HasSuffix(w, "c")
 		}); i >= 0 && i+1 < len(rest) && depth < maxNested {
+			dir := r.dir
 			r.read(rest[i+1], depth+1)
+			r.dir = dir
 		}
 		return
 	case "volta", "conda", "mamba", "micromamba":
@@ -118,7 +136,7 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 	before := len(r.found)
 	installs := r.tool(name, t, rest, foreign, depth)
 	if piped && installs && len(r.found) == before {
-		r.found = append(r.found, Package{Ecosystem: t.eco, Raw: "what xargs passes on", Unclear: inVariable})
+		r.found = append(r.found, Package{Ecosystem: t.eco, Raw: "what xargs passes on", Unclear: inVariable, Dir: r.dir})
 	}
 	if foreign {
 		for i := before; i < len(r.found); i++ {
@@ -151,6 +169,7 @@ func (r *reader) tool(name string, t tool, rest []string, foreign bool, depth in
 
 // inside reads uv run and the like: flags, then a command.
 func (r *reader) inside(t tool, args []string, foreign bool, depth int) {
+	defer func(dir string) { r.dir = dir }(r.dir)
 	for i := 0; i < len(args); i++ {
 		flag, value, joined := strings.Cut(args[i], "=")
 		switch {
@@ -163,9 +182,14 @@ func (r *reader) inside(t tool, args []string, foreign bool, depth int) {
 				i++
 				value = args[i]
 			}
+			if hasFlag(t.chdir, flag) {
+				r.dir = in(r.dir, value)
+			}
 			if hasFlag(t.packages, flag) {
 				for p := range strings.SplitSeq(value, ",") {
-					r.found = append(r.found, parseWord(t.eco, p))
+					found := parseWord(t.eco, p)
+					found.Dir = r.dir
+					r.found = append(r.found, found)
 				}
 			}
 			foreign = foreign || hasFlag(t.elsewhere, flag)
@@ -243,10 +267,8 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 		}
 		foreign = foreign || hasFlag(t.elsewhere, flag)
 		another = another || hasFlag(t.newer, flag)
-		if flag == "--prefix" && t.ranged {
-			if dir = value; !filepath.IsAbs(value) {
-				dir = filepath.Join(r.dir, value)
-			}
+		if hasFlag(t.chdir, flag) {
+			dir = in(r.dir, value)
 		}
 		if flag == "--tag" && t.eco == api.EcoNPM {
 			tag = value
@@ -263,6 +285,7 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 		ranges = declared(dir)
 	}
 	for i, p := range out {
+		out[i].Dir = dir
 		switch {
 		case p.Local:
 		case foreign:

@@ -19,6 +19,8 @@ type tool struct {
 	// valued are the flags whose value is the next word, elsewhere those that
 	// name another registry, packages those that name a package.
 	valued, elsewhere, packages []string
+	// chdir are those of valued that name the project's directory.
+	chdir []string
 	// newer are the flags that take a version nobody would get without them.
 	newer []string
 	// clusters: short flags may be written together, the last with a value.
@@ -49,6 +51,7 @@ var uvFlags = tool{
 	elsewhere: []string{"-i", "--index-url", "--extra-index-url", "--index", "--default-index", "-f", "--find-links"},
 	packages:  []string{"--with", "-w", "--from"},
 	newer:     []string{"--prerelease", "--pre"},
+	chdir:     []string{"--directory", "--project"},
 }
 
 var tools = map[string]tool{
@@ -60,25 +63,25 @@ var tools = map[string]tool{
 			"--prefix", "-w", "--workspace", "--tag", "--omit", "--include", "--cache", "--userconfig", "--globalconfig", "--loglevel", "--install-strategy", "--before",
 			"--otp", "--script-shell", "--location", "--depth", "--cpu", "--os", "--libc", "--fetch-timeout", "--maxsockets", "-c", "--call",
 		},
-		elsewhere: []string{"--registry"}, packages: []string{"--package", "-p"}, newer: []string{"--before"}, ranged: true,
+		elsewhere: []string{"--registry"}, packages: []string{"--package", "-p"}, newer: []string{"--before"}, chdir: []string{"--prefix"}, ranged: true,
 	},
 	"npx": {
 		eco: api.EcoNPM, runs: []string{""}, valued: []string{"-c", "--call", "-w", "--workspace", "--cache", "--prefix"},
-		elsewhere: []string{"--registry"}, packages: []string{"--package", "-p"},
+		elsewhere: []string{"--registry"}, packages: []string{"--package", "-p"}, chdir: []string{"--prefix"},
 	},
 	"pnpm": {
 		eco: api.EcoNPM, installs: []string{"add", "install", "i"}, runs: []string{"dlx"}, creates: []string{"create"},
 		valued:    []string{"-C", "--dir", "--filter", "-F", "--filter-prod", "--store-dir", "--virtual-store-dir", "--loglevel", "--reporter", "-c", "--allow-build", "--modules-dir"},
-		elsewhere: []string{"--registry"}, packages: []string{"--package"},
+		elsewhere: []string{"--registry"}, packages: []string{"--package"}, chdir: []string{"-C", "--dir"},
 	},
 	"pnpx": {eco: api.EcoNPM, runs: []string{""}, packages: []string{"--package"}},
 	"yarn": {
 		eco: api.EcoNPM, installs: []string{"add", "global add"}, runs: []string{"dlx"}, creates: []string{"create"},
-		valued: []string{"--cwd", "--modules-folder", "--cache-folder", "--mutex", "--network-timeout", "--mode"}, elsewhere: []string{"--registry"}, packages: []string{"-p", "--package"},
+		valued: []string{"--cwd", "--modules-folder", "--cache-folder", "--mutex", "--network-timeout", "--mode"}, elsewhere: []string{"--registry"}, packages: []string{"-p", "--package"}, chdir: []string{"--cwd"},
 	},
 	"bun": {
 		eco: api.EcoNPM, installs: []string{"add", "a", "install", "i"}, runs: []string{"x"}, creates: []string{"create", "c"},
-		valued: []string{"--cwd", "-c", "--config", "--cache-dir", "--backend", "--network-concurrency", "--concurrent-scripts", "--filter"}, elsewhere: []string{"--registry"}, packages: []string{"-p", "--package"},
+		valued: []string{"--cwd", "-c", "--config", "--cache-dir", "--backend", "--network-concurrency", "--concurrent-scripts", "--filter"}, elsewhere: []string{"--registry"}, packages: []string{"-p", "--package"}, chdir: []string{"--cwd"},
 	},
 	"bunx": {eco: api.EcoNPM, runs: []string{""}, packages: []string{"-p", "--package"}},
 	"pip": {
@@ -86,19 +89,19 @@ var tools = map[string]tool{
 	},
 	"uv": {
 		eco: api.EcoPyPI, installs: []string{"add", "pip install", "tool install"}, runs: []string{"tool run"},
-		valued: uvFlags.valued, elsewhere: uvFlags.elsewhere, packages: uvFlags.packages, newer: uvFlags.newer,
+		valued: uvFlags.valued, elsewhere: uvFlags.elsewhere, packages: uvFlags.packages, newer: uvFlags.newer, chdir: uvFlags.chdir,
 	},
-	"uvx": {eco: api.EcoPyPI, runs: []string{""}, valued: uvFlags.valued, elsewhere: uvFlags.elsewhere, packages: uvFlags.packages, newer: uvFlags.newer},
+	"uvx": {eco: api.EcoPyPI, runs: []string{""}, valued: uvFlags.valued, elsewhere: uvFlags.elsewhere, packages: uvFlags.packages, newer: uvFlags.newer, chdir: uvFlags.chdir},
 	"poetry": {
 		eco: api.EcoPyPI, clusters: true, installs: []string{"add"}, valued: []string{"-G", "--group", "-E", "--extras", "--python", "--platform", "--markers", "--optional", "-C", "--directory", "-P", "--project"},
-		elsewhere: []string{"--source"}, newer: []string{"--allow-prereleases"},
+		elsewhere: []string{"--source"}, newer: []string{"--allow-prereleases"}, chdir: []string{"-C", "--directory", "-P", "--project"},
 	},
 	"pipenv": {
 		eco: api.EcoPyPI, installs: []string{"install"}, valued: []string{"-r", "--requirements", "--python", "--categories", "-e", "--editable", "--extra-pip-args"},
 		elsewhere: []string{"-i", "--index", "--pypi-mirror"}, newer: []string{"--pre"},
 	},
 	"pdm": {
-		eco: api.EcoPyPI, clusters: true, installs: []string{"add"}, valued: []string{"-G", "--group", "-p", "--project", "-e", "--editable", "-L", "--lockfile", "--venv"}, newer: []string{"--prerelease", "--pre"},
+		eco: api.EcoPyPI, clusters: true, installs: []string{"add"}, valued: []string{"-G", "--group", "-p", "--project", "-e", "--editable", "-L", "--lockfile", "--venv"}, newer: []string{"--prerelease", "--pre"}, chdir: []string{"-p", "--project"},
 	},
 	"pipx": {
 		eco: api.EcoPyPI, installs: []string{"install"}, runs: []string{"run"}, valued: []string{"--python", "--suffix", "--pip-args", "--preinstall"},

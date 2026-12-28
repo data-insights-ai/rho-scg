@@ -5,9 +5,12 @@ import (
 	"strings"
 )
 
+const subshell, subshellEnd = "(", ")"
+
 // split cuts a shell command into its simple commands, each as words without
 // their quotes. Redirections, comments and here-documents are left out. What
-// $( ) runs is a command of its own.
+// $( ) runs is a command of its own. What runs in a shell of its own stands
+// between subshell and subshellEnd.
 func split(command string) [][]string {
 	var (
 		out     [][]string
@@ -29,6 +32,10 @@ func split(command string) [][]string {
 			out = append(out, words)
 		}
 		words = nil
+	}
+	inner := func(script string) {
+		out = append(out, []string{subshell})
+		out = append(append(out, split(script)...), []string{subshellEnd})
 	}
 	s := command
 	for i := 0; i < len(s); i++ {
@@ -55,23 +62,22 @@ func split(command string) [][]string {
 				if s[i] == '\\' && i+1 < len(s) {
 					i++
 				} else if strings.HasPrefix(s[i:], "$(") {
-					inner := inParentheses(s[i+2:])
-					out = append(out, split(inner)...)
+					inner(inParentheses(s[i+2:]))
 				}
 				word.WriteByte(s[i])
 			}
 		case c == '`':
-			inner, _, _ := strings.Cut(s[i+1:], "`")
-			out = append(out, split(inner)...)
+			script, _, _ := strings.Cut(s[i+1:], "`")
+			inner(script)
 			word.WriteString("``")
 			started = true
-			i += len(inner) + 1
+			i += len(script) + 1
 		case strings.HasPrefix(s[i:], "$("):
-			inner := inParentheses(s[i+2:])
-			out = append(out, split(inner)...)
+			script := inParentheses(s[i+2:])
+			inner(script)
 			word.WriteString("$()")
 			started = true
-			i += len(inner) + 2
+			i += len(script) + 2
 		case c == '#' && !started:
 			for i+1 < len(s) && s[i+1] != '\n' {
 				i++
@@ -93,12 +99,15 @@ func split(command string) [][]string {
 			for ; len(heredoc) > 0; heredoc = heredoc[1:] {
 				n := hereLength(s[i+1:], heredoc[0])
 				if len(out) > 0 && isShell(out[len(out)-1]) {
-					out = append(out, split(s[i+1:i+1+n])...)
+					inner(s[i+1 : i+1+n])
 				}
 				i += n
 			}
-		case c == ';' || c == '|' || c == '&' && !strings.HasPrefix(s[i:], "&>") || c == '(' || c == ')':
+		case c == ';' || c == '|' || c == '&' && !strings.HasPrefix(s[i:], "&>"):
 			endCommand()
+		case c == '(' || c == ')':
+			endCommand()
+			out = append(out, []string{string(c)})
 		case c == '>' || c == '<' || c == '&':
 			if word.Len() == 1 && word.String()[0] >= '0' && word.String()[0] <= '9' { // 2>
 				word.Reset()

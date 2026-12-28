@@ -169,7 +169,10 @@ func runCheck(ctx context.Context, args []string) error {
 	var outcome checkOutcome
 	return finish(*jsonOut, &report.Document{Command: "check"}, func() (err error) {
 		outcome, err = doCheckDetailed(ctx, logger, *rootFlag, *workflowDir, *lockfile, *sarif)
-		return classifyDeadline(ctx, err, limit)
+		if !outcome.found() { // a finding stays one when the time ran out for the rest
+			err = classifyDeadline(ctx, err, limit)
+		}
+		return err
 	}, func(result *report.Document) string {
 		result.Summary = &report.Summary{Total: outcome.Total, Verified: outcome.Verified, Drifted: len(outcome.Results), Unverified: len(outcome.Warnings)}
 		result.Drift = report.DriftEntries(outcome.Results)
@@ -247,7 +250,10 @@ func runAudit(ctx context.Context, args []string) error {
 	var outcome audit.Outcome
 	return finish(*jsonOut, &report.Document{Command: "audit"}, func() (err error) {
 		outcome, err = doAuditDetailed(ctx, logger, *workflowDir, *lockfile, resolvers)
-		return classifyDeadline(ctx, err, limit)
+		if outcome.Issues() == 0 {
+			err = classifyDeadline(ctx, err, limit)
+		}
+		return err
 	}, func(result *report.Document) string {
 		result.AuditDrift = report.DriftEntries(outcome.Drift)
 		result.Notices = report.NoticeEntries(outcome.Notices)

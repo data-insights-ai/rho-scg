@@ -57,7 +57,8 @@ In `.claude/settings.json` of the repository:
 Before a command such as `npm install`, `pnpm add`, `npx`, `pip install`, `uv add` or
 `uvx` runs, the packages it names are checked. If there is nothing to say, Claude Code
 goes on as it would have; otherwise it asks you, or refuses, with the reason. If SCG
-cannot be reached, it asks.
+cannot be reached, it asks. The policy is that of the directory the command installs into,
+also after `cd ../shop` or with `--prefix ../shop`.
 
 It also asks where it cannot tell which file or version would be installed: a name
 from a variable, another registry in the command, `--pre`, or a package that

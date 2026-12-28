@@ -273,3 +273,45 @@ func TestDecide_NamesTheWayOut(t *testing.T) {
 		t.Errorf("a refusal beside something unchecked: %v", err)
 	}
 }
+
+// The policy of the repository a command installs into counts, not that of the one
+// it starts in.
+func TestHook_InAnotherRepository(t *testing.T) {
+	client := packagePlatform(t)
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		"strict/.git/HEAD": "", "strict/" + policy.FileName: "version: 1\nrules: {recent: block}", "strict/web/package.json": "{}",
+		"lax/.git/HEAD": "", "lax/" + policy.FileName: "version: 1\nrules: {recent: allow, new_publisher: allow}",
+		"broken/.git/HEAD": "", "broken/" + policy.FileName: "version: 7",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct{ dir, command, want string }{
+		{"lax", "npm i fresh", ""},
+		{"lax", "cd ../strict && npm i fresh", "deny"},
+		{"lax", "cd " + root + "/strict/web && npm i fresh", "deny"},
+		{"lax", "npm --prefix ../strict i fresh", "deny"},
+		{"lax", "npm i fresh && npm i --prefix=../strict fresh", "deny"},
+		{"lax", "pnpm -C ../strict add fresh", "deny"},
+		{"lax", "cd ../broken && npm i good", "ask"},
+		{"lax", "npm i --prefix ../broken good; npm i --prefix ../strict fresh", "deny"},
+		{"strict", "cd ../lax && npm i fresh", ""},
+		{"strict", "(cd ../lax && npm i good) && npm i fresh", "deny"},
+		{".", "cd strict && cd web && npm i fresh", "deny"},
+	} {
+		in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": filepath.Join(root, tt.dir), "tool_input": map[string]string{"command": tt.command}})
+		var out bytes.Buffer
+		if err := doHook(t.Context(), client, bytes.NewReader(in), &out); err != nil {
+			t.Fatal(err)
+		}
+		if got := out.String(); tt.want == "" && got != "" || tt.want != "" && !strings.Contains(got, `"permissionDecision":"`+tt.want+`"`) {
+			t.Errorf("in %s, %s: %q; want %q", tt.dir, tt.command, got, tt.want)
+		}
+	}
+}

@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `parser.CheckYAML`, `parser.ForFile`, `parser.DeclaresUnread`, `parser.NotOwn` and
   `parser.AboutDockerfiles` say which files of a project are read.
 
+### Fixed
+
+- `scg check` and `scg audit` reported drift as a timeout, exit code 2 instead of 1,
+  if the time limit ran out for another dependency.
+- An answer of the platform without a digest counted as drift; it is not verified.
+
 ### Security
 
 - A crafted `uv.lock` or `poetry.lock` could end the process or keep it busy for
