@@ -21,6 +21,8 @@ type tool struct {
 	valued, elsewhere, packages []string
 	// newer are the flags that take a version nobody would get without them.
 	newer []string
+	// clusters: short flags may be written together, the last with a value.
+	clusters bool
 	// ranged: a package that package.json names already keeps to its range.
 	ranged bool
 }
@@ -52,7 +54,7 @@ var uvFlags = tool{
 var tools = map[string]tool{
 	"npm": {
 		eco:      api.EcoNPM,
-		installs: []string{"install", "i", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "add"},
+		installs: []string{"install", "i", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "add", "install-test", "it"},
 		runs:     []string{"exec", "x"}, creates: []string{"create", "init", "innit"},
 		valued: []string{
 			"--prefix", "-w", "--workspace", "--tag", "--omit", "--include", "--cache", "--userconfig", "--globalconfig", "--loglevel", "--install-strategy", "--before",
@@ -88,7 +90,7 @@ var tools = map[string]tool{
 	},
 	"uvx": {eco: api.EcoPyPI, runs: []string{""}, valued: uvFlags.valued, elsewhere: uvFlags.elsewhere, packages: uvFlags.packages, newer: uvFlags.newer},
 	"poetry": {
-		eco: api.EcoPyPI, installs: []string{"add"}, valued: []string{"-G", "--group", "-E", "--extras", "--python", "--platform", "--markers", "--optional", "-C", "--directory", "-P", "--project"},
+		eco: api.EcoPyPI, clusters: true, installs: []string{"add"}, valued: []string{"-G", "--group", "-E", "--extras", "--python", "--platform", "--markers", "--optional", "-C", "--directory", "-P", "--project"},
 		elsewhere: []string{"--source"}, newer: []string{"--allow-prereleases"},
 	},
 	"pipenv": {
@@ -96,7 +98,7 @@ var tools = map[string]tool{
 		elsewhere: []string{"-i", "--index", "--pypi-mirror"}, newer: []string{"--pre"},
 	},
 	"pdm": {
-		eco: api.EcoPyPI, installs: []string{"add"}, valued: []string{"-G", "--group", "-p", "--project", "-e", "--editable", "-L", "--lockfile", "--venv"}, newer: []string{"--prerelease", "--pre"},
+		eco: api.EcoPyPI, clusters: true, installs: []string{"add"}, valued: []string{"-G", "--group", "-p", "--project", "-e", "--editable", "-L", "--lockfile", "--venv"}, newer: []string{"--prerelease", "--pre"},
 	},
 	"pipx": {
 		eco: api.EcoPyPI, installs: []string{"install"}, runs: []string{"run"}, valued: []string{"--python", "--suffix", "--pip-args", "--preinstall"},
@@ -104,13 +106,16 @@ var tools = map[string]tool{
 	},
 }
 
-var versioned = regexp.MustCompile(`^(pip|python)[0-9.]*$`)
+var versioned = regexp.MustCompile(`^(pip|py(?:thon)?)[0-9.]*$`)
 
 // program is the name a path and a version stand for.
 func program(word string) string {
 	name := word[strings.LastIndexAny(word, `/\`)+1:]
 	name = strings.TrimSuffix(strings.TrimSuffix(name, ".exe"), ".cmd")
 	if m := versioned.FindStringSubmatch(name); m != nil {
+		if m[1] == "py" { // of Windows
+			return "python"
+		}
 		return m[1]
 	}
 	return name
@@ -123,7 +128,7 @@ type wrapper struct {
 }
 
 var wrappers = map[string]wrapper{
-	"sudo": {valued: []string{"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t"}}, "doas": {valued: []string{"-u", "-C"}},
+	"sudo": {valued: []string{"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t", "--user", "--group", "--host", "--prompt", "--chdir", "--chroot"}}, "doas": {valued: []string{"-u", "-C"}},
 	"env": {valued: []string{"-u", "--unset", "-C", "--chdir"}}, "nice": {valued: []string{"-n"}}, "ionice": {valued: []string{"-c", "-n", "-p"}},
 	"timeout": {valued: []string{"-s", "--signal", "-k", "--kill-after"}, skip: 1}, "gtimeout": {valued: []string{"-s", "--signal", "-k", "--kill-after"}, skip: 1},
 	"xargs": {valued: []string{"-n", "-I", "-P", "-L", "-d", "-a", "-s", "-E", "-J", "-R"}}, "stdbuf": {valued: []string{"-i", "-o", "-e"}},

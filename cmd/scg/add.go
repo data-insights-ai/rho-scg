@@ -59,10 +59,11 @@ func runAdd(ctx context.Context, args []string) error {
 	}
 	var answers []advise.Answer
 	var dependencies string
+	var plan *install.Plan
 	err = finish(*jsonOut, &report.Document{Command: "add"}, func() (err error) {
 		checking, cancel := withCommandDeadline(ctx, limit)
 		defer cancel()
-		answers, dependencies, err = checkBefore(checking, newClient(), manager, packages, installs)
+		answers, dependencies, plan, err = checkBefore(checking, newClient(), manager, packages, installs)
 		return classifyDeadline(checking, err, limit)
 	}, func(result *report.Document) string {
 		result.Advice, result.Dependencies = answers, dependencies
@@ -83,7 +84,12 @@ func runAdd(ctx context.Context, args []string) error {
 	}
 	command := manager.Args(checked)
 	report.Printf(os.Stdout, "\n  %s\n\n", report.Dim(manager.Name+" "+strings.Join(command, " ")))
-	if err := manager.Run(ctx, ".", command); err != nil {
+	if plan != nil {
+		err = manager.Install(ctx, ".", *plan)
+	} else {
+		err = manager.Run(ctx, ".", command)
+	}
+	if err != nil {
 		return fault.Operationalf("%s: %w", manager.Name, err)
 	}
 	return nil
@@ -147,48 +153,48 @@ const depsChecked = "checked"
 
 // checkBefore answers for the packages and for what they bring along, as far as
 // that can be known; dependencies says how far. Its error is nil if they may be
-// installed.
-func checkBefore(ctx context.Context, client *platform.Client, m install.Manager, packages []install.Package, mayAsk bool) (answers []advise.Answer, dependencies string, err error) {
+// installed; plan is what was compared, nil where that was not possible.
+func checkBefore(ctx context.Context, client *platform.Client, m install.Manager, packages []install.Package, mayAsk bool) (answers []advise.Answer, dependencies string, plan *install.Plan, err error) {
 	advisor, err := newAdvisor(client, ".")
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	report.Println(os.Stdout)
 	answers = advisor.Advise(ctx, packages)
 	dependencies = "not checked: only the named packages were looked at"
 	var brought []advise.Answer
 	if action, _ := advise.Strictest(answers); action != policy.Block && m.Name != "" {
-		dependencies, brought, err = compareWithPlan(ctx, client, advisor, m, answers)
+		dependencies, brought, plan, err = compareWithPlan(ctx, client, advisor, m, answers)
 		if err != nil {
-			return answers, dependencies, err
+			return answers, dependencies, nil, err
 		}
 	}
 	report.Advice(os.Stdout, answers)
 	remarkable := slices.DeleteFunc(slices.Clone(brought), func(a advise.Answer) bool { return a.Action == policy.Allow })
 	if dependencies == depsChecked {
-		report.Printf(os.Stdout, "\n  They bring along %d packages; %d of them need a look.\n", len(brought), len(remarkable))
+		report.Printf(os.Stdout, "\n  Packages they bring along: %d; %d of them need a look.\n", len(brought), len(remarkable))
 	} else {
 		report.Printf(os.Stdout, "\n  %s\n", report.Dim("What they bring along was "+dependencies+". 'scg check' compares it with your record afterwards."))
 	}
 	report.Advice(os.Stdout, remarkable)
 	answers = append(answers, brought...)
-	return answers, dependencies, decide(answers, mayAsk)
+	return answers, dependencies, plan, decide(answers, mayAsk)
 }
 
 // compareWithPlan has the package manager say which files it would install. The
 // named ones must be those the public registry has; their answers are changed if
 // not. The others are judged like them with a key: without one the allowance is
 // too small, express brings sixty.
-func compareWithPlan(ctx context.Context, client *platform.Client, advisor advise.Advisor, m install.Manager, named []advise.Answer) (dependencies string, brought []advise.Answer, err error) {
+func compareWithPlan(ctx context.Context, client *platform.Client, advisor advise.Advisor, m install.Manager, named []advise.Answer) (dependencies string, brought []advise.Answer, planned *install.Plan, err error) {
 	var exact []install.Package
 	var at []int
 	for i, a := range named {
-		if a.Package.Exact() && a.Package.Unclear == "" && a.Hash != "" {
+		if a.Package.Exact() && a.Package.Unclear == "" {
 			exact, at = append(exact, a.Package), append(at, i)
 		}
 	}
 	if len(exact) == 0 {
-		return "not checked: nothing is known about the package itself", nil, nil
+		return "not checked: nothing is known about the package itself", nil, nil, nil
 	}
 	plan, err := m.Plan(ctx, ".", exact)
 	if errors.Is(err, install.ErrNoPlan) {
@@ -197,16 +203,16 @@ func compareWithPlan(ctx context.Context, client *platform.Client, advisor advis
 				named[i].Uncheck("this project may take it from another registry than the public one (" + where + "), and " + m.Name + " does not say which file it would install")
 			}
 		}
-		return "not checked: " + err.Error(), nil, nil
+		return "not checked: " + err.Error(), nil, nil, nil
 	}
 	if err != nil {
-		return "", nil, fault.Operationalf("prepare the install: %w", err)
+		return "", nil, nil, fault.Operationalf("prepare the install: %w", err)
 	}
 	for n, i := range at {
 		named[i].Compare(advisor.Policy, plan.Named[n])
 	}
 	if client.IsConfigured() {
-		return depsChecked, advisor.Advise(ctx, plan.Brought), nil
+		return depsChecked, advisor.Advise(ctx, plan.Brought), &plan, nil
 	}
 	// Where they come from costs no question to the platform. A lock file of pnpm
 	// does not name another registry; the settings do.
@@ -223,7 +229,7 @@ func compareWithPlan(ctx context.Context, client *platform.Client, advisor advis
 			foreign[i].Unclear = "comes from " + p.Address + ", not from the public registry"
 		}
 	}
-	return "not checked, except for where it comes from; the rest needs a key (scg login)", advisor.Advise(ctx, foreign), nil
+	return "not checked, except for where it comes from; the rest needs a key (scg login)", advisor.Advise(ctx, foreign), &plan, nil
 }
 
 // decide turns the answers into the result of the command.

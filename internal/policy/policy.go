@@ -58,11 +58,13 @@ const (
 )
 
 // defaults are the rules of a repository without a policy: only a file that is
-// not the published one is refused, and a person hears of everything unusual. The rule for a young version is
-// called like the platform's notice about it.
+// not the published one is refused, and a person hears of
+// everything unusual. The rule for a young version is called like the platform's
+// notice about it.
 func defaults() map[string]Action {
 	return map[string]Action{
 		api.NoticeRecent: Ask, api.NoticeNewPublisher: Ask, api.NoticeProvenanceLost: Ask, api.NoticeInstallScript: Ask,
+		api.NoticeNewDependency: Ask, api.NoticeOffBranch: Ask,
 		api.NoticeUnsigned: Ask, api.NoticeFileAdded: Ask, api.NoticeYanked: Ask, RuleNotFound: Ask, RuleUnknownHistory: Ask,
 		RuleOtherFile: Block,
 	}
@@ -126,6 +128,7 @@ const maxFile = 1 << 20
 
 var (
 	ecosystems = []string{string(api.EcoNPM), string(api.EcoPyPI), string(api.EcoGitHubAction), string(api.EcoDocker)}
+	exactNPM   = regexp.MustCompile(`^\d+\.\d+\.\d+`)
 	separator  = regexp.MustCompile(`[-_.]+`)
 )
 
@@ -159,6 +162,15 @@ func read(r io.Reader) (Policy, error) {
 	if file.Version != 1 {
 		return Policy{}, fmt.Errorf("version is %d; this scg reads version 1", file.Version)
 	}
+	var given map[string]any
+	if err := yaml.Unmarshal(data, &given); err != nil {
+		return Policy{}, err
+	}
+	for key, value := range given {
+		if value == nil {
+			return Policy{}, fmt.Errorf("nothing follows %s; leave it out for the default", key)
+		}
+	}
 	p := Default()
 	known := slices.Sorted(maps.Keys(p.Rules))
 	if file.MinimumAge != "" {
@@ -183,7 +195,10 @@ func read(r io.Reader) (Policy, error) {
 				e.Package = eco + ":" + strings.ToLower(separator.ReplaceAllString(name[:i], "-")) + name[i:]
 			}
 		}
+		_, version, versioned := strings.Cut(strings.TrimPrefix(name, "@"), "@")
 		switch {
+		case versioned && (version == "" || eco == string(api.EcoNPM) && !exactNPM.MatchString(version) || eco == string(api.EcoPyPI) && (version[0] < '0' || version[0] > '9')):
+			return Policy{}, fmt.Errorf("exception %d: %q names no exact version", i+1, e.Package)
 		case !slices.Contains(ecosystems, eco) || name == "" || strings.ContainsAny(name, "^<>=~* |"):
 			return Policy{}, fmt.Errorf("exception %d: package %q is not ecosystem:name or ecosystem:name@version, with one of the ecosystems %s and an exact version", i+1, e.Package, strings.Join(ecosystems, ", "))
 		case !slices.Contains(known, e.Rule):

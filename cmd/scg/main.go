@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/data-insights-ai/rho-scg/internal/audit"
 	"github.com/data-insights-ai/rho-scg/internal/baseline"
@@ -27,7 +28,7 @@ var version = "dev"
 
 func main() {
 	config.Version = version
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
 	if len(os.Args) < 2 {

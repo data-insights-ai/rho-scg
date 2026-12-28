@@ -108,9 +108,7 @@ func split(command string) [][]string {
 			for i+1 < len(s) && strings.IndexByte("<>& ", s[i+1]) >= 0 {
 				i++
 			}
-			for i+1 < len(s) && strings.IndexByte(" \t\n;|&", s[i+1]) < 0 {
-				i++
-			}
+			i += wordLength(s[i+1:])
 		case c == ' ' || c == '\t' || c == '\r':
 			endWord()
 		default:
@@ -125,6 +123,26 @@ func split(command string) [][]string {
 // isShell: a here-document given to a shell is a script.
 func isShell(words []string) bool {
 	return slices.Contains([]string{"sh", "bash", "zsh", "dash"}, program(words[0]))
+}
+
+// wordLength is how much of s belongs to the word at its beginning.
+func wordLength(s string) int {
+	quote := byte(0)
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && quote != '\'':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case strings.IndexByte(" \t\n;|&()<>", c) >= 0:
+			return i
+		}
+	}
+	return len(s)
 }
 
 // inParentheses is s up to the parenthesis that closes it.

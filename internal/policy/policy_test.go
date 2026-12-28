@@ -78,9 +78,14 @@ func TestRead_RefusesWhatItDoesNotUnderstand(t *testing.T) {
 		"version: 1\nminimum_agee: 3d":      "minimum_agee",
 		"version: 1\nminimum_age: 3 days":   "3d, 2w",
 		"version: 1\nrules: {yankd: block}": "yankd",
-		"version: 1\n---\nrules: {yanked: block}":                                                "more than one",
+		"version: 1\n---\nrules: {yanked: block}": "more than one",
+		"version: 1\nrules:":                      "nothing follows rules",
+		"version: 1\nminimum_age:":                "nothing follows minimum_age",
+		"version: 1\nexceptions: [{package: 'npm:x@1', rule: yanked, reason: x}]":                "exact version",
+		"version: 1\nexceptions: [{package: 'npm:@a/x@latest', rule: yanked, reason: x}]":        "exact version",
+		"version: 1\nexceptions: [{package: 'npm:x@', rule: yanked, reason: x}]":                 "exact version",
 		"version: 1\nexceptions: [{package: 'nmp:x', rule: yanked, reason: x}]":                  "ecosystem:name",
-		"version: 1\nexceptions: [{package: 'npm:x@^1', rule: yanked, reason: x}]":               "ecosystem:name",
+		"version: 1\nexceptions: [{package: 'npm:x@^1', rule: yanked, reason: x}]":               "exact version",
 		"version: 1\nrules: {yanked: deny}":                                                      "deny",
 		"version: 1\nexceptions: [{package: npm}]":                                               "ecosystem:name",
 		"version: 1\nexceptions: [{package: 'npm:a', rule: yanked}]":                             "reason",
@@ -136,5 +141,18 @@ func TestFind(t *testing.T) {
 	write(repo, "version: 9")
 	if _, err := Find(below); err == nil {
 		t.Error("a policy that cannot be read was replaced by the default")
+	}
+}
+
+// What the documentation shows has to work.
+func TestDocumentedPolicy(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "before-install.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(doc), "```yaml\n")
+	example, _, _ := strings.Cut(rest, "```")
+	if p := mustRead(t, example); len(p.Exceptions) != 1 || p.Rules[RuleOtherFile] != Block {
+		t.Errorf("%+v", p)
 	}
 }

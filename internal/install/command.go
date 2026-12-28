@@ -47,7 +47,7 @@ func (r *reader) read(command string, depth int) {
 }
 
 // indexVariable are the variables that name a registry for npm, pip or uv.
-var indexVariable = regexp.MustCompile(`(?i)^(npm_config_.*registry|yarn_.*registry.*|(pip|uv)_.*(index|find_links).*)$`)
+var indexVariable = regexp.MustCompile(`(?i)^(p?npm_config_.*registry|bun_config_.*registry|yarn_.*registry.*|(pip|uv)_.*(index|find_links).*)$`)
 
 func (r *reader) command(words []string, foreign bool, depth int) {
 	piped := false // the arguments come from standard input
@@ -96,6 +96,11 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 			return strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.HasSuffix(w, "c")
 		}); i >= 0 && i+1 < len(rest) && depth < maxNested {
 			r.read(rest[i+1], depth+1)
+		}
+		return
+	case "volta", "conda", "mamba", "micromamba":
+		if len(rest) > 0 && rest[0] == "run" && depth < maxNested {
+			r.inside(tool{valued: []string{"-n", "--name", "-p", "--prefix", "--cwd", "--node", "--npm", "--yarn", "--pnpm"}}, rest[1:], foreign, depth)
 		}
 		return
 	case "python":
@@ -204,6 +209,7 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 		out                     []Package
 		foreign, another, named bool
 		tag                     string
+		dir                     = r.dir
 	)
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -216,10 +222,18 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 			case !runs || !r.installed(arg):
 				out = append(out, parseWord(t.eco, arg))
 			}
+			if !named && runs && !create {
+				if _, manager := tools[program(arg)]; manager { // npx pnpm add foo
+					r.command(args[i:], foreign, 1)
+				}
+			}
 			if named = true; runs {
 				break
 			}
 			continue
+		}
+		if len(arg) == 3 && t.clusters && hasFlag(t.valued, "-"+arg[2:]) { // -dG test
+			flag = "-" + arg[2:]
 		}
 		names := hasFlag(t.packages, flag) && (runs || t.eco == api.EcoPyPI)
 		takes := hasFlag(t.valued, flag) || hasFlag(t.elsewhere, flag) || names
@@ -229,6 +243,11 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 		}
 		foreign = foreign || hasFlag(t.elsewhere, flag)
 		another = another || hasFlag(t.newer, flag)
+		if flag == "--prefix" && t.ranged {
+			if dir = value; !filepath.IsAbs(value) {
+				dir = filepath.Join(r.dir, value)
+			}
+		}
 		if flag == "--tag" && t.eco == api.EcoNPM {
 			tag = value
 		}
@@ -241,7 +260,7 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 	}
 	ranges := map[string]bool{}
 	if t.ranged && !runs {
-		ranges = declared(r.dir)
+		ranges = declared(dir)
 	}
 	for i, p := range out {
 		switch {

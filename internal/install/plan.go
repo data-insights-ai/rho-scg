@@ -13,9 +13,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/data-insights-ai/rho-scg/api"
-	"github.com/data-insights-ai/rho-scg/internal/repo"
 	"github.com/data-insights-ai/rho-scg/parser"
 )
 
@@ -27,6 +27,8 @@ type Plan struct {
 	Named []Package
 	// Brought are the others the install would add or change.
 	Brought []Package
+
+	before, after map[string][]byte // package.json and the lock file
 }
 
 // ErrNoPlan: the package manager cannot say beforehand what it would do.
@@ -37,9 +39,11 @@ var planned = map[string]struct {
 	lock  string
 	files []string
 	args  []string
+	// install does what the lock file says, and refuses files with other digests.
+	install []string
 }{
-	"npm":  {"package-lock.json", []string{"package.json", "package-lock.json", ".npmrc"}, []string{"--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"}},
-	"pnpm": {"pnpm-lock.yaml", []string{"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"}, []string{"--lockfile-only", "--ignore-scripts"}},
+	"npm":  {"package-lock.json", []string{"package.json", "package-lock.json", ".npmrc"}, []string{"--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"}, []string{"install"}},
+	"pnpm": {"pnpm-lock.yaml", []string{"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"}, []string{"--lockfile-only", "--ignore-scripts"}, []string{"install", "--frozen-lockfile"}},
 }
 
 // Plan has the package manager write a lock file in a copy of the project and
@@ -55,6 +59,7 @@ func (m Manager) Plan(ctx context.Context, dir string, packages []Package) (Plan
 		return Plan{}, err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
+	plan := Plan{before: map[string][]byte{}, after: map[string][]byte{}}
 	for _, name := range how.files {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if errors.Is(err, fs.ErrNotExist) {
@@ -66,6 +71,7 @@ func (m Manager) Plan(ctx context.Context, dir string, packages []Package) (Plan
 		if err != nil {
 			return Plan{}, err
 		}
+		plan.before[name] = data
 	}
 	before, err := readLock(work, how.lock)
 	if err != nil {
@@ -74,13 +80,58 @@ func (m Manager) Plan(ctx context.Context, dir string, packages []Package) (Plan
 	cmd := exec.CommandContext(ctx, m.Name, append(m.Args(packages), how.args...)...)
 	cmd.Dir = work
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return Plan{}, fmt.Errorf("%s could not say what it would install: %s", m.Name, firstLine(out))
+		return Plan{}, fmt.Errorf("%s could not say what it would install: %s", m.Name, reason(out))
 	}
 	after, err := readLock(work, how.lock)
 	if err != nil {
 		return Plan{}, err
 	}
-	return compare(before, after, packages), nil
+	for _, name := range []string{"package.json", how.lock} {
+		if plan.after[name], err = os.ReadFile(filepath.Join(work, name)); err != nil {
+			return Plan{}, fmt.Errorf("%s wrote no %s: %w", m.Name, name, err)
+		}
+	}
+	plan.compare(before, after, packages)
+	return plan, nil
+}
+
+// Install installs what was planned: it puts the lock file that was checked into
+// the project, so that the package manager refuses any other file. If it fails the
+// project is as before.
+func (m Manager) Install(ctx context.Context, dir string, plan Plan) error {
+	for name := range plan.after {
+		now, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if !bytes.Equal(now, plan.before[name]) {
+			return fmt.Errorf("%s changed while it was checked; nothing was installed", name)
+		}
+	}
+	err := plan.write(dir, plan.after)
+	if err == nil {
+		err = m.Run(ctx, dir, planned[m.Name].install)
+	}
+	if err != nil {
+		return errors.Join(err, plan.write(dir, plan.before))
+	}
+	return nil
+}
+
+func (p Plan) write(dir string, files map[string][]byte) error {
+	for name := range p.after {
+		data, ok := files[name]
+		if !ok {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil { //nolint:gosec // as the package manager writes it
+			return err
+		}
+	}
+	return nil
 }
 
 // standsAlone: a member of a workspace has its lock file further up, and its
@@ -104,12 +155,32 @@ func standsAlone(dir, lock string) bool {
 			return false
 		}
 	}
-	for _, d := range repo.Upwards(dir)[1:] {
-		if _, err := os.Stat(filepath.Join(d, lock)); err == nil {
+	for _, d := range above(dir)[1:] {
+		for _, name := range []string{lock, "pnpm-workspace.yaml"} {
+			if _, err := os.Stat(filepath.Join(d, name)); err == nil {
+				return false
+			}
+		}
+		if data, err := os.ReadFile(filepath.Join(d, "package.json")); err == nil && bytes.Contains(data, []byte(`"workspaces"`)) {
 			return false
 		}
 	}
 	return true
+}
+
+// above is dir and every directory above it. The package managers look for a
+// workspace that far, whether there is a repository or not.
+func above(dir string) []string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return []string{dir}
+	}
+	out := []string{abs}
+	for d := abs; filepath.Dir(d) != d; {
+		d = filepath.Dir(d)
+		out = append(out, d)
+	}
+	return out
 }
 
 // besides are dependencies that lie next to the project, not in the copy.
@@ -139,8 +210,7 @@ func readLock(dir, name string) ([]Package, error) {
 	return out, nil
 }
 
-func compare(before, after, named []Package) Plan {
-	var plan Plan
+func (p *Plan) compare(before, after, named []Package) {
 	for _, n := range named {
 		i := slices.IndexFunc(after, func(p Package) bool { return p.Unclear == "" && p.Reference() == n.Reference() })
 		if i < 0 {
@@ -148,21 +218,32 @@ func compare(before, after, named []Package) Plan {
 		} else {
 			n.Integrity, n.Address = after[i].Integrity, after[i].Address
 		}
-		plan.Named = append(plan.Named, n)
+		p.Named = append(p.Named, n)
 	}
-	for _, p := range after {
-		if !slices.Contains(before, p) && !slices.ContainsFunc(plan.Named, func(n Package) bool {
-			return n.Reference() == p.Reference() && n.Integrity == p.Integrity && n.Address == p.Address
+	for _, q := range after {
+		if !slices.Contains(before, q) && !slices.ContainsFunc(p.Named, func(n Package) bool {
+			return n.Reference() == q.Reference() && n.Integrity == q.Integrity && n.Address == q.Address
 		}) {
-			plan.Brought = append(plan.Brought, p)
+			p.Brought = append(p.Brought, q)
 		}
 	}
-	return plan
 }
 
-func firstLine(out []byte) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	return line
+// reason is the line of a package manager that names the error. Names that a
+// publisher chose may stand in it.
+func reason(out []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	line := lines[0]
+	if i := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(strings.ToUpper(l), "ERR") }); i >= 0 {
+		line = lines[i]
+	}
+	line = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, line)
+	return strings.ToValidUTF8(line[:min(len(line), 300)], "")
 }
 
 // setting is a line that names a registry, in the files of npm, yarn, bun, uv,
@@ -200,7 +281,7 @@ func Elsewhere(dir string, packages []Package) string {
 			return "the variable " + name
 		}
 	}
-	dirs := repo.Upwards(dir)
+	dirs := above(dir)
 	if home, err := os.UserHomeDir(); err == nil {
 		dirs = append(dirs, home, filepath.Join(home, ".config", "uv"), filepath.Join(home, ".config", "pip"), filepath.Join(home, ".pip"),
 			filepath.Join(home, ".config", "pnpm"), filepath.Join(home, "Library", "Preferences", "pnpm"), filepath.Join(home, "Library", "Application Support", "pip"))

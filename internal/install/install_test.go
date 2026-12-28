@@ -152,6 +152,19 @@ func TestCommands(t *testing.T) {
 		"npm init @acme/app":      "@acme/create-app@",
 		"pnpm create @acme@2.0.0": "@acme/create@2.0.0",
 
+		"npm it foo":                                          "foo@",
+		"volta run --node 20 npm i foo":                       "foo@",
+		"conda run -n env pip install flask":                  "flask@",
+		"py -m pip install flask":                             "flask@",
+		"sudo --user x npm i foo":                             "foo@",
+		"npx pnpm add foo":                                    "foo@ pnpm@",
+		"pdm add -dG test flask":                              "flask@",
+		"PNPM_CONFIG_REGISTRY=https://x pnpm add foo":         "?foo",
+		"BUN_CONFIG_REGISTRY=https://x bun add foo":           "?foo",
+		"echo hi > \"my file.txt\" && npm i foo":              "foo@",
+		"make 2>'err log'; npm i foo":                         "foo@",
+		"cat > \"out dir/x\" <<EOF\nnpm i no\nEOF\nnpm i foo": "foo@",
+
 		// One's own files.
 		"pip install .":               "",
 		"pip install -e '.[dev]'":     "",
@@ -265,6 +278,38 @@ func TestPlan(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "package-lock.json")); err == nil {
 		t.Error("the project itself was changed")
 	}
+	if err := (Manager{Name: "npm"}).Install(t.Context(), dir, plan); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "package-lock.json")); !strings.Contains(string(got), integrity) {
+		t.Errorf("not installed from the lock file that was checked: %s", got)
+	}
+	if err := npm.Install(t.Context(), dir, plan); err == nil {
+		t.Error("a project that changed in the meantime was overwritten")
+	}
+	if err := os.Remove(filepath.Join(dir, "package-lock.json")); err != nil {
+		t.Fatal(err)
+	}
+	ended1, stop := context.WithCancel(t.Context())
+	stop()
+	if err := npm.Install(ended1, dir, plan); err == nil {
+		t.Error("an install that failed counts as done")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "package-lock.json")); err == nil {
+		t.Error("a failed install left its lock file behind")
+	}
+	member := filepath.Join(dir, "member")
+	if err := os.Mkdir(member, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"package.json": `{"workspaces":["member"]}`, "member/package.json": "{}"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := npm.Plan(t.Context(), member, nil); !errors.Is(err, ErrNoPlan) {
+		t.Errorf("a member of a workspace without a lock file or repository: %v", err)
+	}
 	for _, text := range []string{`{"workspaces":["a"]}`, `{"dependencies":{"a":"file:../a"}}`} {
 		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
@@ -329,5 +374,11 @@ func TestElsewhere(t *testing.T) {
 	t.Setenv("npm_config_registry", "https://npm.acme.example")
 	if Elsewhere(t.TempDir(), []Package{Parse(api.EcoNPM, "a")}) == "" || Elsewhere(t.TempDir(), []Package{Parse(api.EcoPyPI, "a")}) != "" {
 		t.Error("the variable of npm is not npm's alone")
+	}
+}
+
+func TestReason(t *testing.T) {
+	if got := reason([]byte("Progress: resolved 1\n ERR_PNPM_FETCH_404  http://x/\x1b[31mRED\n")); got != " ERR_PNPM_FETCH_404  http://x/[31mRED" {
+		t.Errorf("%q", got)
 	}
 }
