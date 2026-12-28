@@ -39,6 +39,9 @@ type checkOutcome struct {
 	Entries  []drift.Entry
 	Policies rules.Set
 	Verdicts map[lookup.Ref]rules.Verdict
+	// Problems are what kept the check from being complete, as a record says it:
+	// without the text of an error, which can quote a file or name local paths.
+	Problems []string
 	// LockfileSHA256 is empty if there was no lockfile to trust.
 	LockfileSHA256 string
 	Total          int
@@ -78,6 +81,7 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 	switch {
 	case unread != nil:
 		report.Warning(os.Stdout, "project files could not be read: %v", unread)
+		out.Problems = append(out.Problems, "The files of the project could not be read, so they were not compared with the lockfile.")
 	default:
 		if len(declared) == 0 {
 			report.Warning(os.Stdout, "no project files found from here; pass -root if the project lies elsewhere")
@@ -97,6 +101,7 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 	policies, unjudged := rules.Read(ctx, newClient(), root)
 	if unjudged != nil {
 		report.Warning(os.Stdout, "%v", unjudged)
+		out.Problems = append(out.Problems, rules.Problems(unjudged)...)
 	}
 	resolvers := buildResolvers()
 	entries, notices := drift.Compare(ctx, lf, resolvers, logger)
@@ -118,6 +123,7 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 			unverified = append(slices.Clone(unverified), fmt.Sprintf("not every policy was applied, so the check is incomplete: %v", unjudged))
 		}
 		if err := report.WriteSARIFFile(sarifPath, lockfilePath, results, out.Selection, out.Refused, unverified); err != nil {
+			out.Problems = append(out.Problems, "The SARIF report could not be written.")
 			return out, fault.Operationalf("write SARIF report: %w", err)
 		}
 	}

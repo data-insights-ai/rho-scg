@@ -51,13 +51,48 @@ func Read(ctx context.Context, client *platform.Client, dir string) (Set, error)
 			err = set.add(record.SourceOrganization, "", []byte(text))
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("the policy of your organization could not be read: %w", err))
+			errs = append(errs, &unread{record.SourceOrganization, fmt.Errorf("the policy of your organization could not be read: %w", err)})
 		}
 	}
 	if err := set.addRepository(dir); err != nil {
-		errs = append(errs, fmt.Errorf("read policy: %w", err))
+		errs = append(errs, &unread{record.SourceRepository, fmt.Errorf("read policy: %w", err)})
 	}
 	return set, errors.Join(errs...)
+}
+
+// unread is a policy that could not be read.
+type unread struct {
+	source string
+	error
+}
+
+func (u *unread) Unwrap() error { return u.error }
+
+// Problems says for a record which policies an error of Read is about. The text
+// of the error stays here: it can quote the policy and name local paths.
+func Problems(err error) []string {
+	all, ok := err.(interface{ Unwrap() []error }) //nolint:errorlint // what errors.Join made in Read
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, one := range all.Unwrap() {
+		u, ok := errors.AsType[*unread](one)
+		if !ok {
+			continue
+		}
+		why := "it is not a valid policy, or not readable"
+		switch {
+		case errors.Is(u, platform.ErrUnauthorized):
+			why = "the platform rejected the key"
+		case errors.Is(u, platform.ErrRateLimited):
+			why = "the request limit of the platform was reached"
+		case errors.Is(u, platform.ErrUnavailable), errors.Is(u, context.DeadlineExceeded):
+			why = "the platform did not answer"
+		}
+		out = append(out, "The policy of the "+u.source+" was not applied: "+why+".")
+	}
+	return out
 }
 
 func (s *Set) addRepository(dir string) error {

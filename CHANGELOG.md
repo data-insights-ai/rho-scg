@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scg check --record` has the platform sign a record of the check, also of one that
   failed or was incomplete; `--record-file PATH` writes it to a file, and
   `scg record verify FILE` verifies and shows it without asking anybody. The GitHub
-  Action has the inputs `record` and `record-file`. [docs/records.md](docs/records.md)
+  Action has the inputs `record` and `record-file`. A record of an incomplete check says
+  what was missing. [docs/records.md](docs/records.md)
   says what a record proves.
 - With a key, `scg check`, `add`, `hook` and `mcp` also apply the policy of your
   organization. It and `.scg.yaml` are judged separately and the stricter answer

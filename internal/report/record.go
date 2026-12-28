@@ -49,6 +49,7 @@ func Record(w io.Writer, r record.Record) {
 	line("Checked at", stamp(got.CheckedAt))
 	line("With", "scg "+got.ToolVersion)
 	line("Result", got.Result)
+	list("Not complete, because", got.Problems)
 	line("Lockfile", "sha256:"+got.LockfileSHA256)
 	for _, p := range got.Policies {
 		line("Policy", "of the "+p.Source+", sha256:"+p.SHA256)

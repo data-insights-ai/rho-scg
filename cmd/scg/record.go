@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/data-insights-ai/rho-scg/internal/drift"
@@ -145,6 +146,7 @@ func reportOf(out checkOutcome, dir string, checked error) record.Report {
 		ToolVersion: version, CheckedAt: time.Now().UTC().Truncate(time.Second), Result: out.result(checked),
 		LockfileSHA256: out.LockfileSHA256, Policies: out.Policies.Named(), Entries: []record.Entry{},
 	}
+	unchecked := 0
 	seen := map[[3]string]bool{} // a lockfile names a tool once for each step
 	for _, e := range out.Entries {
 		entry := record.Entry{Ecosystem: e.Ecosystem, Reference: e.Reference, Digest: e.Hash, Status: record.StatusUnchecked}
@@ -163,6 +165,13 @@ func reportOf(out checkOutcome, dir string, checked error) record.Report {
 			entry.Action, entry.Reasons = verdict.Action, verdict.Reasons
 		}
 		r.Entries = append(r.Entries, entry)
+		if entry.Status == record.StatusUnchecked {
+			unchecked++
+		}
+	}
+	r.Problems = slices.Clone(out.Problems)
+	if unchecked > 0 {
+		r.Problems = append(r.Problems, fmt.Sprintf("%d of %d entries of the lockfile could not be confirmed.", unchecked, len(r.Entries)))
 	}
 	for _, c := range out.Selection {
 		c.Where = within(dir, c.Where)

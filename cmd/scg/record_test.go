@@ -313,6 +313,58 @@ func TestRecord_SaysWhatWasFound(t *testing.T) {
 	}
 }
 
+// A record says why a check was not complete, and nothing an error quotes.
+func TestRecord_SaysWhatWasMissing(t *testing.T) {
+	const secret = "https://dana:hunter2@npm.acme.example"
+	unreadable := func(t *testing.T, p *orgPlatform) { p.write(t, "package-lock.json", "{"+secret) }
+	for name, tt := range map[string]struct {
+		change func(t *testing.T, p *orgPlatform)
+		tools  []string
+		says   []string
+	}{
+		"complete":     {func(*testing.T, *orgPlatform) {}, []string{"good"}, nil},
+		"key rejected": {func(_ *testing.T, p *orgPlatform) { p.policyStatus = http.StatusForbidden }, []string{"good"}, []string{"policy of the organization was not applied: the platform rejected"}},
+		"both policies broken": {func(t *testing.T, p *orgPlatform) {
+			p.policy = "version: " + secret
+			p.write(t, policy.FileName, "version: "+secret)
+		}, []string{"good"}, []string{"policy of the organization", "policy of the repository"}},
+		"project files":       {unreadable, []string{"good"}, []string{"files of the project"}},
+		"an entry, and drift": {func(*testing.T, *orgPlatform) {}, []string{"moved", "busy"}, []string{"1 of 2 entries"}},
+		"all of it": {func(t *testing.T, p *orgPlatform) {
+			unreadable(t, p)
+			p.policyStatus = http.StatusForbidden
+			p.write(t, policy.FileName, "version: x")
+		}, []string{"busy"},
+			[]string{"files of the project", "of the organization", "of the repository", "1 of 1 entries"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newOrgPlatform(t, tt.tools...)
+			tt.change(t, p)
+			file := filepath.Join(p.dir, "record.json")
+			_ = p.check(t, "--record-file", file)
+			if len(p.sent) != 1 {
+				t.Fatalf("%d reports", len(p.sent))
+			}
+			got := p.sent[0].Problems
+			if len(got) != len(tt.says) {
+				t.Fatalf("%q, want %q", got, tt.says)
+			}
+			var out bytes.Buffer
+			if err := verifyRecord(file, &out); err != nil {
+				t.Fatal(err)
+			}
+			for i, want := range tt.says {
+				if !strings.Contains(got[i], want) || len(got[i]) > 200 || !strings.Contains(out.String(), got[i]) {
+					t.Errorf("%q, want %q, shown:\n%s", got[i], want, out.String())
+				}
+			}
+			if strings.Contains(p.raw[0], "hunter2") || strings.Contains(p.raw[0], p.dir) {
+				t.Errorf("quotes a file or names a local path: %s", p.raw[0])
+			}
+		})
+	}
+}
+
 // Undeclared and not covered dependencies stand in the record.
 func TestRecord_NamesWhatTheLockfileDoesNotHave(t *testing.T) {
 	p := newOrgPlatform(t, "good")
@@ -339,15 +391,19 @@ func TestRecord_NotMade(t *testing.T) {
 		says   string
 		sent   bool
 	}{
-		"no pinned key":    {func(*testing.T, *orgPlatform) { record.PublicKey = "" }, "no key to verify", false},
-		"no key":           {func(t *testing.T, _ *orgPlatform) { t.Setenv("SCG_API_KEY", "") }, "scg login", false},
-		"no repository":    {func(t *testing.T, p *orgPlatform) { p.write(t, ".git/config", "") }, "--repo", false},
-		"too large":        {func(_ *testing.T, p *orgPlatform) { p.recordStatus = http.StatusRequestEntityTooLarge }, "too large for the platform", true},
-		"refused":          {func(_ *testing.T, p *orgPlatform) { p.recordStatus = http.StatusBadRequest }, "more entries than allowed", true},
-		"an older one":     {func(_ *testing.T, p *orgPlatform) { p.recordStatus = http.StatusNotFound }, "does not make records", true},
-		"another plan":     {func(_ *testing.T, p *orgPlatform) { p.recordStatus = http.StatusPaymentRequired }, "more entries than allowed", true},
-		"another signer":   {func(_ *testing.T, p *orgPlatform) { _, p.key, _ = ed25519.GenerateKey(nil) }, "not signed by", true},
-		"another report":   {func(_ *testing.T, p *orgPlatform) { p.signed = func(r *record.Record) { r.Report.Result = "fine" } }, "something else", true},
+		"no pinned key":  {func(*testing.T, *orgPlatform) { record.PublicKey = "" }, "no key to verify", false},
+		"no key":         {func(t *testing.T, _ *orgPlatform) { t.Setenv("SCG_API_KEY", "") }, "scg login", false},
+		"no repository":  {func(t *testing.T, p *orgPlatform) { p.write(t, ".git/config", "") }, "--repo", false},
+		"too large":      {func(_ *testing.T, p *orgPlatform) { p.recordStatus = http.StatusRequestEntityTooLarge }, "too large for the platform", true},
+		"refused":        {func(_ *testing.T, p *orgPlatform) { p.recordStatus = http.StatusBadRequest }, "more entries than allowed", true},
+		"an older one":   {func(_ *testing.T, p *orgPlatform) { p.recordStatus = http.StatusNotFound }, "does not make records", true},
+		"another plan":   {func(_ *testing.T, p *orgPlatform) { p.recordStatus = http.StatusPaymentRequired }, "more entries than allowed", true},
+		"another signer": {func(_ *testing.T, p *orgPlatform) { _, p.key, _ = ed25519.GenerateKey(nil) }, "not signed by", true},
+		"another report": {func(_ *testing.T, p *orgPlatform) { p.signed = func(r *record.Record) { r.Report.Result = "fine" } }, "something else", true},
+		"a problem missing": {func(_ *testing.T, p *orgPlatform) {
+			p.policyStatus = http.StatusForbidden
+			p.signed = func(r *record.Record) { r.Report.Problems = nil }
+		}, "something else", true},
 		"an entry missing": {func(_ *testing.T, p *orgPlatform) { p.signed = func(r *record.Record) { r.Report.Entries = nil } }, "something else", true},
 	} {
 		for tool, code := range map[string]int{"good": ExitOperational, "moved": ExitFinding} {
@@ -394,7 +450,7 @@ func TestRecord_AfterTheTimeRanOut(t *testing.T) {
 	}{"good": {ExitOperational, record.ResultIncomplete}, "moved": {ExitFinding, record.ResultFailed}} {
 		p := newOrgPlatform(t, tool, "hangs")
 		err := p.check(t, "--record", "--timeout", "4s")
-		if exitCodeFor(err) != tt.code || len(p.sent) != 1 || p.sent[0].Result != tt.result {
+		if exitCodeFor(err) != tt.code || len(p.sent) != 1 || p.sent[0].Result != tt.result || !slices.Contains(p.sent[0].Problems, "The time limit of 3s ran out.") {
 			t.Errorf("%s: %v, sent %+v", tool, err, p.sent)
 		}
 	}
@@ -422,6 +478,7 @@ func TestVerifyRecord(t *testing.T) {
 		Report: record.Report{
 			Repo: "github.com/acme/app\r\n  forged", Result: record.ResultPassed, CheckedAt: time.Now(),
 			Entries:    []record.Entry{entry("same@1", record.StatusVerified), entry("other@1", record.StatusVerified), entry("un\u202eknown@1", "\x1b[2Junchecked")},
+			Problems:   []string{"no\x1b[2J policy"},
 			NotCovered: []string{"yarn.lock\u009b2J: not read"},
 		},
 		Confirmations: []record.Confirmation{{Ecosystem: "npm", Reference: "same@1", Digest: "sha512-YWJj"}, {Ecosystem: "npm", Reference: "other@1", Digest: "sha512-eA=="}},

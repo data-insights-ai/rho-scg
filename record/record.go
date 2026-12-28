@@ -44,6 +44,9 @@ type Report struct {
 	LockfileSHA256 string   `json:"lockfile_sha256"`
 	Policies       []Policy `json:"policies,omitempty"`
 	Entries        []Entry  `json:"entries"`
+	// Problems are what kept the check from being complete, in a few short
+	// sentences.
+	Problems []string `json:"problems,omitempty"`
 	// Undeclared are differences between what the project declares and what the
 	// lockfile records, in words.
 	Undeclared []string `json:"undeclared,omitempty"`

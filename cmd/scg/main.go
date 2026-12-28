@@ -177,6 +177,9 @@ func runCheck(ctx context.Context, args []string) error {
 	var recorded *report.DocumentRecord
 	return finish(*jsonOut, &report.Document{Command: "check"}, func() (err error) {
 		outcome, err = doCheckDetailed(checking, logger, *rootFlag, *workflowDir, *lockfile, *sarif)
+		if err != nil && errors.Is(checking.Err(), context.DeadlineExceeded) {
+			outcome.Problems = append(outcome.Problems, fmt.Sprintf("The time limit of %s ran out.", forCheck))
+		}
 		if !outcome.found() { // a finding stays one when the time ran out for the rest
 			err = classifyDeadline(checking, err, forCheck)
 		}

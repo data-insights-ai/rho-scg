@@ -32,7 +32,7 @@ since. It holds two things that `scg record verify` shows apart:
 
 | Part | Whose word | Contents |
 |---|---|---|
-| What the organization reported | the organization's | repository, commit, the digest of the lockfile, the policies by their digest, every entry with its status, the reasons of the policies, exceptions and who accepted them, what is not covered |
+| What the organization reported | the organization's | repository, commit, the digest of the lockfile, the policies by their digest, every entry with its status, the reasons of the policies, exceptions and who accepted them, what kept the check from being complete, what is not covered |
 | What the platform itself knew | the platform's | for each entry the digest the platform had on file when it signed, and when that was last confirmed |
 
 It does not prove
@@ -48,6 +48,11 @@ It does not prove
 
 - A check that failed or could not be completed is recorded too, with the result
   `failed` or `incomplete`. `passed` means exit code 0.
+- `problems` says in short sentences what kept the check from being complete: a policy
+  that was not applied, project files that could not be read, a time limit that ran out,
+  entries nobody could confirm. A failed check can have them too. They do not quote the
+  error, which can hold contents of a file or paths of your machine; the output of the
+  check does.
 - Every entry of the lockfile has a status: `verified` (the reference still resolves to
   the recorded digest), `changed`, or `unchecked` (nobody could confirm it).
 - Without a valid lockfile nothing is checked, so there is no record.
