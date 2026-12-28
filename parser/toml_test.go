@@ -2,10 +2,13 @@ package parser
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
 // These end the process, or keep it busy for minutes, when they reach the library.
@@ -22,6 +25,9 @@ func TestTOML_RefusesWhatIsMadeToBeExpensive(t *testing.T) {
 		"dotted header":    "[" + strings.Repeat("a.", 50_000) + "a]",
 		"dotted in inline": "a={" + strings.Repeat("a.", 50_000) + "a=1}",
 		"after strings":    "a=\"\\\"\"\nb='\\'\nc=\"\"\"x\\\"\"\"\"\"\nd=''''x'''''\ne=" + strings.Repeat("[", size),
+		"six quotes":       `a=["""\"""""",` + strings.Repeat("[", size) + `"`,
+		"long header":      "[" + strings.Repeat("a", 1<<20) + "]\n" + strings.Repeat("k=1\n", size/8),
+		"long quoted key":  `a={"` + strings.Repeat("a", 1<<20) + `"={}}`,
 		"open string":      `a="[`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -54,7 +60,14 @@ func TestTOML_WideFilesAreAffordable(t *testing.T) {
 	for i := 0; keys.Len() < size; i++ {
 		fmt.Fprintf(&keys, "%sk%d=1\n", strings.Repeat("a.", maxTOMLKeyParts-2), i)
 	}
+	header := "[" + strings.Repeat("a", maxTOMLKey-10) + "]\n"
+	var under strings.Builder
+	under.WriteString(header)
+	for i := 0; under.Len() < size; i++ {
+		fmt.Fprintf(&under, "%x=1\n", i)
+	}
 	for name, content := range map[string]string{
+		"long header":  under.String(),
 		"empty arrays": "a=[" + strings.Repeat("[],", size/3) + "]",
 		"empty tables": "a=[" + strings.Repeat("{},", size/3) + "]",
 		"table arrays": strings.Repeat("[[a]]\n", size/6),
@@ -70,9 +83,59 @@ func TestTOML_WideFilesAreAffordable(t *testing.T) {
 			took := time.Since(start)
 			runtime.ReadMemStats(&after)
 			t.Logf("%v: %s, %d MB allocated", err, took.Round(time.Millisecond), (after.TotalAlloc-before.TotalAlloc)>>20)
+			if name == "long header" && err != nil {
+				t.Error("refused")
+			}
 			if took > 20*time.Second {
 				t.Errorf("it took %s", took)
 			}
 		})
 	}
+}
+
+// Whatever the check lets through, it has seen every level the library reads.
+func TestTOML_SeesEveryLevelTheLibraryReads(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	pieces := []string{"\"", "\"\"", "\"\"\"", "'", "''", "'''", "\\", "\\\"", "\\\\", "[", "[", "[[", "]", "]", "{a=", "}", ",", "#", "\n", "x", "1", " "}
+	read := 0
+	for range 400_000 {
+		var b strings.Builder
+		b.WriteString("a=[")
+		for range random.IntN(14) {
+			b.WriteString(pieces[random.IntN(len(pieces))])
+		}
+		b.WriteString("]")
+		var out map[string]any
+		if toml.Unmarshal([]byte(b.String()), &out) != nil {
+			continue
+		}
+		read++
+		if seen, err := scanTOML([]byte(b.String()), 1000); err == nil && seen < nesting(out["a"]) {
+			t.Fatalf("%q: saw %d of %d levels", b.String(), seen, nesting(out["a"]))
+		}
+	}
+	if read < 1000 {
+		t.Fatalf("only %d inputs were TOML", read)
+	}
+}
+
+func nesting(v any) int {
+	deepest := 0
+	switch v := v.(type) {
+	case []any:
+		for _, e := range v {
+			deepest = max(deepest, nesting(e))
+		}
+	case []map[string]any:
+		for _, e := range v {
+			deepest = max(deepest, nesting(e))
+		}
+	case map[string]any:
+		for _, e := range v {
+			deepest = max(deepest, nesting(e))
+		}
+	default:
+		return 0
+	}
+	return deepest + 1
 }
