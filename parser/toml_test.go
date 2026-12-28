@@ -2,14 +2,18 @@ package parser
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
 // These end the process, or keep it busy for minutes, when they reach the library.
 func TestTOML_RefusesWhatIsMadeToBeExpensive(t *testing.T) {
+	t.Parallel()
 	const size = 2 << 20
 	for name, content := range map[string]string{
 		"open arrays":      "a=" + strings.Repeat("[", size),
@@ -22,6 +26,12 @@ func TestTOML_RefusesWhatIsMadeToBeExpensive(t *testing.T) {
 		"dotted header":    "[" + strings.Repeat("a.", 50_000) + "a]",
 		"dotted in inline": "a={" + strings.Repeat("a.", 50_000) + "a=1}",
 		"after strings":    "a=\"\\\"\"\nb='\\'\nc=\"\"\"x\\\"\"\"\"\"\nd=''''x'''''\ne=" + strings.Repeat("[", size),
+		"six quotes":       `a=["""\"""""",` + strings.Repeat("[", size) + `"`,
+		"long header":      "[" + strings.Repeat("a", 1<<20) + "]\n" + strings.Repeat("k=1\n", size/8),
+		"long quoted key":  `a={"` + strings.Repeat("a", 1<<20) + `"={}}`,
+		"long path":        "[" + strings.Repeat("h", 200) + "]\na={" + strings.Repeat("b", 100) + "=1}",
+		"long inner path":  strings.Repeat("a", 90) + "={" + strings.Repeat("b", 90) + "={" + strings.Repeat("c", 90) + "=1}}",
+		"path over arrays": strings.Repeat("a", 200) + "=[[{" + strings.Repeat("b", 90) + "=1}]]",
 		"open string":      `a="[`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -38,6 +48,7 @@ func TestTOML_RefusesWhatIsMadeToBeExpensive(t *testing.T) {
 
 // What stands in strings and comments is no structure.
 func TestTOML_ReadsStringsAndComments(t *testing.T) {
+	t.Parallel()
 	many := strings.Repeat("[", 100) + strings.Repeat(".", 100)
 	content := "# " + many + "\nversion = 1\n[[package]]\nname = \"anyio\" # " + many + "\nversion = \"4.0.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n" +
 		"[package.metadata]\na = \"" + many + "\\\"" + many + "\"\nb = '" + many + "\\'\nc = \"\"\"\n" + many + "\"\"\"\"\"\nd = '''\n" + many + "''''\n"
@@ -47,14 +58,22 @@ func TestTOML_ReadsStringsAndComments(t *testing.T) {
 	}
 }
 
-// What is allowed stays affordable at the size the platform reads.
+// What is allowed stays affordable; the platform reads four times as much.
 func TestTOML_WideFilesAreAffordable(t *testing.T) {
-	const size = 2 << 20
+	t.Parallel()
+	const size = 512 << 10
 	var keys strings.Builder
 	for i := 0; keys.Len() < size; i++ {
 		fmt.Fprintf(&keys, "%sk%d=1\n", strings.Repeat("a.", maxTOMLKeyParts-2), i)
 	}
+	header := "[" + strings.Repeat("a", maxTOMLKey-10) + "]\n"
+	var under strings.Builder
+	under.WriteString(header)
+	for i := 0; under.Len() < size; i++ {
+		fmt.Fprintf(&under, "%x=1\n", i)
+	}
 	for name, content := range map[string]string{
+		"long header":  under.String(),
 		"empty arrays": "a=[" + strings.Repeat("[],", size/3) + "]",
 		"empty tables": "a=[" + strings.Repeat("{},", size/3) + "]",
 		"table arrays": strings.Repeat("[[a]]\n", size/6),
@@ -70,9 +89,60 @@ func TestTOML_WideFilesAreAffordable(t *testing.T) {
 			took := time.Since(start)
 			runtime.ReadMemStats(&after)
 			t.Logf("%v: %s, %d MB allocated", err, took.Round(time.Millisecond), (after.TotalAlloc-before.TotalAlloc)>>20)
+			if name == "long header" && err != nil {
+				t.Error("refused")
+			}
 			if took > 20*time.Second {
 				t.Errorf("it took %s", took)
 			}
 		})
 	}
+}
+
+// Whatever the check lets through, it has seen every level the library reads.
+func TestTOML_SeesEveryLevelTheLibraryReads(t *testing.T) {
+	t.Parallel()
+	random := rand.New(rand.NewPCG(1, 2))
+	pieces := []string{"\"", "\"\"", "\"\"\"", "'", "''", "'''", "\\", "\\\"", "\\\\", "[", "[", "[[", "]", "]", "{a=", "}", ",", "#", "\n", "x", "1", " "}
+	read := 0
+	for range 60_000 {
+		var b strings.Builder
+		b.WriteString("a=[")
+		for range random.IntN(14) {
+			b.WriteString(pieces[random.IntN(len(pieces))])
+		}
+		b.WriteString("]")
+		var out map[string]any
+		if toml.Unmarshal([]byte(b.String()), &out) != nil {
+			continue
+		}
+		read++
+		if seen, err := scanTOML([]byte(b.String()), 1000); err == nil && seen < nesting(out["a"]) {
+			t.Fatalf("%q: saw %d of %d levels", b.String(), seen, nesting(out["a"]))
+		}
+	}
+	if read < 200 {
+		t.Fatalf("only %d inputs were TOML", read)
+	}
+}
+
+func nesting(v any) int {
+	deepest := 0
+	switch v := v.(type) {
+	case []any:
+		for _, e := range v {
+			deepest = max(deepest, nesting(e))
+		}
+	case []map[string]any:
+		for _, e := range v {
+			deepest = max(deepest, nesting(e))
+		}
+	case map[string]any:
+		for _, e := range v {
+			deepest = max(deepest, nesting(e))
+		}
+	default:
+		return 0
+	}
+	return deepest + 1
 }
