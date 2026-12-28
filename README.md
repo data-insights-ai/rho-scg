@@ -1,315 +1,88 @@
 # Supply Chain Guardian (SCG)
 
-**Know when the software you trust changes.**
+**What changed in your dependencies, and is it unusual?**
 
-SCG records the dependencies of a project as resolved fingerprints, signed by the platform, and reports when what the project uses stops matching that record. A single binary; it runs on your own machine as readily as in a pipeline.
+A lock file makes sure that you get what was recorded. It does not tell you that
+the tag has moved since, that a version was published yesterday by somebody new,
+or that it lost the provenance its predecessors had. SCG does: its platform keeps
+the history of packages, images and actions, and this CLI compares your project
+with it.
 
-- **A reviewed baseline** — `scg init` resolves every supported dependency to a content hash and records it in a signed `scg.lock`. What the baseline does not cover is printed, so an uncovered dependency does not read as a covered one.
-- **Drift detection** — `scg check` re-resolves the recorded entries and reports a reference that now resolves to different content: a moved tag, a republished version.
-- **Selection checking** — the same command compares what the project declares today with what the baseline recorded, so a dependency added after the review is a finding rather than something the drift pass never looks at.
-- **Secret scoping** — each tool's profile names the credentials it needs and the ones it must not see. `scg audit` reports the ones a step can reach. It reports exposure; it does not isolate it.
+Try it without installing anything: [check a public repository](https://scg.data-insights.ai/#try)
+or [look up a package](https://scg.data-insights.ai/#lookup).
 
-What this is not: SCG does not intercept installs, inspect processes, or establish that a dependency is free of malicious code. A matching fingerprint says the artifact did not change, not that it is safe, and a first baseline records whatever was there when you ran it.
+- **What changed:** `scg init` records what every dependency resolves to in a signed
+  `scg.lock`. `scg check` reports a tag that moved, a version that was published
+  again, and a dependency the record does not have.
+- **What is unusual:** for npm and PyPI, SCG looks at how a version was published:
+  three days old or less, a new publisher, by hand where earlier versions came from
+  CI, a new install script, no signature, a file added later, withdrawn.
+- **What a step can read:** `scg audit` reports the credentials a workflow step hands
+  to a tool that does not need them.
 
-## Quick Start
+SCG does not intercept installs, inspect processes or search code for malware. A
+matching fingerprint says that the content is the recorded one, not that it is
+safe, and a first record takes what was there when you made it.
 
-### Install
-
-```bash
-# Binary (Linux/macOS)
-curl -sSL https://scg.data-insights.ai/install.sh | sh
-
-# From source
-git clone https://github.com/data-insights-ai/rho-scg.git
-cd rho-scg && make build
-```
-
-### Lock your dependencies
-
-```bash
-scg init                          # scan workflows, resolve, write scg.lock
-git add scg.lock && git commit -m "Add supply chain lockfile"
-```
-
-### Verify in CI
-
-```yaml
-# .github/workflows/ci.yml
-jobs:
-  build:
-    steps:
-      - uses: actions/checkout@v4
-
-      # Verify all dependencies before anything runs
-      - uses: data-insights-ai/rho-scg@v0.10.0
-        with:
-          mode: check
-
-      # Scope secrets before each sensitive step
-      - uses: data-insights-ai/rho-scg@v0.10.0
-        with:
-          mode: scope
-          step-name: trivy-scan
-
-      - uses: aquasecurity/trivy-action@sha256:57a97c7e...
-```
-
-### Catch a tag hijack
+## Quick start
 
 ```bash
-$ scg check
+curl -sSfL https://scg.data-insights.ai/install.sh | sh    # Linux and macOS
+
+scg init                                                   # writes scg.lock
+git add scg.lock && git commit -m "Record dependencies"
+scg check                                                  # in CI, or whenever you like
+```
+
+From source: `make build`.
+
+What a check reports, shortened, for a package released by a new publisher and a
+tag that was moved:
+
+```
+  Worth a look (1); this does not fail a check:
+      left-pad@1.3.1    published by somebody new
 
   CRITICAL DRIFT DETECTED
 
-  aquasecurity/trivy-action@v1
-    Locked:  sha256:57a97c7e7821a5776cebc9bb87c984fa
-    Live:    sha256:ff00bad1337cafe0000000000000000000
-    Status:  TAG HIJACK — same tag, different commit
-
-  Build HALTED. Exit code: 1
+      acme/deploy@v1
+      Locked: 11bd71901bbe5b1630ceea73d27597364c9af683
+      Live:   8f4b7f84864484a7bf31766abe9204da3cbe65b3
 ```
 
----
+### In GitHub Actions
 
-## Why SCG?
+```yaml
+- uses: actions/checkout@v4        # pin this one too
+- uses: data-insights-ai/rho-scg@v0.10.0
+  with:
+    mode: check
+```
 
-Software supply chain attacks are not theoretical. They are happening now, at scale, hitting thousands of organizations. SCG exists because every major attack of the past seven years shares the same root causes — and the same fix.
+Put it before the steps it should guard. GitHub has already fetched the actions of
+the job by then: to run only recorded commits, pin them or use GitHub's own
+[lock file for actions](https://github.blog/changelog/2026-10-28-github-actions-workflow-lockfiles-are-generally-available),
+`.github/workflows/actions.lock`. From v0.11.0 on, SCG reads that file and compares
+the actions in it, including those that other actions use.
 
-### The Attack That Started It All
+## Which attacks this is about
 
-On March 14, 2025, the **TeamPCP** attack compromised `tj-actions/changed-files` by force-pushing malicious code to 350+ existing tags. The compromised action harvested CI secrets from **23,000+ repositories**. Stolen PyPI tokens were used to publish backdoored packages. CISA added it to the Known Exploited Vulnerabilities catalog.
-
-The attack cascaded from an earlier compromise of `reviewdog/action-setup`, where a hijacked `@v1` tag leaked the PAT that unlocked the tj-actions attack. One mutable tag, two compromised organizations, 23,000 victims.
-
-**Two failures enabled this:**
-1. Tags are mutable. The same `@v1` pointed to different commits before and after the attack.
-2. Every CI step had access to every secret. A scanner could read publish tokens.
-
-| Attack Step | SCG Defense |
+| What happened | What SCG compares |
 |---|---|
-| Force-push tag to malicious commit | `scg check`: digest mismatch, build halted |
-| Compromised action reads all secrets | `scg scope`: publish tokens stripped from scanner environment |
-| Stolen token publishes backdoored package | Token was never exposed |
+| **tj-actions/changed-files** and **reviewdog/action-setup** (March 2025): existing tags were moved to malicious commits that read CI secrets | The tag resolves to another commit than recorded; `scg audit` names the secrets a step did not need |
+| **ua-parser-js** (October 2021): new versions published with a stolen npm account | A dependency the record does not have; how the version was published |
+| **event-stream** (November 2018): a new maintainer added a malicious dependency | A dependency the record does not have |
+| **torchtriton** (December 2022): a public package took the name of an internal one | Another source than recorded in the lock file |
 
-Either layer alone breaks the kill chain.
-
-### Real-World Attacks SCG Stops
-
-Published CI/CD supply chain attacks and the mechanism each one used, newest first.
-
-These rows map a mechanism to the layer that addresses that mechanism. They are not
-replays: no incident below was reproduced against a released SCG build, and the
-column says which layer applies, not that the attack was tested and blocked.
-
-| Attack | Date | What Happened | Impact | Layer that addresses the mechanism |
-|---|---|---|---|---|
-| **tj-actions/changed-files** | Mar 2025 | GitHub Action tags force-pushed to malicious commits; CI secrets stolen | 23,000+ repos, CISA KEV | A rewritten tag resolves to different content, so the recorded entry no longer matches; the secret audit reports the credential the step did not need |
-| **reviewdog/action-setup** | Mar 2025 | Action tag hijacked, leaking PAT that cascaded to tj-actions | CISA KEV, multiple downstream actions | A rewritten tag no longer matches the recorded entry; the secret audit reports what the step could reach |
-| **PyTorch torchtriton** | Dec 2022 | Dependency confusion: public PyPI package squatted internal name; exfiltrated SSH keys | 2,700+ downloads in 5 days | Another index in a lock or requirements file is a change to the recorded baseline; pip configuration outside the project is not read |
-| **Codecov Bash Uploader** | Jan-Apr 2021 | CI script modified to exfiltrate all env vars via `$(env)` | 29,000+ customers, undetected 2 months | A modified script no longer matches the recorded entry; the secret audit reports the variables the step could read |
-| **ua-parser-js** (npm) | Oct 2021 | npm account hijacked; cryptominer + credential stealer published | 7M+ weekly downloads | Digest pinning rejects unexpected content hash |
-| **event-stream** (npm) | Nov 2018 | Maintainer socially engineered; malicious transitive dependency added | 8M malicious installs over 2.5 months | Manifest locks full dependency tree; new transitive dep rejected |
-| **PyPI typosquatting** | 2022-2025 | Sustained campaigns: 500+ fake packages in a single 2024 wave | 10,000+ malicious downloads per campaign | Manifest allowlist rejects unknown packages |
-
-### The Pattern
-
-Every attack above exploits the same structural weakness:
-
-```
-Mutable reference (tag, version, script URL)
-     + Excessive privilege (secrets available to all steps)
-     + No integrity verification (trust the registry)
-     = Supply chain compromise
-```
-
-### Kill Chain Analysis
-
-<details>
-<summary><b>tj-actions/changed-files + reviewdog (March 2025)</b></summary>
-
-```
-Attack Chain                          SCG Defense
-──────────────────────────────────    ────────────────────────────────
-1. Attacker hijacks reviewdog PAT     (Upstream — outside SCG scope)
-
-2. reviewdog/action-setup@v1 tag      scg check: DRIFT DETECTED
-   rewritten to malicious commit      → SHA mismatch, build halts here
-                                      Attack stopped at step 2.
-
-3. (If #2 missed) Malicious code      scg scope: strips secrets from
-   dumps CI runner memory via          action environment — only
-   double-base64 encoded env vars      GITHUB_TOKEN (read-only) visible
-
-4. Leaked PAT used to compromise      PAT was never in the environment
-   tj-actions/changed-files            → Cascade impossible
-
-5. 23,000 repos exfiltrate secrets    Never reached
-```
-</details>
-
-<details>
-<summary><b>Codecov Bash Uploader (January-April 2021)</b></summary>
-
-```
-Attack Chain                          SCG Defense
-──────────────────────────────────    ────────────────────────────────
-1. Attacker extracts HMAC key from    (Upstream — outside SCG scope)
-   intermediate Docker image layer
-
-2. Codecov bash uploader script       scg check: DRIFT DETECTED
-   modified on codecov.io              → Script content hash changed
-   (adds: curl -d "$(env)" to          from locked digest
-   attacker server)                    Attack stopped at step 2.
-
-3. (If #2 missed) Script runs and     scg scope: code coverage tool
-   exfiltrates ALL env variables       profile forbids: AWS_SECRET_*,
-   via $(env)                          PYPI_*, NPM_TOKEN, SSH_*
-                                      → Only CODECOV_TOKEN visible
-
-4. 29,000 enterprise customers         Credentials were never exposed
-   leak credentials for 2 months       → 2-month silent breach impossible
-```
-</details>
-
-<details>
-<summary><b>ua-parser-js npm Hijack (October 2021)</b></summary>
-
-```
-Attack Chain                          SCG Defense
-──────────────────────────────────    ────────────────────────────────
-1. Attacker hijacks npm account        (Account security — outside
-   of ua-parser-js maintainer          SCG scope)
-
-2. Malicious versions published        scg check: DRIFT DETECTED
-   with cryptominer + password         → Content hash doesn't match
-   stealer                              locked digest
-                                      Attack stopped at step 2.
-
-3. 7M+ weekly downloaders pull         SCG-locked projects reject the
-   trojanized package                   package — wrong hash
-
-4. Password-stealing trojan            Never installed
-   harvests browser credentials
-```
-</details>
-
-<details>
-<summary><b>event-stream / flatmap-stream (November 2018)</b></summary>
-
-```
-Attack Chain                          SCG Defense
-──────────────────────────────────    ────────────────────────────────
-1. Attacker socially engineers         (Social engineering — outside
-   maintainer into granting access     SCG scope)
-
-2. Malicious dependency                scg check: DRIFT DETECTED
-   "flatmap-stream" added to           → New transitive dependency not
-   event-stream                         in approved manifest
-                                      Attack stopped at step 2.
-
-3. Encrypted payload targeting         flatmap-stream never installed —
-   Copay Bitcoin wallet deploys         not in the locked dependency tree
-
-4. Private keys stolen from wallets   Never reached
-   with >100 BTC balance
-```
-</details>
-
-<details>
-<summary><b>PyTorch torchtriton Dependency Confusion (December 2022)</b></summary>
-
-```
-Attack Chain                          SCG Defense
-──────────────────────────────────    ────────────────────────────────
-1. Attacker registers "torchtriton"   (Registry gap — outside SCG scope)
-   on public PyPI, squatting
-   internal package name
-
-2. pip resolves public PyPI before    scg check: DRIFT DETECTED
-   private index — malicious           → Source registry changed
-   package installed                   → Content hash mismatch
-                                      Attack stopped at step 2.
-
-3. Malware exfiltrates SSH keys,      scg scope: build tool profile
-   .gitconfig, /etc/passwd via         forbids SSH_*, restricts env
-   encrypted DNS queries               exposure
-
-4. 2,700+ downloads over 5 days      Never reached for SCG users
-```
-</details>
-
-<details>
-<summary><b>PyPI Typosquatting Campaigns (2022-2025, ongoing)</b></summary>
-
-```
-Attack Chain                          SCG Defense
-──────────────────────────────────    ────────────────────────────────
-1. Attacker uploads "reqeusts"        (Typo — outside SCG scope)
-   (typo of "requests") to PyPI
-
-2. CI pipeline installs               scg check: BLOCKED
-   typosquatted package                → Package not in manifest
-                                      Attack stopped at step 2.
-
-3. Malware deploys zgRAT, steals     Never installed — manifest
-   crypto wallets and browser          rejects unknown packages
-   credentials
-
-4. 500+ fake packages in single       All rejected — none match
-   2024 wave                           any locked digest
-```
-</details>
-
-### Coverage Matrix
-
-Which layer addresses which mechanism. "Applies" means the mechanism is the kind of
-change that layer compares, not that the incident was replayed against a released build.
-
-| Attack | Date | Recorded baseline | Secret scoping | Drift detection |
-|---|---|:---:|:---:|:---:|
-| tj-actions + reviewdog | Mar 2025 | Applies | Reports exposure | Applies |
-| PyTorch confusion | Dec 2022 | Applies | Reports exposure | Applies |
-| Codecov | Jan-Apr 2021 | Applies | Reports exposure | Applies |
-| ua-parser-js | Oct 2021 | Applies | - | Applies |
-| event-stream | Nov 2018 | Applies | - | Applies |
-| PyPI typosquatting | 2022-2025 | Applies | - | Applies |
-
-**Digest pinning alone stops all 7 attacks. Secret scoping provides defense-in-depth for the 3 that specifically target CI secrets.**
-
----
-
-## How It Works
-
-### Layer 1: Manifest Enforcement
-
-SCG resolves every mutable reference to an immutable content digest and records it in `scg.lock`. On every CI run, `scg check` re-resolves and compares. If any digest changed, the build halts.
-
-```
-actions/checkout@v4  -->  sha256:b4ffde65...  (immutable)
-trivy-action@v1      -->  sha256:57a97c7e...  (immutable)
-```
-
-### Layer 2: Secret Scoping
-
-Each CI tool has a **security profile** defining what secrets it legitimately needs. `scg scope` reports which forbidden secrets the step can see. `--sanitize` clears those variables inside the `scg` process; the command that runs next is a separate process and still inherits them from the shell or the runner, so stop the job on the exit code rather than relying on removal. Restricting the credential in the step that runs the tool is what actually isolates it.
-
-```
-trivy-action profile:
-  Needs:    GITHUB_TOKEN (read:packages)
-  Forbids:  PYPI_*, NPM_TOKEN, DOCKER_HUB_PASSWORD, AWS_SECRET_*
-```
-
-### SCG Platform
-
-The SCG Platform at `scg.data-insights.ai` continuously crawls and pre-computes digests for all known CI/CD tools across all supported ecosystems. The CLI queries the platform for every resolution — no GitHub token, no Docker Hub account, no registry credentials needed. The platform also hosts curated security profiles for secret scoping.
-
----
+This says which comparison applies to which kind of attack. None of them was
+replayed against SCG yet, and a project that accepted the malicious version into its
+record would not be warned by a comparison.
 
 ## Commands
 
 | Command | Purpose | Exit Code |
 |---|---|---|
-| `scg init` | Scan workflows, resolve all dependencies, write `scg.lock` | 0 = success, 2 = operational |
+| `scg init` | Read the project, resolve all dependencies, write `scg.lock` | 0 = success, 2 = operational |
 | `scg check` | Verify the baseline signature, compare the project's current dependencies with the baseline, and compare the recorded entries with live state | 0 = clean, 1 = drift or a dependency outside the baseline, 2 = operational |
 | `scg update` | Re-resolve all dependencies, update `scg.lock` | 0 = success, 2 = operational |
 | `scg scope --step NAME` | Report which forbidden secrets a step can see (`--sanitize` clears them inside scg only) | 0 = clean, 1 = violations, 2 = operational |
@@ -348,7 +121,7 @@ Zero-config by default. Optional environment variables:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SCG_API_KEY` | (none) | API key of your organization; without it `scg login` credentials are used, else anonymous (25 dependency resolutions an hour per address) |
+| `SCG_API_KEY` | (none) | API key of your organization; without it `scg login` credentials are used, else anonymous |
 | `SCG_REPO` | (detected) | Repository name for `watch`, e.g. `github.com/acme/app` |
 | `SCG_PLATFORM_URL` | `https://scg.data-insights.ai` | Platform API endpoint |
 | `SCG_LOCKFILE` | `scg.lock` | Lockfile path |
@@ -401,20 +174,13 @@ covers the pinned lines and not the packages underneath them. Run `uv lock`,
 `poetry lock`, `pipenv lock` or `pip-compile` and rerun `scg init`; the CLI
 says so when it finds no lock file.
 
-## SCG Platform
+## The platform
 
-The CLI queries the SCG Platform (`scg.data-insights.ai`) for all dependency resolution and security profile lookups. No local resolution, no registry credentials, no fallback. If the platform is unreachable, the check fails — this is by design.
-
-```bash
-# Works out of the box (15 requests an hour without a key)
-scg check
-
-# Higher rate limits with an API key
-export SCG_API_KEY=scg_live_xxx
-scg check  # per seat and hour: 100 on Free, 5,000 on Pro, 50,000 on Enterprise
-```
-
----
+The CLI asks the platform at `scg.data-insights.ai` about every dependency and has
+no fallback: without an answer the check is incomplete (exit 2). An hour allows 15
+dependencies without a key, and per seat 100 on Free, 5,000 on Pro and 50,000 on
+Enterprise. Each package has a public page, for example
+[express](https://scg.data-insights.ai/package/npm/express).
 
 ## Documentation
 
@@ -445,7 +211,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Priority areas: ecosystem parsers, CI pl
 ## Security
 
 - **Vulnerabilities:** security@data-insights.ai
-- **Signing:** ed25519 + OIDC keyless (planned)
 - **Dependencies:** minimal tree, audited with `govulncheck`
 
 See [docs/security-model.md](docs/security-model.md).
