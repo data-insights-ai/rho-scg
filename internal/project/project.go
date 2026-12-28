@@ -7,56 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/data-insights-ai/rho-scg/internal/fault"
 	"github.com/data-insights-ai/rho-scg/parser"
 )
-
-// projectParsers read the files in the root of a project.
-var projectParsers = []parser.Parser{
-	parser.NewNPMPackageParser(),
-	parser.NewPNPMLockParser(),
-	parser.NewPythonLockParser(),
-	parser.NewPyPIRequirementsParser(),
-	parser.NewDockerfileParser(),
-}
-
-func parserFor(name string) parser.Parser {
-	for _, p := range projectParsers {
-		if p.Supports(name) {
-			return p
-		}
-	}
-	return nil
-}
-
-// unreadFiles declare dependencies scg has no parser for. They are named as not
-// covered: a project with only a yarn.lock must not look as if its packages were
-// checked.
-var unreadFiles = []string{
-	"yarn.lock", "bun.lock", "bun.lockb", "pdm.lock", "pylock.toml", "go.sum", "Cargo.lock",
-	"Gemfile.lock", "composer.lock", "gradle.lockfile", "packages.lock.json",
-}
-
-var composePattern = regexp.MustCompile(`(?i)^(?:docker-|podman-)?compose(?:[._-].*)?\.ya?ml$`)
-
-// declaresUnread reports whether a file declares dependencies scg does not read.
-func declaresUnread(path string) bool {
-	name := filepath.Base(path)
-	return slices.Contains(unreadFiles, name) || composePattern.MatchString(name) ||
-		filepath.Base(filepath.Dir(path)) == "requirements" && filepath.Ext(name) == ".txt"
-}
-
-// ownDirectories hold the version control's, installed or generated files, not
-// the project's.
-var ownDirectories = []string{
-	".git", ".hg", ".svn", "node_modules", "vendor", "venv", ".venv", ".tox", ".nox", ".direnv",
-	"__pycache__", ".cache", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".pnpm-store", ".terraform",
-}
 
 // isWorktree reports whether a directory is a linked worktree: its ".git" names
 // a directory of git's whose "gitdir" file names that ".git" again. A submodule,
@@ -93,15 +49,12 @@ func isWorktree(dir string) bool {
 	return err == nil && os.SameFile(here, there)
 }
 
-// sourceExtensions end the names of files about Dockerfiles, not of templates.
-var sourceExtensions = []string{".dockerignore", ".go", ".js", ".ts", ".py", ".rb", ".rs", ".java", ".md", ".txt", ".html", ".yml", ".yaml", ".json", ".sh"}
-
 const reasonSubdirectory = "in a subdirectory; check it with -root and a baseline of its own"
 
 // namedAfterDockerfile reports whether only the content tells if a file is a
 // Dockerfile: "Dockerfile.prod" is one, "dockerfile.go" seldom.
 func namedAfterDockerfile(name string) bool {
-	_, ok := parserFor(name).(*parser.DockerfileParser)
+	_, ok := parser.ForFile(name).(*parser.DockerfileParser)
 	return ok && !strings.EqualFold(name, "Dockerfile") && !strings.EqualFold(name, "Containerfile")
 }
 
@@ -280,7 +233,17 @@ func ReadWorkflows(dir string) ([]*parser.WorkflowFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseWorkflows(parser.NewWorkflowParser(), paths)
+	workflows, err := parseWorkflows(parser.NewWorkflowParser(), paths)
+	if err != nil {
+		return nil, err
+	}
+	// GitHub's lock file also names the actions that actions use.
+	lock := filepath.Join(dir, "actions.lock")
+	if !isRegularFile(lock) {
+		return workflows, nil
+	}
+	locked, err := parseWorkflows(parser.NewActionsLockParser(), []string{lock})
+	return append(workflows, locked...), err
 }
 
 // parseWorkflows parses all workflow files.
@@ -327,12 +290,12 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 		path = filepath.Join(root, rel)
 		name := e.Name()
 		if e.IsDir() {
-			if rel != "." && (slices.Contains(ownDirectories, name) || isWorktree(path)) {
+			if rel != "." && (parser.NotOwn(name) || isWorktree(path)) {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		parsed, unread := parserFor(name) != nil, declaresUnread(rel)
+		parsed, unread := parser.ForFile(name) != nil, parser.DeclaresUnread(filepath.ToSlash(rel))
 		if !parsed && !unread {
 			return nil
 		}
@@ -349,7 +312,7 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 				return err
 			}
 			isDockerfile := parser.IsDockerfile(content)
-			if !isDockerfile && slices.Contains(sourceExtensions, strings.ToLower(filepath.Ext(name))) {
+			if !isDockerfile && parser.AboutDockerfiles(name) {
 				return nil
 			}
 			if !isDockerfile {
@@ -383,7 +346,7 @@ func parseProjectFiles(paths []string) ([]*parser.WorkflowFile, error) {
 		if err != nil {
 			return nil, err
 		}
-		wf, err := parserFor(filepath.Base(path)).Parse(path, content)
+		wf, err := parser.ForFile(filepath.Base(path)).Parse(path, content)
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", path, err)
 		}

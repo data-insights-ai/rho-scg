@@ -3,6 +3,7 @@ package project
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/data-insights-ai/rho-scg/internal/testutil"
@@ -183,5 +184,21 @@ func TestDeclaredDependencies(t *testing.T) {
 	}
 	if len(empty) != 0 {
 		t.Fatalf("an empty project declared %d files", len(empty))
+	}
+}
+
+func TestRead_CoversWhatGitHubLocks(t *testing.T) {
+	root := t.TempDir()
+	workflows := filepath.Join(root, ".github", "workflows")
+	if err := os.MkdirAll(workflows, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	lock := "version: v0.0.3\ndependencies:\n  'acme/nested@v1':\n    ref: v1\n    commit: sha1-" + strings.Repeat("b", 40) + "\n"
+	if err := os.WriteFile(filepath.Join(workflows, "actions.lock"), []byte(lock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files, err := Read(root, workflows)
+	if err != nil || len(files) != 1 || len(files[0].Tools) != 1 || files[0].Tools[0].Reference != "acme/nested@v1" {
+		t.Fatalf("%+v, %v", files, err)
 	}
 }

@@ -39,6 +39,9 @@ type ToolRef struct {
 	// Address is where a lock file takes an npm package from, if that is not
 	// the place the registry keeps this version.
 	Address string
+
+	// Commit is what GitHub's workflow lock file fixes an action to.
+	Commit string
 }
 
 // SecretRef represents a secret reference found in a CI/CD config file.
