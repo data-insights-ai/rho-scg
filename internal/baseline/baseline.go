@@ -153,7 +153,7 @@ func resolveTools(
 			uncovered[u] = "npm does not have this version, so there is no published file to compare with"
 		case errors.Is(got.Err, private.ErrNoDigest):
 			uncovered[u] = private.NoDigest
-		case u.Ecosystem != string(api.EcoGitHubAction) && errors.Is(got.Err, platform.ErrNoPackage):
+		case u.Ecosystem != string(api.EcoGitHubAction) && errors.Is(got.Err, platform.ErrNotFound):
 			errs = append(errs, fmt.Errorf("resolve %s: %w; %s", u.Reference, got.Err, private.Undeclared))
 		case got.Err != nil:
 			errs = append(errs, fmt.Errorf("resolve %s: %w", u.Reference, got.Err))
