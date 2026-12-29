@@ -121,7 +121,7 @@ type Signature struct {
 // PublicKey verifies records, in base64. It is not the key of the lockfiles:
 // that one signs whatever anybody sends to /v1/sign, so it proves nothing about
 // a record. Set at build time only, like manifest.PlatformPublicKey.
-var PublicKey = ""
+var PublicKey = "fkMYWKPTCIsNWVuPyoFnB+P7ealeGwTTe5qa8AxJ9VQ="
 
 // signedBytes is the pre-authentication encoding of DSSE.
 func signedBytes(payloadType string, payload []byte) []byte {

@@ -13,6 +13,9 @@ import (
 // Whoever opens a pull request writes the policy, the lock file and the
 // requirements. None of them may keep a check busy.
 func TestCheck_LargePullRequests(t *testing.T) {
+	if raceDetector {
+		t.Skip("ten times slower with the race detector, so the time says nothing")
+	}
 	a := newAcme(t)
 	a.write(policy.FileName, "version: 1")
 	a.lock(leftPad)
