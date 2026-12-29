@@ -37,13 +37,16 @@ var unreadFiles = []string{
 	"Gemfile.lock", "composer.lock", "gradle.lockfile", "packages.lock.json",
 }
 
+// otherGoSum is what go build -modfile may use, or something else by such a name.
+var otherGoSum = regexp.MustCompile(`^go\..+\.sum$`)
+
 var composePattern = regexp.MustCompile(`(?i)^(?:docker-|podman-)?compose(?:[._-].*)?\.ya?ml$`)
 
 // DeclaresUnread reports whether the file at a path, with slashes and relative to
 // the project, declares dependencies that no parser here reads.
 func DeclaresUnread(file string) bool {
 	name := path.Base(file)
-	return slices.Contains(unreadFiles, name) || composePattern.MatchString(name) ||
+	return slices.Contains(unreadFiles, name) || otherGoSum.MatchString(name) && ForFile(name) == nil || composePattern.MatchString(name) ||
 		path.Base(path.Dir(file)) == "requirements" && path.Ext(name) == ".txt"
 }
 

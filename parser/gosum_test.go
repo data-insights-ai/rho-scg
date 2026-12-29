@@ -45,8 +45,8 @@ func TestGoSum(t *testing.T) {
 			t.Errorf("%s: got\n%s\n%v", name, strings.Join(got, "\n"), wf.Unsupported)
 		}
 	}
-	if DeclaresUnread("go.sum") {
-		t.Error("go.sum is read")
+	if DeclaresUnread("go.sum") || DeclaresUnread("go.tool.sum") || !DeclaresUnread("go.ci.sum") {
+		t.Error("what is read is not unread, and the other way round")
 	}
 }
 
