@@ -45,6 +45,9 @@ const NotRead = "declared private in " + policy.FileName + "; scg reads private 
 // NoDigest is why a package is not covered whose registry has it without a sha512.
 const NoDigest = "its private registry states no sha512, so there is nothing to compare with"
 
+// Undeclared is what to do about a package of one's own that no public registry has.
+const Undeclared = "if it is your own, declare it as private in " + policy.FileName
+
 // Mark begins the reason in the private record for what is private and not covered:
 // public packages stand there as well.
 const Mark = "private: "

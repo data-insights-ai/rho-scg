@@ -20,7 +20,6 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/selection"
 	"github.com/data-insights-ai/rho-scg/manifest"
 	"github.com/data-insights-ai/rho-scg/parser"
-	"github.com/data-insights-ai/rho-scg/policy"
 	"github.com/data-insights-ai/rho-scg/resolver"
 )
 
@@ -155,7 +154,7 @@ func resolveTools(
 		case errors.Is(got.Err, private.ErrNoDigest):
 			uncovered[u] = private.NoDigest
 		case u.Ecosystem != string(api.EcoGitHubAction) && errors.Is(got.Err, platform.ErrNoPackage):
-			errs = append(errs, fmt.Errorf("resolve %s: %w; if it is your own, declare it as private in %s", u.Reference, got.Err, policy.FileName))
+			errs = append(errs, fmt.Errorf("resolve %s: %w; %s", u.Reference, got.Err, private.Undeclared))
 		case got.Err != nil:
 			errs = append(errs, fmt.Errorf("resolve %s: %w", u.Reference, got.Err))
 		case got.Stale:
