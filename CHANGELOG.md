@@ -77,6 +77,8 @@ Older versions of `scg` refuse a `.scg.yaml` with `private`.
 - `scg check` and `scg audit` reported drift as a timeout, exit code 2 instead of 1,
   if the time limit ran out for another dependency.
 - An answer of the platform without a digest counted as drift; it is not verified.
+- What a plan does not include ends every command with exit code 2; some ended with 1,
+  as for a finding.
 
 ### Security
 

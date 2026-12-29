@@ -53,21 +53,38 @@ The `scg.lock` file should be committed to your repository. It's the source of t
 
 ### 3. Add to CI
 
-Add `scg check` as the first step in your CI pipeline:
+Check when a dependency file changes, and once a day. A pull request that changes no
+dependency brings in nothing new, and the daily run finds what moved upstream. Checking
+in every run finds no more and uses up your allowance, which counts every dependency
+each time it is checked.
 
 ```yaml
-# .github/workflows/ci.yml
+# .github/workflows/scg.yml
+on:
+  pull_request:
+    paths: [scg.lock, package-lock.json, go.sum, requirements*.txt, '**/Dockerfile', '.github/workflows/**']
+  schedule:
+    - cron: '17 5 * * *'
+
 jobs:
-  build:
+  scg:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      SCG_API_KEY: ${{ secrets.SCG_API_KEY }}
     steps:
       - uses: actions/checkout@v4
-
       - name: Verify supply chain
         run: |
           curl -sSL https://scg.data-insights.ai/install.sh | sh
           scg check
 ```
+
+List under `paths` the files your project has. The key is a CI key: an owner of your
+organization creates it on the [account page](https://scg.data-insights.ai/account),
+on a paid plan. It needs no seat and keeps working when people leave. Pull requests from
+forks get no secrets.
 
 If any dependency has drifted since you locked it, `scg check` exits with code 1 and your build halts. Exit code 2 means SCG could not complete the check (platform unreachable or its data too old to trust): retry, it says nothing about your dependencies.
 
@@ -120,7 +137,11 @@ The tool hasn't been indexed by the platform yet. The crawler indexes tools with
 Run `scg init` to regenerate and sign the lockfile.
 
 ### Rate limiting
-Anonymous access: 15 dependencies an hour per IP; a check counts every tool it verifies. Run `scg login` or set `SCG_API_KEY` to use your organization's limit (100/hour on Free, 5,000 on Pro, 50,000 on Enterprise, per seat).
+Without a key: 15 dependencies an hour per address. Run `scg login` on your computer, or
+set `SCG_API_KEY` in CI. Then the monthly allowance of
+[your plan](https://scg.data-insights.ai/#pricing) counts, one for each person and one for
+all CI keys together. When it is used up twice over, `scg check` says so and exits with 2:
+nothing was checked, and nothing is said about your dependencies.
 
 ## Watching a repository
 
@@ -135,5 +156,5 @@ scg intel --watched         # drift events for those tools only
 
 Drift on a watched tool reaches the webhook configured on the account page
 (Pro) and the organization's private feed (Enterprise, `scg intel --private`).
-Free watches one repository; a second `scg watch` exits 2 and names the plan
-that allows more.
+Your plan says how many repositories it watches; one more exits 2 and names the plan
+that allows it.
