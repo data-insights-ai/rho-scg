@@ -16,6 +16,7 @@ private:
   - {package: "pypi:Acme_*"}
   - {package: "docker:registry.acme.example:5000/*"}
   - {package: "docker:docker.io/acme/app"}
+  - {package: "go_module:github.com/Acme/*"}
 `
 
 func TestPrivateRegistry(t *testing.T) {
@@ -34,6 +35,8 @@ func TestPrivateRegistry(t *testing.T) {
 		"npm foo@npm:@acme/ui@1.0.0": none, "npm @acme%2fui@1.0.0": none, "npm git+ssh://git@host/acme-x": none, "npm npm:@acme/ui@1": acme,
 		"pypi git+https://host/acme-x": none, "pypi -e x#egg=acme-x": none, "github_action docker://registry.acme.example:5000/x": public,
 		"docker acme/app": none, "docker acme/app:1": none, "docker index.docker.io/acme/app": none, "docker acme/application": public, "docker node:20": public,
+		"go_module github.com/acme/tool@v1.0.0": none, "go_module github.com/ACME/tool/v2@v2.0.0+incompatible": none, "go_module github.com/acmee/tool@v1.0.0": public, "go_module golang.org/toolchain@v0.0.1-go1.22.0.linux-amd64": public,
+		"go_module x.example/a?b=github.com/acme/x@v1.0.0": none,
 	} {
 		eco, name, _ := strings.Cut(declaration, " ")
 		registry, private := p.PrivateRegistry(eco, name)
@@ -57,6 +60,8 @@ func TestRead_RefusesUnclearPrivatePackages(t *testing.T) {
 		`{package: "docker:registry.acme.example*"}`:                           "not like",
 		`{package: "docker:registry.acme.example/*", registry: "https://a.b"}`: "npm only",
 		`{package: "pypi:acme", registry: "https://a.example"}`:                "npm only",
+		`{package: "go_module:a.example/*", registry: "https://a.example"}`:    "npm only",
+		`{package: "go_module:github.com/acme*"}`:                              "not like",
 		`{package: "npm:@acme/*"}`:                                             "missing",
 		`{package: "npm:@acme/*", registry: "http://a.example"}`:               "https://",
 		`{package: "npm:@acme/*", registry: "http://localhost:1"}`:             "https://",
@@ -91,7 +96,7 @@ func TestRead_OrganizationsDeclareNoRegistry(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(ofRepository), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := Find(dir); err != nil || len(p.Private) != 6 {
+	if p, err := Find(dir); err != nil || len(p.Private) != 7 {
 		t.Errorf("the file of a repository: %d entries, %v", len(p.Private), err)
 	}
 }

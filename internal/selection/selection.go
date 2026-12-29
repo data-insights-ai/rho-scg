@@ -108,7 +108,7 @@ func Compare(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []Change {
 	for _, wf := range declared {
 		for _, tool := range wf.Tools {
 			key := key{tool.Ecosystem, tool.Reference}
-			if entry, ok := recorded[key]; ok && !altered[key] && OtherArtifact(tool.Integrity, entry.Hash) {
+			if entry, ok := recorded[key]; ok && !altered[key] && parser.OtherDigest(tool.Integrity, entry.Hash) != "" {
 				altered[key] = true
 				reason := "the lock file demands a file with another digest than the published one"
 				if registry, private := strings.CutPrefix(entry.Source, PrivateSource); private {
@@ -145,15 +145,6 @@ func Compare(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []Change {
 		return changes[i].Reference < changes[j].Reference
 	})
 	return changes
-}
-
-// OtherArtifact reports whether an npm integrity accepts a file other than the
-// one with the published digest.
-func OtherArtifact(integrity, published string) bool {
-	known := parser.SHA512Digests(published)
-	return len(known) > 0 && slices.ContainsFunc(parser.SHA512Digests(integrity), func(digest string) bool {
-		return !slices.Contains(known, digest)
-	})
 }
 
 // MoveUnprovable moves npm packages without a published file to compare with to

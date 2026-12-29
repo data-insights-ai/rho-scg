@@ -266,5 +266,6 @@ func buildResolvers() map[api.Ecosystem]resolver.Resolver {
 		api.EcoDocker:       platform.NewResolver(client, api.EcoDocker),
 		api.EcoPyPI:         platform.NewResolver(client, api.EcoPyPI),
 		api.EcoNPM:          platform.NewResolver(client, api.EcoNPM),
+		api.EcoGo:           platform.NewResolver(client, api.EcoGo),
 	}
 }

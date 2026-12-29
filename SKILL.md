@@ -15,7 +15,7 @@ SCG provides two independent defense layers for CI/CD pipelines:
 ### Layer 1: Dependency Integrity
 - Resolves mutable references (tags, branches, version strings) to immutable content digests
 - Detects drift: when a tag points to a different commit than when it was locked
-- Supports: GitHub Actions, Docker, PyPI, npm
+- Supports: GitHub Actions, Docker, PyPI, npm, Go modules
 
 ### Layer 2: Secret Scoping
 - Evaluates which secrets each CI step should have access to
@@ -154,7 +154,7 @@ treating it as a detection turns an SCG outage into a false alarm.
 | Docker | `Dockerfile`, `Containerfile`, `Dockerfile.*`, `*.dockerfile` | Implemented |
 | npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` | Implemented |
 | PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements*.txt` (only the pinned lines) | Implemented |
-| Go | `go.mod`, `go.sum` | Planned |
+| Go | `go.sum`, `go.work.sum` (without modules only looked at to choose versions) | Implemented |
 | Helm | `Chart.yaml` | Planned |
 
 ## Data Model
@@ -166,5 +166,5 @@ SCG models dependencies as a temporal knowledge graph:
 
 ## Limitations
 
-- Go and Helm ecosystems not yet implemented
+- Helm not yet implemented
 - Lockfiles are signed by the platform and verified against the platform key compiled into the CLI; a signature by any other key is rejected

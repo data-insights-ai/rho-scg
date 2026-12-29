@@ -14,6 +14,7 @@ var projectParsers = []Parser{
 	NewPNPMLockParser(),
 	NewPythonLockParser(),
 	NewPyPIRequirementsParser(),
+	NewGoSumParser(),
 	NewDockerfileParser(),
 }
 
@@ -32,7 +33,7 @@ func ForFile(name string) Parser {
 // covered: a project with only a yarn.lock must not look as if its packages were
 // checked.
 var unreadFiles = []string{
-	"yarn.lock", "bun.lock", "bun.lockb", "pdm.lock", "pylock.toml", "go.sum", "Cargo.lock",
+	"yarn.lock", "bun.lock", "bun.lockb", "pdm.lock", "pylock.toml", "Cargo.lock",
 	"Gemfile.lock", "composer.lock", "gradle.lockfile", "packages.lock.json",
 }
 
