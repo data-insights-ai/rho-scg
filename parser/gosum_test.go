@@ -22,7 +22,7 @@ func TestGoSum(t *testing.T) {
 		"golang.org/toolchain v0.0.1-go1.22.0.linux-amd64 " + goHashA,
 		"gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c " + goHashA,
 	}, "\n")
-	for _, name := range []string{"go.sum", "go.work.sum"} {
+	for _, name := range []string{"go.sum", "go.work.sum", "go.tool.sum"} {
 		wf, err := ForFile(name).Parse(name, []byte(content))
 		if err != nil {
 			t.Fatal(err)

@@ -9,7 +9,8 @@ import (
 	"strings"
 )
 
-// GoSumParser reads go.sum and go.work.sum, in which Go keeps the hashes of the
+// GoSumParser reads go.sum, go.work.sum and what stands beside another module file
+// (go.tool.sum beside go.tool.mod), in which Go keeps the hashes of the
 // modules a build takes code from. go.mod is not needed beside it: a module it
 // replaces by another stands here under that other name, and one replaced by a
 // directory does not stand here.
@@ -21,7 +22,7 @@ func NewGoSumParser() *GoSumParser { return &GoSumParser{} }
 // Supports reports whether this parser handles the given file path.
 func (p *GoSumParser) Supports(path string) bool {
 	base := filepath.Base(path)
-	return base == "go.sum" || base == "go.work.sum"
+	return strings.HasPrefix(base, "go.") && strings.HasSuffix(base, ".sum")
 }
 
 var (
@@ -31,7 +32,8 @@ var (
 )
 
 // Parse extracts the modules whose code Go verifies. Those of which only go.mod was
-// read, to choose the versions, are no dependencies.
+// read, to choose the versions, are no dependencies: go build refuses to take code
+// from a module without a hash of it.
 func (p *GoSumParser) Parse(path string, content []byte) (*WorkflowFile, error) {
 	wf := &WorkflowFile{Path: path, Type: "go"}
 	seen := map[string]bool{}

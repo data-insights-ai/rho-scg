@@ -179,7 +179,7 @@ about SCG's availability.
 | Docker | `Dockerfile`, `Containerfile`, `Dockerfile.*`, `*.dockerfile` | Implemented |
 | npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` | Implemented |
 | PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements*.txt` (only the pinned lines) | Implemented |
-| Go | `go.sum`, `go.work.sum`: the modules a build takes code from, not those only looked at to choose versions | Implemented |
+| Go | `go.sum`, `go.work.sum`: the modules a build takes code from, not those only looked at to choose versions. Copies in `vendor` are listed as not covered | Implemented |
 | Helm | `Chart.yaml` | Planned |
 
 These files are read in the root of the project (`-root`). Lock files and

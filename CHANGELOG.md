@@ -11,12 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Go modules: `go.sum` and `go.work.sum` are read, recorded and compared with Go's public
   checksum database. A line with another hash than the one there is a finding. Modules
-  of which only `go.mod` was read are left out: a build takes no code from them. In a
+  of which only `go.mod` was read are left out: `go build` refuses to take code from them.
+  Copies in a `vendor` directory, which Go does not verify, are listed as not covered. In a
   project that has a baseline, `scg check` reports the modules as new (exit code 1) until
   you run `scg update`.
 - `go_module:github.com/acme` under `private` in `.scg.yaml` declares modules of your
   own, with all below that path as in `GOPRIVATE`. The platform is not asked about them, and they are listed as not covered.
-- `parser.NewGoSumParser` and `parser.OtherDigest`.
+- `parser.NewGoSumParser`, `parser.OtherDigest` and `parser.GoVendors`.
 
 ### Changed
 

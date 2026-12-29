@@ -58,6 +58,18 @@ var notOwn = []string{
 // project's: the version control's, installed or generated ones.
 func NotOwn(directory string) bool { return slices.Contains(notOwn, directory) }
 
+// ReasonGoVendor is why the modules in a vendor directory are not covered.
+const ReasonGoVendor = "Go builds the copies in this directory and does not compare them with go.sum; go mod vendor makes them anew"
+
+// GoVendors reports whether the file at a path, as DeclaresUnread takes it, is the
+// list Go keeps in a vendor directory of the project.
+func GoVendors(file string) bool {
+	directory, name := path.Split(file)
+	directories := strings.Split(strings.TrimSuffix(directory, "/"), "/")
+	last := len(directories) - 1
+	return name == "modules.txt" && directories[last] == "vendor" && !slices.ContainsFunc(directories[:last], NotOwn)
+}
+
 // sourceExtensions end the names of files about Dockerfiles, not of templates.
 var sourceExtensions = []string{".dockerignore", ".go", ".js", ".ts", ".py", ".rb", ".rs", ".java", ".md", ".txt", ".html", ".yml", ".yaml", ".json", ".sh"}
 

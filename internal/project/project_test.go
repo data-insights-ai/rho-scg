@@ -3,6 +3,7 @@ package project
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -200,5 +201,35 @@ func TestRead_CoversWhatGitHubLocks(t *testing.T) {
 	files, err := Read(root, workflows)
 	if err != nil || len(files) != 1 || len(files[0].Tools) != 1 || files[0].Tools[0].Reference != "acme/nested@v1" {
 		t.Fatalf("%+v, %v", files, err)
+	}
+}
+
+// Go builds what lies in vendor and compares it with nothing, so go.sum does not
+// speak for it.
+func TestDiscoverProjectFiles_GoVendor(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []string{"go.sum", "vendor/modules.txt", "vendor/a.example/b/vendor/modules.txt", "sub/copies/modules.txt", "node_modules/x/vendor/modules.txt"} {
+		path := filepath.Join(root, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"vendor/modules.txt"}
+	if err := os.Symlink("copies", filepath.Join(root, "sub", "vendor")); err == nil {
+		want = []string{"sub/vendor/modules.txt", "vendor/modules.txt"}
+	}
+	paths, notRead, err := discoverProjectFiles(root)
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("%v, %v", paths, err)
+	}
+	var got []string
+	for _, wf := range notRead {
+		got = append(got, wf.Unsupported[0].Raw)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("not covered: %q, want %q", got, want)
 	}
 }
