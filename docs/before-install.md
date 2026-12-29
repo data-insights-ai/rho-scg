@@ -109,7 +109,7 @@ rules:                     # allow, ask or block; what is not named stays at ask
 exceptions:
   - package: npm:left-pad@1.3.0   # or npm:left-pad for every version
     rule: install_script
-    reason: read by Dana, builds a native module
+    reason: read by the security team, builds a native module
     until: 2027-03-31             # the last day; leave it out for no end
 ```
 

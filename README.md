@@ -31,7 +31,7 @@ curl -sSfL https://scg.data-insights.ai/install.sh | sh    # Linux and macOS
 
 scg init                                                   # writes scg.lock
 git add scg.lock && git commit -m "Record dependencies"
-scg check                                                  # in CI, or whenever you like
+scg check                                                  # when dependencies change, and once a day
 ```
 
 From source: `make build`.
@@ -191,9 +191,9 @@ says so when it finds no lock file.
 ## The platform
 
 The CLI asks the platform at `scg.data-insights.ai` about every dependency and has
-no fallback: without an answer the check is incomplete (exit 2). An hour allows 15
-dependencies without a key, and per seat 100 on Free, 5,000 on Pro and 50,000 on
-Enterprise. Each package has a public page, for example
+no fallback: without an answer the check is incomplete (exit 2). Without a key
+it answers for 15 dependencies an hour, with one for the
+[allowance of your plan](https://scg.data-insights.ai/#pricing). Each package has a public page, for example
 [express](https://scg.data-insights.ai/package/npm/express).
 
 ## Documentation
