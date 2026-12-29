@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Go modules: `go.sum` and `go.work.sum` are read, recorded and compared with Go's public
+- Go modules: `go.sum`, `go.work.sum` and `go.tool.sum` are read, recorded and compared with Go's public
   checksum database. A line with another hash than the one there is a finding. Modules
-  of which only `go.mod` was read are left out: `go build` refuses to take code from them.
+  of which only `go.mod` was read are left out: `go build` refuses to take code from them
+  unless it runs with `-mod=mod`.
   Copies in a `vendor` directory, which Go does not verify, are listed as not covered. In a
   project that has a baseline, `scg check` reports the modules as new (exit code 1) until
   you run `scg update`.
