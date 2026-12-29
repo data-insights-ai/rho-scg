@@ -17,6 +17,8 @@ private:
   - {package: "docker:registry.acme.example:5000/*"}
   - {package: "docker:docker.io/acme/app"}
   - {package: "go_module:github.com/Acme/*"}
+  - {package: "go_module:git.acme.example"}
+  - {package: "go_module:github.com/other/tool"}
 `
 
 func TestPrivateRegistry(t *testing.T) {
@@ -36,6 +38,8 @@ func TestPrivateRegistry(t *testing.T) {
 		"pypi git+https://host/acme-x": none, "pypi -e x#egg=acme-x": none, "github_action docker://registry.acme.example:5000/x": public,
 		"docker acme/app": none, "docker acme/app:1": none, "docker index.docker.io/acme/app": none, "docker acme/application": public, "docker node:20": public,
 		"go_module github.com/acme/tool@v1.0.0": none, "go_module github.com/ACME/tool/v2@v2.0.0+incompatible": none, "go_module github.com/acmee/tool@v1.0.0": public, "go_module golang.org/toolchain@v0.0.1-go1.22.0.linux-amd64": public,
+		"go_module git.acme.example/a/b@v1.0.0": none, "go_module git.acme.example.evil.example/a@v1.0.0": public,
+		"go_module github.com/other/tool@v1.0.0": none, "go_module github.com/other/tool/v2@v2.0.0": none, "go_module github.com/other/tools@v1.0.0": public,
 		"go_module x.example/a?b=github.com/acme/x@v1.0.0": none,
 	} {
 		eco, name, _ := strings.Cut(declaration, " ")
@@ -96,7 +100,7 @@ func TestRead_OrganizationsDeclareNoRegistry(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(ofRepository), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := Find(dir); err != nil || len(p.Private) != 7 {
+	if p, err := Find(dir); err != nil || len(p.Private) != 9 {
 		t.Errorf("the file of a repository: %d entries, %v", len(p.Private), err)
 	}
 }

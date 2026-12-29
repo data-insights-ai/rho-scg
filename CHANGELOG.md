@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of which only `go.mod` was read are left out: a build takes no code from them. In a
   project that has a baseline, `scg check` reports the modules as new (exit code 1) until
   you run `scg update`.
-- `go_module:github.com/acme/*` under `private` in `.scg.yaml` declares modules of your
-  own. The platform is not asked about them, and they are listed as not covered.
+- `go_module:github.com/acme` under `private` in `.scg.yaml` declares modules of your
+  own, with all below that path as in `GOPRIVATE`. The platform is not asked about them, and they are listed as not covered.
 - `parser.NewGoSumParser` and `parser.OtherDigest`.
 
 ### Changed

@@ -14,7 +14,7 @@ private:
     registry: https://npm.acme.example/repository/npm/
   - package: pypi:acme-*
   - package: docker:registry.acme.example/*
-  - package: go_module:github.com/acme/*  # what GOPRIVATE has as github.com/acme
+  - package: go_module:github.com/acme    # and all below it, as in GOPRIVATE
 ```
 
 The first entry that matches a name counts. If `.scg.yaml` cannot be read, SCG names no
