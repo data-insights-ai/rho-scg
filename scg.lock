@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generated_at": "2026-12-23T18:17:25.270621Z",
+  "generated_at": "2026-12-29T12:45:36.804214Z",
   "pipelines": [
     {
       "path": ".github/workflows/ci.yml",
@@ -270,13 +270,71 @@
     },
     {
       "path": "go.sum",
-      "type": "unsupported",
+      "type": "go",
       "repo": "github.com/data-insights-ai/rho-scg",
-      "steps": null,
-      "not_covered": [
+      "steps": [
         {
-          "declaration": "go.sum",
-          "reason": "a format scg does not read"
+          "name": "dependencies",
+          "job": "go-mod-download",
+          "order": 0,
+          "tools": [
+            {
+              "ecosystem": "go_module",
+              "reference": "github.com/BurntSushi/toml@v1.6.0",
+              "hash": "h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=",
+              "algorithm": "sha256",
+              "source": "platform:sum.golang.org"
+            },
+            {
+              "ecosystem": "go_module",
+              "reference": "github.com/kr/pretty@v0.3.1",
+              "hash": "h1:flRD4NNwYAUpkphVc1HcthR4KEIFJ65n8Mw5qdRn3LE=",
+              "algorithm": "sha256",
+              "source": "platform:sum.golang.org"
+            },
+            {
+              "ecosystem": "go_module",
+              "reference": "github.com/kr/text@v0.2.0",
+              "hash": "h1:5Nx0Ya0ZqY2ygV366QzturHI13Jq95ApcVaJBhpS+AY=",
+              "algorithm": "sha256",
+              "source": "platform:sum.golang.org"
+            },
+            {
+              "ecosystem": "go_module",
+              "reference": "github.com/rogpeppe/go-internal@v1.14.1",
+              "hash": "h1:UQB4HGPB6osV0SQTLymcB4TgvyWu6ZyliaW0tI/otEQ=",
+              "algorithm": "sha256",
+              "source": "platform:sum.golang.org"
+            },
+            {
+              "ecosystem": "go_module",
+              "reference": "golang.org/x/sys@v0.51.0",
+              "hash": "h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=",
+              "algorithm": "sha256",
+              "source": "platform:sum.golang.org"
+            },
+            {
+              "ecosystem": "go_module",
+              "reference": "golang.org/x/term@v0.49.0",
+              "hash": "h1:oW3KVlANijdXEC55bgoaNdUeP5RwPj3Wlfc+I41q3+U=",
+              "algorithm": "sha256",
+              "source": "platform:sum.golang.org"
+            },
+            {
+              "ecosystem": "go_module",
+              "reference": "gopkg.in/check.v1@v1.0.0-20201130134442-10cb98267c6c",
+              "hash": "h1:Hei/4ADfdWqJk1ZMxUNpqntNwaWcugrBjAiHlqqRiVk=",
+              "algorithm": "sha256",
+              "source": "platform:sum.golang.org"
+            },
+            {
+              "ecosystem": "go_module",
+              "reference": "gopkg.in/yaml.v3@v3.0.1",
+              "hash": "h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=",
+              "algorithm": "sha256",
+              "source": "platform:proxy.golang.org"
+            }
+          ]
         }
       ]
     },
@@ -312,14 +370,14 @@
       "not_covered": [
         {
           "declaration": "tools/go.sum",
-          "reason": "a format scg does not read"
+          "reason": "in a subdirectory; check it with -root and a baseline of its own"
         }
       ]
     }
   ],
   "signature": {
     "algorithm": "ed25519-platform",
-    "value": "FWan35ylDOoHKVPNfVQ+q1ZU4p7XpBZxeZlqh5ygM0rEJl5eWAcgJBqG7GnIcd/ocQwDQ+Ep6iGl7ZHO0R/DBA==",
+    "value": "H7yOZBdD6eeiNRBgQvn3Vp4gHfToms7SuUmFgcugoAowRoL7U/AhcTxdfG6nZKfZvpQNs1mIxL/Pv9s7zTlwAg==",
     "public_key": "Z+U1HXD+1LrnVdYXDR/MhuYaEApwtN5+wYkn6VeosWU="
   }
 }

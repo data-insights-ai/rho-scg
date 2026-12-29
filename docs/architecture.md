@@ -127,3 +127,4 @@ for a record. See [records.md](records.md).
 | Docker | `Dockerfile`, `Containerfile`, `Dockerfile.*`, `*.dockerfile` | Implemented |
 | npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` | Implemented |
 | PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements*.txt` (only the pinned lines) | Implemented |
+| Go | `go.sum`, `go.work.sum` (without modules only looked at to choose versions) | Implemented |

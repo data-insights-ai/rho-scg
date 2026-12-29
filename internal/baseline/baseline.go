@@ -53,7 +53,7 @@ func Create(
 	if len(uniqueTools) == 0 {
 		return nil, fmt.Errorf("no supported dependencies found in %q\n"+
 			"scg reads .github/workflows/*.yml, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, "+
-			"poetry.lock, uv.lock, Pipfile.lock, requirements*.txt, Dockerfile and Containerfile. "+
+			"poetry.lock, uv.lock, Pipfile.lock, requirements*.txt, go.sum, go.work.sum, Dockerfile and Containerfile. "+
 			"Run from your project root, or pass "+
 			"-root; an empty lockfile would claim a protection it does not give", root)
 	}
@@ -83,8 +83,11 @@ func Create(
 
 	for _, wf := range workflows {
 		for _, t := range wf.Tools {
-			if res := resolved[lookup.Ref{Ecosystem: t.Ecosystem, Reference: t.Reference}]; res != nil && selection.OtherArtifact(t.Integrity, res.Hash) {
+			if res := resolved[lookup.Ref{Ecosystem: t.Ecosystem, Reference: t.Reference}]; res != nil && parser.OtherDigest(t.Integrity, res.Hash) != "" {
 				published := "npm published"
+				if t.Ecosystem == string(api.EcoGo) {
+					published = "Go's checksum database has"
+				}
 				if registry, ok := strings.CutPrefix(res.Source, selection.PrivateSource); ok {
 					published = registry + " has: a public package of the same name may have taken its place"
 				}
@@ -150,6 +153,8 @@ func resolveTools(
 			uncovered[u] = "npm does not have this version, so there is no published file to compare with"
 		case errors.Is(got.Err, private.ErrNoDigest):
 			uncovered[u] = private.NoDigest
+		case u.Ecosystem != string(api.EcoGitHubAction) && errors.Is(got.Err, platform.ErrNotFound):
+			errs = append(errs, fmt.Errorf("resolve %s: %w; %s", u.Reference, got.Err, private.Undeclared))
 		case got.Err != nil:
 			errs = append(errs, fmt.Errorf("resolve %s: %w", u.Reference, got.Err))
 		case got.Stale:

@@ -54,7 +54,7 @@ tag that was moved:
 
 ```yaml
 - uses: actions/checkout@v4        # pin this one too
-- uses: data-insights-ai/rho-scg@v0.12.0
+- uses: data-insights-ai/rho-scg@v0.13.0
   with:
     mode: check
 ```
@@ -140,7 +140,7 @@ than the plan allows, or reading the private feed on a plan without it, exits
 What SCG cannot check is named, never skipped in silence: an unpinned
 requirement, an image built from a build argument without a default, a
 dependency from a git URL, a lock file it has no parser for (`yarn.lock`,
-`go.sum`). `scg init` records these in the baseline and `scg check` lists
+`Cargo.lock`). `scg init` records these in the baseline and `scg check` lists
 them; one that is not in the baseline is a change like any other, exit 1.
 
 ## Configuration
@@ -179,7 +179,7 @@ about SCG's availability.
 | Docker | `Dockerfile`, `Containerfile`, `Dockerfile.*`, `*.dockerfile` | Implemented |
 | npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` | Implemented |
 | PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements*.txt` (only the pinned lines) | Implemented |
-| Go | `go.mod`, `go.sum` | Planned |
+| Go | `go.sum`, `go.work.sum`: the modules a build takes code from, not those only looked at to choose versions. Copies in `vendor` are listed as not covered | Implemented |
 | Helm | `Chart.yaml` | Planned |
 
 These files are read in the root of the project (`-root`). Lock files and

@@ -14,6 +14,7 @@ var projectParsers = []Parser{
 	NewPNPMLockParser(),
 	NewPythonLockParser(),
 	NewPyPIRequirementsParser(),
+	NewGoSumParser(),
 	NewDockerfileParser(),
 }
 
@@ -32,9 +33,12 @@ func ForFile(name string) Parser {
 // covered: a project with only a yarn.lock must not look as if its packages were
 // checked.
 var unreadFiles = []string{
-	"yarn.lock", "bun.lock", "bun.lockb", "pdm.lock", "pylock.toml", "go.sum", "Cargo.lock",
+	"yarn.lock", "bun.lock", "bun.lockb", "pdm.lock", "pylock.toml", "Cargo.lock",
 	"Gemfile.lock", "composer.lock", "gradle.lockfile", "packages.lock.json",
 }
+
+// otherGoSum is what go build -modfile may use, or something else by such a name.
+var otherGoSum = regexp.MustCompile(`^go\..+\.sum$`)
 
 var composePattern = regexp.MustCompile(`(?i)^(?:docker-|podman-)?compose(?:[._-].*)?\.ya?ml$`)
 
@@ -42,7 +46,7 @@ var composePattern = regexp.MustCompile(`(?i)^(?:docker-|podman-)?compose(?:[._-
 // the project, declares dependencies that no parser here reads.
 func DeclaresUnread(file string) bool {
 	name := path.Base(file)
-	return slices.Contains(unreadFiles, name) || composePattern.MatchString(name) ||
+	return slices.Contains(unreadFiles, name) || otherGoSum.MatchString(name) && ForFile(name) == nil || composePattern.MatchString(name) ||
 		path.Base(path.Dir(file)) == "requirements" && path.Ext(name) == ".txt"
 }
 
@@ -56,6 +60,18 @@ var notOwn = []string{
 // NotOwn reports whether a directory of this name holds files that are not the
 // project's: the version control's, installed or generated ones.
 func NotOwn(directory string) bool { return slices.Contains(notOwn, directory) }
+
+// ReasonGoVendor is why the modules in a vendor directory are not covered.
+const ReasonGoVendor = "Go builds the copies in this directory and does not compare them with go.sum; go mod vendor makes them anew"
+
+// GoVendors reports whether the file at a path, as DeclaresUnread takes it, is the
+// list Go keeps in a vendor directory of the project.
+func GoVendors(file string) bool {
+	directory, name := path.Split(file)
+	directories := strings.Split(strings.TrimSuffix(directory, "/"), "/")
+	last := len(directories) - 1
+	return name == "modules.txt" && directories[last] == "vendor" && !slices.ContainsFunc(directories[:last], NotOwn)
+}
 
 // sourceExtensions end the names of files about Dockerfiles, not of templates.
 var sourceExtensions = []string{".dockerignore", ".go", ".js", ".ts", ".py", ".rb", ".rs", ".java", ".md", ".txt", ".html", ".yml", ".yaml", ".json", ".sh"}

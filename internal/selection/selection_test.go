@@ -91,3 +91,24 @@ func TestMoveUnprovable_WithoutAnAddress(t *testing.T) {
 		t.Errorf("%+v", file)
 	}
 }
+
+func TestCompare_GoModuleWithAnotherHash(t *testing.T) {
+	const published, other = "h1:AcW1SDZMkb8IpzCdQUaIq2sP4sZ4zw+55h6ynffypl4=", "h1:kuoIxZQy2WRRk1pttg9asf+WVv6tWQuBNVmK8+nqPr0="
+	lf := &manifest.Lockfile{Version: 2, Pipelines: []manifest.PipelineEntry{{Steps: []manifest.StepEntry{{Tools: []manifest.ToolEntry{
+		{Ecosystem: "go_module", Reference: "golang.org/x/net@v0.30.0", Hash: published},
+	}}}}}}
+	for sum, want := range map[string]int{
+		"golang.org/x/net v0.30.0 " + published + "\n": 0,
+		"golang.org/x/net v0.30.0 " + other + "\n":     1,
+		// Go goes by the first line, whoever reviews may see the second.
+		"golang.org/x/net v0.30.0 " + other + "\ngolang.org/x/net v0.30.0 " + published + "\n": 1,
+	} {
+		wf, err := parser.NewGoSumParser().Parse("go.sum", []byte(sum))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Compare([]*parser.WorkflowFile{wf}, lf); len(got) != want || want == 1 && got[0].Kind != "altered" {
+			t.Errorf("%q: %+v", sum, got)
+		}
+	}
+}

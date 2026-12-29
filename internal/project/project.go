@@ -275,6 +275,11 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 	if err != nil {
 		return nil, nil, fmt.Errorf("read project directory: %w", err)
 	}
+	leaveOut := func(rel, reason string) {
+		notRead = append(notRead, &parser.WorkflowFile{Path: filepath.Join(root, rel), Type: "unsupported", Unsupported: []parser.UnsupportedRef{{
+			Raw: filepath.ToSlash(rel), Reason: reason,
+		}}})
+	}
 	entries := 0
 	err = filepath.WalkDir(real, func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
@@ -289,6 +294,10 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 		}
 		path = filepath.Join(root, rel)
 		name := e.Name()
+		// The directory may be a link, which Go follows.
+		if list := filepath.Join(rel, "modules.txt"); parser.GoVendors(filepath.ToSlash(list)) && isRegularFile(filepath.Join(root, list)) {
+			leaveOut(list, parser.ReasonGoVendor)
+		}
 		if e.IsDir() {
 			if rel != "." && (parser.NotOwn(name) || isWorktree(path)) {
 				return fs.SkipDir
@@ -330,9 +339,7 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 		case parsed:
 			reason = reasonSubdirectory
 		}
-		notRead = append(notRead, &parser.WorkflowFile{Path: path, Type: "unsupported", Unsupported: []parser.UnsupportedRef{{
-			Raw: filepath.ToSlash(rel), Reason: reason,
-		}}})
+		leaveOut(rel, reason)
 		return nil
 	})
 	return paths, notRead, err

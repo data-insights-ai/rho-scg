@@ -6,10 +6,13 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/data-insights-ai/rho-scg/api"
 	"github.com/data-insights-ai/rho-scg/internal/lookup"
+	"github.com/data-insights-ai/rho-scg/internal/platform"
+	"github.com/data-insights-ai/rho-scg/internal/private"
 	"github.com/data-insights-ai/rho-scg/internal/project"
 	"github.com/data-insights-ai/rho-scg/internal/testutil"
 	"github.com/data-insights-ai/rho-scg/manifest"
@@ -116,5 +119,23 @@ func TestBuildLockfile(t *testing.T) {
 	}
 	if lf2.Version != lf.Version {
 		t.Error("version mismatch after round-trip")
+	}
+}
+
+type missing struct{ eco api.Ecosystem }
+
+func (m missing) Ecosystem() api.Ecosystem { return m.eco }
+func (m missing) Resolve(context.Context, string) (*resolver.Resolution, error) {
+	return nil, platform.ErrNotFound
+}
+
+// Whose own module is missing in Go's public database learns what to do about it.
+func TestResolveTools_SaysHowToDeclareAPrivatePackage(t *testing.T) {
+	for eco, hint := range map[api.Ecosystem]bool{api.EcoGo: true, api.EcoGitHubAction: false} {
+		_, _, err := resolveTools(t.Context(), slog.New(slog.DiscardHandler), []lookup.Ref{{Ecosystem: string(eco), Reference: "github.com/acme/own@v1.0.0"}}, nil,
+			map[api.Ecosystem]resolver.Resolver{eco: missing{eco}})
+		if err == nil || strings.Contains(err.Error(), private.Undeclared) != hint {
+			t.Errorf("%s: %v", eco, err)
+		}
 	}
 }

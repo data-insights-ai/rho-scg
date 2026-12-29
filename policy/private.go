@@ -14,7 +14,8 @@ import (
 // Private is a package, or a group of them, from a registry of one's own. The
 // platform is never asked about it.
 type Private struct {
-	// Package is ecosystem:name. A name that ends in * stands for all that begin so.
+	// Package is ecosystem:name. A name that ends in * stands for all that begin so,
+	// one of a Go module for all below it.
 	Package string `yaml:"package"`
 	// Registry is where scg reads it. Without one it is not checked.
 	Registry string `yaml:"registry"`
@@ -29,6 +30,7 @@ var (
 	npmPattern    = regexp.MustCompile(`^(@[a-z0-9~._-]+/(\*|[a-z0-9~._-]+\*?)|[a-z0-9~_-][a-z0-9~._-]*\*?)$`)
 	pypiPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\*?$`)
 	dockerPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*(/\*)?$`)
+	goPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(/[a-z0-9._~-]+)*(/\*)?$`)
 	hostPattern   = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])(:[0-9]+)?$`)
 	pathPattern   = regexp.MustCompile(`^(/[A-Za-z0-9~_@-][A-Za-z0-9~._@-]*)*/?$`)
 	// clearReference are references whose name can be told without doubt, in small letters.
@@ -36,6 +38,7 @@ var (
 		string(api.EcoNPM):    regexp.MustCompile(`^(@[a-z0-9~._-]+/)?[a-z0-9~._-]+(@[a-z0-9~._+-]*)?$`),
 		string(api.EcoPyPI):   regexp.MustCompile(`^[a-z0-9._-]+(@[a-z0-9._+!-]*)?$`),
 		string(api.EcoDocker): regexp.MustCompile(`^[a-z0-9._-]+(:[0-9]+)?(/[a-z0-9._-]+)*(:[a-z0-9._-]+)?(@[a-z0-9]+:[a-f0-9]+)?$`),
+		string(api.EcoGo):     regexp.MustCompile(`^[a-z0-9._~/-]+(@[a-z0-9.+-]*)?$`),
 	}
 )
 
@@ -47,12 +50,15 @@ func readPrivate(entries []Private) ([]Private, error) {
 	for i, p := range entries {
 		eco, name, _ := strings.Cut(p.Package, ":")
 		p.ecosystem, p.name = eco, PlainName(eco, name)
-		pattern, known := map[string]*regexp.Regexp{string(api.EcoNPM): npmPattern, string(api.EcoPyPI): pypiPattern, string(api.EcoDocker): dockerPattern}[eco]
+		pattern, known := map[string]*regexp.Regexp{string(api.EcoNPM): npmPattern, string(api.EcoPyPI): pypiPattern, string(api.EcoDocker): dockerPattern, string(api.EcoGo): goPattern}[eco]
 		if !known || !pattern.MatchString(p.name) {
-			return nil, fmt.Errorf("private entry %d: package %q is not like npm:@acme/*, npm:acme-tool, pypi:acme-* or docker:registry.acme.example/*", i+1, p.Package)
+			return nil, fmt.Errorf("private entry %d: package %q is not like npm:@acme/*, npm:acme-tool, pypi:acme-*, docker:registry.acme.example/* or go_module:github.com/acme", i+1, p.Package)
 		}
 		if eco == string(api.EcoDocker) && !strings.Contains(p.name, "/") && strings.ContainsAny(p.name, ".:") {
 			return nil, fmt.Errorf("private entry %d: %q names a registry without an image; %s/* stands for all of them", i+1, p.Package, p.Package)
+		}
+		if eco == string(api.EcoGo) {
+			p.name = strings.TrimSuffix(p.name, "/*")
 		}
 		p.name, p.all = strings.CutSuffix(p.name, "*")
 		var err error
@@ -107,6 +113,8 @@ func PlainName(ecosystem, s string) string {
 			s = s[:i]
 		}
 		s = separator.ReplaceAllString(s, "-")
+	case string(api.EcoGo):
+		s, _, _ = strings.Cut(s, "@")
 	case string(api.EcoDocker):
 		s = strings.TrimPrefix(s, "docker://")
 		for _, hub := range []string{"docker.io/", "index.docker.io/", "registry-1.docker.io/", "library/"} {
@@ -118,6 +126,13 @@ func PlainName(ecosystem, s string) string {
 		}
 	}
 	return s
+}
+
+// matches takes a name in the form of PlainName. As in GOPRIVATE, an entry for Go
+// stands for all below it too: github.com/acme/tool also for its version 2.
+func (p Private) matches(name string) bool {
+	return name == p.name || p.all && strings.HasPrefix(name, p.name) ||
+		p.ecosystem == string(api.EcoGo) && strings.HasPrefix(name, p.name+"/")
 }
 
 // PrivateRegistry says whether a name or a reference is about a package the
@@ -134,7 +149,7 @@ func (p Policy) PrivateRegistry(ecosystem, reference string) (registry string, p
 			continue
 		}
 		declares = true
-		if name == e.name || e.all && strings.HasPrefix(name, e.name) {
+		if e.matches(name) {
 			return e.Registry, true
 		}
 	}

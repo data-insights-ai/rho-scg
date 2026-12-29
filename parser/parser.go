@@ -33,7 +33,7 @@ type ToolRef struct {
 	JobName string
 
 	// Integrity is the digest a lock file demands of the artifact, as npm
-	// writes it ("sha512-…"); empty where the file states none.
+	// ("sha512-…") or Go ("h1:…") writes it; empty where the file states none.
 	Integrity string
 
 	// Address is where a lock file takes an npm package from, if that is not
