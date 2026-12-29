@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"cmp"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"net/url"
@@ -92,15 +94,16 @@ func (c *npmCollector) add(name, version, resolved, integrity string, bundled bo
 		if resolved != "" {
 			declared = name + "@" + resolved
 		}
-		c.unsupported(declared, reasonNotNPM)
+		c.unsupported(declared, name, version, cmp.Or(resolved, version), reasonNotNPM)
 		return
 	}
 	if !strong && !bundled {
-		c.unsupported(declared, reasonNoIntegrity)
+		c.unsupported(declared, name, version, cmp.Or(resolved, version), reasonNoIntegrity)
 	}
 	if key := declared + " " + integrity + " " + resolved; !c.seen[key] {
 		c.seen[key] = true
 		tool := makeNPMToolRef(name, version, integrity)
+		tool.Host, tool.File = HostOf(resolved), FileOf(resolved)
 		if !official {
 			tool.Address = withoutCredentials(resolved)
 		}
@@ -122,10 +125,12 @@ func SHA512Digests(integrity string) []string {
 	})
 }
 
-func (c *npmCollector) unsupported(raw, reason string) {
+func (c *npmCollector) unsupported(raw, name, version, address, reason string) {
 	if !c.seen["?"+raw] {
 		c.seen["?"+raw] = true
 		c.wf.unsupported("npm", raw, reason)
+		u := &c.wf.Unsupported[len(c.wf.Unsupported)-1]
+		u.Name, u.Version, u.Host, u.File, u.Local = name, version, HostOf(address), FileOf(address), local(address)
 	}
 }
 
@@ -133,9 +138,14 @@ func (c *npmCollector) unsupported(raw, reason string) {
 func (c *npmCollector) packages(packages map[string]npmPkgEntry) {
 	for key, pkg := range packages {
 		name := extractNPMPackageName(key)
-		if name == "" || pkg.Link {
-			continue // the project itself or one of its workspaces
+		doubt := pkg.doubt(key)
+		if name == "" || pkg.Link { // the project itself or one of its workspaces
+			if doubt != "" {
+				c.unclear(UnclearEntry{Raw: strings.TrimSpace(key + " " + pkg.Resolved), Reason: doubt})
+			}
+			continue
 		}
+		c.judge(strings.TrimSpace(key+" "+pkg.Resolved), name, cmp.Or(pkg.Name, name), doubt, pkg.InBundle)
 		if pkg.Name != "" {
 			name = pkg.Name // installed under an alias
 		}
@@ -156,15 +166,68 @@ func fromNPMRegistry(name, version, resolved string) bool {
 		u.Path == "/"+name+"/-/"+name[strings.LastIndex(name, "/")+1:]+"-"+version+".tgz"
 }
 
+// HostOf is the host of an address, with its port, in small letters; empty if none can
+// be told.
+func HostOf(address string) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	if port := map[string]string{"https": ":443", "http": ":80"}[u.Scheme]; port != "" {
+		host = strings.TrimSuffix(host, port)
+	}
+	return host
+}
+
+// FileOf is an http address in a form in which two can be compared, without
+// credentials and fragment. It is empty for one that programs may read differently.
+func FileOf(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.RawQuery != "" || u.ForceQuery || strings.ContainsAny(address, "\\ ") {
+		return ""
+	}
+	written := strings.ToLower(u.EscapedPath())
+	for _, code := range []string{"%2f", "%5c", "%25"} {
+		if strings.Contains(written, code) {
+			return ""
+		}
+	}
+	for i, segment := range strings.Split(u.Path, "/") {
+		if i > 0 && segment == "" || segment == "." || segment == ".." {
+			return ""
+		}
+	}
+	if u.Path == "" {
+		return ""
+	}
+	return u.Scheme + "://" + HostOf(address) + u.Path
+}
+
+// local reports whether a source is a file of the project; Windows reads two slashes
+// as a host.
+func local(source string) bool {
+	return strings.HasPrefix(source, "file:") && !strings.Contains(source, "//") && !strings.Contains(source, `\`)
+}
+
+// PublicNPM reports whether a host, with or without a port, is one of the public npm
+// registry.
+func PublicNPM(host string) bool {
+	name, _, _ := strings.Cut(strings.ToLower(host), ":")
+	name = strings.TrimSuffix(name, ".")
+	return name == "registry.npmjs.org" || name == "registry.npmjs.com" || name == "registry.yarnpkg.com"
+}
+
 // dependencies reads the nested "dependencies" map of lockfile version 1.
 func (c *npmCollector) dependencies(deps map[string]npmDepEntry, workspaces bool) {
 	for name, dep := range deps {
-		version := dep.Version
+		installed, version := name, dep.Version
 		if alias, ok := strings.CutPrefix(version, "npm:"); ok {
 			if at := strings.LastIndex(alias, "@"); at > 0 {
 				name, version = alias[:at], alias[at+1:]
 			}
 		}
+		c.judge(strings.TrimSpace(installed+" "+dep.Version+" "+dep.Resolved), installed, name, dep.doubt(version), dep.Bundled)
 		// The workspaces are links in "packages", and directories here.
 		if dir, ok := strings.CutPrefix(version, "file:"); !ok || !workspaces || strings.HasSuffix(dir, "gz") || strings.HasSuffix(dir, ".tar") {
 			c.add(name, version, dep.Resolved, dep.Integrity, dep.Bundled)
@@ -216,6 +279,8 @@ type npmPkgEntry struct {
 	Integrity string `json:"integrity"`
 	Link      bool   `json:"link"`
 	InBundle  bool   `json:"inBundle"`
+
+	Other map[string]jsontext.Value `json:",embed"`
 }
 
 // npmDepEntry is a v1 dependency entry (may contain nested dependencies).
@@ -224,5 +289,8 @@ type npmDepEntry struct {
 	Resolved     string                 `json:"resolved"`
 	Integrity    string                 `json:"integrity"`
 	Bundled      bool                   `json:"bundled"`
+	From         string                 `json:"from"`
 	Dependencies map[string]npmDepEntry `json:"dependencies"`
+
+	Other map[string]jsontext.Value `json:",embed"`
 }

@@ -21,6 +21,11 @@ func TestNormalize(t *testing.T) {
 			t.Errorf("Normalize(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
+	for _, credentials := range []string{"https://dana:hunter2@github.com/acme/app", "https://hunter2@github.com/acme/app", "https://dana:hun/ter2@github.com/acme/app", "https://dana:hun@ter2@github.com/acme/app", "git+ssh://dana:hunter2@github.com/acme/app", "https://github.com/acme/app?token=hunter2"} {
+		if got, err := Normalize(credentials); err == nil && got != "github.com/acme/app" {
+			t.Errorf("Normalize(%q) = %q", credentials, got)
+		}
+	}
 	for _, bad := range []string{"", "acme", "has space/x", "/lead/x", "über/x"} {
 		if _, err := Normalize(bad); !errors.Is(err, ErrUnknown) {
 			t.Errorf("Normalize(%q) accepted", bad)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,7 +13,8 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/install"
 	"github.com/data-insights-ai/rho-scg/internal/mcp"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
-	"github.com/data-insights-ai/rho-scg/internal/policy"
+	"github.com/data-insights-ai/rho-scg/policy"
+	"github.com/data-insights-ai/rho-scg/record"
 )
 
 func runMCP(ctx context.Context, args []string) error {
@@ -27,9 +29,12 @@ const maxAsked = 50
 
 type mcpAnswer struct {
 	Action policy.Action `json:"action"`
-	// Policy is the file that decided, empty for the defaults.
-	Policy   string          `json:"policy,omitempty"`
-	Packages []advise.Answer `json:"packages"`
+	// Policy is the file of the repository that decided, if it has one, and
+	// OrganizationPolicy says that the organization's did. Without either it was
+	// the defaults.
+	Policy             string          `json:"policy,omitempty"`
+	OrganizationPolicy bool            `json:"organization_policy,omitempty"`
+	Packages           []advise.Answer `json:"packages"`
 	// Dependencies: an agent must not take an answer for more than it is.
 	Dependencies string `json:"dependencies"`
 }
@@ -95,11 +100,16 @@ func checkPackages(ctx context.Context, client *platform.Client, raw json.RawMes
 	}
 	ctx, cancel := context.WithTimeout(ctx, hookTimeout)
 	defer cancel()
-	advisor, err := newAdvisor(client, ".")
+	advisor, err := quickAdvisor(ctx, client, ".")
 	if err != nil {
 		return nil, err
 	}
 	answers := advisor.Advise(ctx, packages)
 	action, _ := advise.Strictest(answers)
-	return mcpAnswer{Action: action, Policy: advisor.Policy.Path, Packages: answers, Dependencies: "not checked: only the named packages were looked at; scg add checks more"}, nil
+	answer := mcpAnswer{Action: action, Packages: answers, Dependencies: "not checked: only the named packages were looked at; scg add checks more"}
+	for _, p := range advisor.Policies {
+		answer.Policy = cmp.Or(answer.Policy, p.Path)
+		answer.OrganizationPolicy = answer.OrganizationPolicy || p.Source == record.SourceOrganization
+	}
+	return answer, nil
 }

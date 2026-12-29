@@ -36,6 +36,10 @@ type PipelineEntry struct {
 	// above, because nothing fixed could be recorded for them. They are part
 	// of what was reviewed: one that appears later is a change. Since version 2.
 	NotCovered []NotCoveredEntry `json:"not_covered,omitempty"`
+
+	// Private marks what was read from the file of the private packages beside the
+	// lockfile. It is never written.
+	Private bool `json:"-"`
 }
 
 // NotCoveredEntry is a dependency without a digest in the baseline.

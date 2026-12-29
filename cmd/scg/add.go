@@ -18,21 +18,25 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/fault"
 	"github.com/data-insights-ai/rho-scg/internal/install"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
-	"github.com/data-insights-ai/rho-scg/internal/policy"
+	"github.com/data-insights-ai/rho-scg/internal/private"
 	"github.com/data-insights-ai/rho-scg/internal/report"
+	"github.com/data-insights-ai/rho-scg/internal/rules"
+	"github.com/data-insights-ai/rho-scg/policy"
 )
 
 // askAgain is how long the platform gets to read the history of a version
 // somebody asks for the first time.
 const askAgain = 4 * time.Second
 
-// newAdvisor judges packages by the policy of the repository dir lies in.
-func newAdvisor(client *platform.Client, dir string) (advise.Advisor, error) {
-	rules, err := policy.Find(dir)
+// newAdvisor judges packages by the policies that apply in dir. Without one of
+// them it could allow what that one refuses, so there is no advisor then.
+func newAdvisor(ctx context.Context, client *platform.Client, dir string) (advise.Advisor, error) {
+	policies, err := rules.Read(ctx, client, dir)
 	if err != nil {
-		return advise.Advisor{}, fault.Operationalf("read policy: %w", err)
+		return advise.Advisor{}, fault.Operationalf("%w", err)
 	}
-	return advise.Advisor{Platform: client, Policy: rules, Again: askAgain}, nil
+	client.Private = private.New(policies.OfRepository(), dir).Has
+	return advise.Advisor{Platform: client, Policies: policies, Again: askAgain}, nil
 }
 
 func runAdd(ctx context.Context, args []string) error {
@@ -158,10 +162,11 @@ const depsChecked = "checked"
 // that can be known; dependencies says how far. Its error is nil if they may be
 // installed; plan is what was compared, nil where that was not possible.
 func checkBefore(ctx context.Context, client *platform.Client, m install.Manager, packages []install.Package, mayAsk bool) (answers []advise.Answer, dependencies string, plan *install.Plan, err error) {
-	advisor, err := newAdvisor(client, ".")
+	advisor, err := newAdvisor(ctx, client, ".")
 	if err != nil {
 		return nil, "", nil, err
 	}
+	advisor.Private = private.New(advisor.Policies.OfRepository(), ".")
 	report.Println(os.Stdout)
 	answers = advisor.Advise(ctx, packages)
 	dependencies = "not checked: only the named packages were looked at"
@@ -185,10 +190,11 @@ func checkBefore(ctx context.Context, client *platform.Client, m install.Manager
 }
 
 // compareWithPlan has the package manager say which files it would install. The
-// named ones must be those the public registry has; their answers are changed if
+// named ones must be those the registry they belong to has; their answers are changed if
 // not. The others are judged like them with a key: without one the allowance is
 // too small, express brings sixty.
 func compareWithPlan(ctx context.Context, client *platform.Client, advisor advise.Advisor, m install.Manager, named []advise.Answer) (dependencies string, brought []advise.Answer, planned *install.Plan, err error) {
+	isPrivate := func(p install.Package) bool { return client.Private(string(p.Ecosystem), p.Name) }
 	var exact []install.Package
 	var at []int
 	for i, a := range named {
@@ -203,6 +209,9 @@ func compareWithPlan(ctx context.Context, client *platform.Client, advisor advis
 	if errors.Is(err, install.ErrNoPlan) {
 		if where := install.Elsewhere(".", exact); where != "" {
 			for _, i := range at {
+				if isPrivate(named[i].Package) {
+					continue // and not checked anyway
+				}
 				named[i].Uncheck("this project may take it from another registry than the public one (" + where + "), and " + m.Name + " does not say which file it would install")
 			}
 		}
@@ -211,8 +220,11 @@ func compareWithPlan(ctx context.Context, client *platform.Client, advisor advis
 	if err != nil {
 		return "", nil, nil, fault.Operationalf("prepare the install: %w", err)
 	}
+	plan.Brought = slices.DeleteFunc(plan.Brought, func(p install.Package) bool {
+		return p.Entry.Raw != "" && !advisor.Private.Refuses(p.Entry)
+	})
 	for n, i := range at {
-		named[i].Compare(advisor.Policy, plan.Named[n])
+		named[i].Compare(advisor.Policies, plan.Named[n])
 	}
 	if client.IsConfigured() {
 		return depsChecked, advisor.Advise(ctx, plan.Brought), &plan, nil
@@ -220,15 +232,15 @@ func compareWithPlan(ctx context.Context, client *platform.Client, advisor advis
 	// Where they come from costs no question to the platform. A lock file of pnpm
 	// does not name another registry; the settings do.
 	for i, p := range plan.Brought {
-		if p.Unclear == "" && p.Address == "" {
+		if p.Unclear == "" && p.Address == "" && !isPrivate(p) {
 			if where := install.Elsewhere(".", []install.Package{p}); where != "" {
 				plan.Brought[i].Unclear = "may come from another registry than the public one (" + where + ")"
 			}
 		}
 	}
-	foreign := slices.DeleteFunc(plan.Brought, func(p install.Package) bool { return p.Unclear == "" && p.Address == "" })
+	foreign := slices.DeleteFunc(plan.Brought, func(p install.Package) bool { return p.Unclear == "" && p.Address == "" && !isPrivate(p) })
 	for i, p := range foreign {
-		if p.Unclear == "" {
+		if p.Unclear == "" && !isPrivate(p) {
 			foreign[i].Unclear = "comes from " + p.Address + ", not from the public registry"
 		}
 	}
@@ -242,7 +254,7 @@ func decide(answers []advise.Answer, mayAsk bool) error {
 	case action == policy.Allow:
 		return nil
 	case action == policy.Block:
-		return errors.New("refused by the policy of this repository")
+		return errors.New("refused by the policy")
 	case mayAsk && term.IsTerminal(int(os.Stdin.Fd())):
 		report.Printf(os.Stdout, "\n  Install anyway? [y/N] ")
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -253,5 +265,5 @@ func decide(answers []advise.Answer, mayAsk bool) error {
 	case unchecked:
 		return fault.Operationalf("not everything could be checked, so nothing was installed")
 	}
-	return errors.New("a person has to decide this: install it yourself, or record an exception in " + policy.FileName)
+	return errors.New("a person has to decide this: install it yourself, or have an exception recorded in the policy that asks (" + policy.FileName + ", or that of your organization)")
 }

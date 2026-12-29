@@ -13,13 +13,16 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/config"
 	"github.com/data-insights-ai/rho-scg/internal/drift"
 	"github.com/data-insights-ai/rho-scg/internal/fault"
+	"github.com/data-insights-ai/rho-scg/internal/lookup"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
-	"github.com/data-insights-ai/rho-scg/internal/policy"
+	"github.com/data-insights-ai/rho-scg/internal/private"
 	"github.com/data-insights-ai/rho-scg/internal/project"
 	"github.com/data-insights-ai/rho-scg/internal/report"
+	"github.com/data-insights-ai/rho-scg/internal/rules"
 	"github.com/data-insights-ai/rho-scg/internal/selection"
 	"github.com/data-insights-ai/rho-scg/manifest"
 	"github.com/data-insights-ai/rho-scg/parser"
+	"github.com/data-insights-ai/rho-scg/policy"
 	"github.com/data-insights-ai/rho-scg/resolver"
 )
 
@@ -31,16 +34,30 @@ type checkOutcome struct {
 	Results  []drift.Result
 	Warnings []string
 	Notices  []drift.Notice
-	// Refused are the notices the policy of the repository blocks.
-	Refused  []drift.Notice
-	Total    int
-	Verified int
+	// Refused are what a policy blocks, Accepted what an exception lets pass.
+	Refused, Accepted []drift.Notice
+	// Entries are all entries of the lockfile, Verdicts what the policies say.
+	Entries  []drift.Entry
+	Policies rules.Set
+	Verdicts map[lookup.Ref]rules.Verdict
+	// Problems are what kept the check from being complete, as a record says it:
+	// without the text of an error, which can quote a file or name local paths.
+	Problems []string
+	// LockfileSHA256 is empty if there was no lockfile to trust.
+	LockfileSHA256 string
+	Total          int
+	Verified       int
 	// Selection is what the project declares that the baseline does not
 	// record, and the reverse. A baseline that no longer describes the
 	// project is not a baseline, however well its own entries verify.
 	Selection []selection.Change
 	// NotCovered are declared dependencies nothing is checked for.
 	NotCovered []parser.UnsupportedRef
+	// Private reports whether a name or a declaration is about a private package.
+	// It is nil if that is not known; then no name may leave this machine.
+	Private func(ecosystem, declaration string) bool
+	// HidesUncovered: what is not covered can contain a private name.
+	HidesUncovered bool
 }
 
 // found: something is wrong with the dependencies, whatever else was not checked.
@@ -60,6 +77,18 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 	if err != nil {
 		return out, err
 	}
+	if out.LockfileSHA256, err = fileDigest(lockfilePath); err != nil {
+		return out, fault.Operationalf("read lockfile: %w", err)
+	}
+
+	root := project.Root(projectRoot, workflowDir)
+	policies, err := rules.Repository(root)
+	if err != nil { // before anybody is asked: a package it declares private must not be named
+		return out, fault.Operationalf("%w; nobody was asked about any package, because it can declare some private", err)
+	}
+	registries := private.New(policies.OfRepository(), root)
+	registries.Remember(lf)
+	out.Private, out.HidesUncovered = registries.Has, registries.HidesUncovered()
 
 	// 2. Compare what the project declares now with what was reviewed.
 	//
@@ -67,14 +96,18 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 	// was written never reaches it. This comparison is the one that notices.
 	// A file that cannot be read is reported last: a drift found in the rest
 	// is worth more, but without either the check is incomplete.
-	root := project.Root(projectRoot, workflowDir)
 	declared, unread := project.Read(root, workflowDir)
 	switch {
 	case unread != nil:
 		report.Warning(os.Stdout, "project files could not be read: %v", unread)
+		out.Problems = append(out.Problems, "The files of the project could not be read, so they were not compared with the lockfile.")
 	default:
 		if len(declared) == 0 {
 			report.Warning(os.Stdout, "no project files found from here; pass -root if the project lies elsewhere")
+		}
+		if err := registries.Exclude(ctx, declared); err != nil {
+			out.Problems = append(out.Problems, "The files of the project were not compared with the lockfile: the time ran out.")
+			return out, err
 		}
 		out.Selection = selection.Compare(declared, lf)
 		for _, wf := range declared {
@@ -85,16 +118,20 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 			report.Warning(os.Stdout, "%s was written by an older scg and does not say what it leaves out; run 'scg update'", lockfilePath)
 		}
 	}
+	out.Selection = registries.Changes(out.Selection)
 
 	// 3. Detect drift (continues on per-tool errors).
-	rules, err := policy.Find(root)
-	if err != nil {
-		return out, fault.Operationalf("read policy: %w", err)
+	policies, unjudged := policies.WithOrganization(ctx, newClient())
+	if unjudged != nil {
+		report.Warning(os.Stdout, "%v", unjudged)
+		out.Problems = append(out.Problems, rules.Problem(unjudged))
 	}
-	resolvers := buildResolvers()
-	results, warnings, notices := drift.Detect(ctx, lf, resolvers, logger)
-	if rules.Path != "" {
-		out.Refused, notices = applyPolicy(rules, lf, resolvers)
+	resolvers := registries.Wrap(buildResolvers())
+	entries, notices := drift.Compare(ctx, lf, resolvers, logger)
+	results, warnings := drift.Findings(entries)
+	out.Entries, out.Policies = entries, policies
+	if len(policies) > 0 {
+		notices = out.applyPolicies(lf, resolvers)
 	}
 	out.Results, out.Warnings, out.Notices = results, warnings, notices
 
@@ -105,7 +142,11 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 		if unread != nil {
 			unverified = append(slices.Clone(warnings), fmt.Sprintf("project files could not be read, so the check is incomplete: %v", unread))
 		}
+		if unjudged != nil {
+			unverified = append(slices.Clone(unverified), fmt.Sprintf("not every policy was applied, so the check is incomplete: %v", unjudged))
+		}
 		if err := report.WriteSARIFFile(sarifPath, lockfilePath, results, out.Selection, out.Refused, unverified); err != nil {
+			out.Problems = append(out.Problems, "The SARIF report could not be written.")
 			return out, fault.Operationalf("write SARIF report: %w", err)
 		}
 	}
@@ -116,6 +157,7 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 		report.Warning(os.Stdout, "%s", w)
 	}
 	report.Notices(os.Stdout, notices)
+	report.Accepted(os.Stdout, out.Accepted)
 	out.Total = drift.Entries(lf)
 	out.Verified = out.Total - len(warnings)
 
@@ -123,7 +165,7 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 		report.Selection(os.Stderr, out.Selection)
 	}
 	if len(out.Refused) > 0 {
-		report.Refused(os.Stderr, rules.Path, out.Refused)
+		report.Refused(os.Stderr, out.Refused)
 	}
 	if len(results) > 0 {
 		report.Printf(os.Stderr, "\n  %s\n\n", report.Red(report.Bold("CRITICAL DRIFT DETECTED")))
@@ -140,7 +182,7 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 		return out, fmt.Errorf("%d dependency change(s) outside the reviewed baseline", len(out.Selection))
 	}
 	if len(out.Refused) > 0 {
-		return out, fmt.Errorf("the policy refuses %d dependency version(s)", len(out.Refused))
+		return out, fmt.Errorf("the policy refuses %d dependency version(s)", versions(out.Refused))
 	}
 	if len(warnings) > 0 {
 		report.Failure(os.Stdout, "%d of %d tools verified, %d could not be checked.", out.Verified, out.Total, len(warnings))
@@ -149,37 +191,46 @@ func doCheckDetailed(ctx context.Context, logger *slog.Logger, projectRoot, work
 	if unread != nil {
 		return out, fault.Operationalf("incomplete verification: project files could not be read, so nobody knows whether they still match the baseline: %w", unread)
 	}
+	if unjudged != nil {
+		return out, fault.Operationalf("incomplete verification: not every policy was applied: %w", unjudged)
+	}
 	report.Println(os.Stdout)
 	report.Success(os.Stdout, "All %d tool entries verified, no drift detected.", out.Total)
 	report.Println(os.Stdout)
 	return out, nil
 }
 
-// applyPolicy judges every recorded version the platform answered for. What a
+// applyPolicies judges every recorded version the platform answered for. What a
 // person should look at stays a notice, as it does without a policy; that a
 // history is not known yet says nothing worth one.
-func applyPolicy(p policy.Policy, lf *manifest.Lockfile, resolvers map[api.Ecosystem]resolver.Resolver) (refused, notices []drift.Notice) {
-	seen := map[[2]string]bool{}
+func (out *checkOutcome) applyPolicies(lf *manifest.Lockfile, resolvers map[api.Ecosystem]resolver.Resolver) (notices []drift.Notice) {
+	out.Verdicts = map[lookup.Ref]rules.Verdict{}
 	now := time.Now()
 	for _, pipeline := range lf.Pipelines {
 		for _, step := range pipeline.Steps {
 			for _, tool := range step.Tools {
-				id := [2]string{tool.Ecosystem, tool.Reference}
-				r, ok := resolvers[api.Ecosystem(tool.Ecosystem)].(*platform.Resolver)
-				if !ok || seen[id] {
+				id := lookup.Ref{Ecosystem: tool.Ecosystem, Reference: tool.Reference}
+				_, seen := out.Verdicts[id]
+				r, ok := resolvers[api.Ecosystem(tool.Ecosystem)].(interface {
+					Answered(reference string) *resolver.Resolution
+				})
+				if !ok || seen {
 					continue
 				}
-				seen[id] = true
 				answer := r.Answered(tool.Reference)
 				if answer == nil {
 					continue
 				}
-				verdict := p.Judge(policy.Facts{Ecosystem: tool.Ecosystem, Reference: tool.Reference, PublishedAt: answer.PublishedAt, Notices: answer.Notices}, now)
+				verdict := out.Policies.Judge(policy.Facts{Ecosystem: tool.Ecosystem, Reference: tool.Reference, PublishedAt: answer.PublishedAt, Notices: answer.Notices}, now)
+				out.Verdicts[id] = verdict
 				for _, reason := range verdict.Reasons {
-					n := drift.Notice{Ecosystem: tool.Ecosystem, Reference: tool.Reference, Notice: api.Notice{Kind: reason.Rule, Detail: reason.Detail}}
+					n := drift.Notice{Ecosystem: tool.Ecosystem, Reference: tool.Reference, Notice: api.Notice{Kind: reason.Rule, Detail: reason.Detail},
+						Source: reason.Source, Accepted: reason.Accepted, AcceptedBy: reason.AcceptedBy}
 					switch {
 					case reason.Action == policy.Block:
-						refused = append(refused, n)
+						out.Refused = append(out.Refused, n)
+					case reason.Accepted != "":
+						out.Accepted = append(out.Accepted, n)
 					case reason.Action == policy.Ask && reason.Rule != policy.RuleUnknownHistory:
 						notices = append(notices, n)
 					}
@@ -187,7 +238,7 @@ func applyPolicy(p policy.Policy, lf *manifest.Lockfile, resolvers map[api.Ecosy
 			}
 		}
 	}
-	return refused, notices
+	return notices
 }
 
 // openBaseline reads the signed lockfile and says so.

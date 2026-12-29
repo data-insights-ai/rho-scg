@@ -14,12 +14,22 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/fault"
 	"github.com/data-insights-ai/rho-scg/internal/install"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
-	"github.com/data-insights-ai/rho-scg/internal/policy"
+	"github.com/data-insights-ai/rho-scg/policy"
 )
 
 // hookTimeout is far below what Claude Code allows: past its limit the command
 // would run unchecked.
 const hookTimeout = 45 * time.Second
+
+// policyTimeout is how long somebody waits for the policy of the organization
+// before the answer is "ask".
+const policyTimeout = 10 * time.Second
+
+func quickAdvisor(ctx context.Context, client *platform.Client, dir string) (advise.Advisor, error) {
+	ctx, cancel := context.WithTimeout(ctx, policyTimeout)
+	defer cancel()
+	return newAdvisor(ctx, client, dir)
+}
 
 // runHook answers a PreToolUse hook of Claude Code for its Bash tool.
 func runHook(ctx context.Context, args []string) error {
@@ -51,14 +61,15 @@ func doHook(ctx context.Context, client *platform.Client, in io.Reader, out io.W
 	if len(packages) == 0 {
 		return nil
 	}
-	// A command can go to another repository, which has its own policy.
+	// A command can go to another repository, which has its own policy and its own
+	// private packages.
 	byDir := map[string][]install.Package{}
 	for _, p := range packages {
 		byDir[p.Dir] = append(byDir[p.Dir], p)
 	}
 	action, reasons := policy.Allow, []string{}
 	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
-		advisor, err := newAdvisor(client, dir)
+		advisor, err := quickAdvisor(ctx, client, dir)
 		if err != nil {
 			action, reasons = policy.Worse(action, policy.Ask), append(reasons, err.Error())
 			continue

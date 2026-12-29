@@ -17,7 +17,8 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/advise"
 	"github.com/data-insights-ai/rho-scg/internal/install"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
-	"github.com/data-insights-ai/rho-scg/internal/policy"
+	"github.com/data-insights-ai/rho-scg/internal/rules"
+	"github.com/data-insights-ai/rho-scg/policy"
 )
 
 // packagePlatform knows a few packages:
@@ -77,7 +78,7 @@ func packagePlatform(t *testing.T) *platform.Client {
 
 func TestAdvise(t *testing.T) {
 	client := packagePlatform(t)
-	a := advise.Advisor{Platform: client, Policy: policy.Default(), Again: time.Millisecond}
+	a := advise.Advisor{Platform: client, Again: time.Millisecond}
 	for spec, want := range map[string]string{
 		"good": "allow good@2.0.0 ", "good@1.0.0": "allow good@1.0.0 ", "fresh": "ask fresh@2.0.0 recent new_publisher",
 		"slow@1.0.0": "allow slow@1.0.0 ", "missing": "ask missing not_found", "nope@1.0.0": "ask nope@1.0.0 not_found",
@@ -104,7 +105,7 @@ func TestAdvise(t *testing.T) {
 func TestAdvise_WithoutThePlatform(t *testing.T) {
 	client := platform.NewClient("http://127.0.0.1:1", "")
 	client.MaxRetries = 1
-	a := advise.Advisor{Platform: client, Policy: policy.Default()}
+	a := advise.Advisor{Platform: client}
 	for _, spec := range []string{"good", "good@1.0.0"} {
 		answers := a.Advise(t.Context(), []install.Package{install.Parse(api.EcoNPM, spec)})
 		if action, unchecked := advise.Strictest(answers); action != policy.Ask || !unchecked {
@@ -265,11 +266,11 @@ func TestAdd_ComparesTheFile(t *testing.T) {
 }
 
 func TestDecide_NamesTheWayOut(t *testing.T) {
-	ask := []advise.Answer{{Verdict: policy.Verdict{Action: policy.Ask}}}
+	ask := []advise.Answer{{Verdict: rules.Verdict{Action: policy.Ask}}}
 	if err := decide(ask, false); err == nil || !strings.Contains(err.Error(), policy.FileName) {
 		t.Errorf("%v", err)
 	}
-	if err := decide(append(ask, advise.Answer{Verdict: policy.Verdict{Action: policy.Block}, Unchecked: "x"}), true); err == nil || errors.Is(err, platform.ErrUnavailable) || exitCodeFor(err) != ExitFinding {
+	if err := decide(append(ask, advise.Answer{Verdict: rules.Verdict{Action: policy.Block}, Unchecked: "x"}), true); err == nil || errors.Is(err, platform.ErrUnavailable) || exitCodeFor(err) != ExitFinding {
 		t.Errorf("a refusal beside something unchecked: %v", err)
 	}
 }

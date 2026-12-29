@@ -7,13 +7,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/data-insights-ai/rho-scg/api"
+	"github.com/data-insights-ai/rho-scg/internal/baseline"
 	"github.com/data-insights-ai/rho-scg/internal/config"
 	"github.com/data-insights-ai/rho-scg/internal/fault"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
+	"github.com/data-insights-ai/rho-scg/internal/private"
 	"github.com/data-insights-ai/rho-scg/internal/repo"
 	"github.com/data-insights-ai/rho-scg/internal/report"
+	"github.com/data-insights-ai/rho-scg/manifest"
+	"github.com/data-insights-ai/rho-scg/policy"
 )
 
 // runWatch uploads the lockfile so the platform watches its tools for
@@ -48,10 +53,14 @@ func doWatch(ctx context.Context, client *platform.Client, lockfilePath, repoFla
 	if !client.IsConfigured() {
 		return nil, fault.Operationalf("scg watch needs a key: run 'scg login' or set SCG_API_KEY")
 	}
-	lf, err := openBaseline(lockfilePath)
+	lf, err := baseline.Signed(lockfilePath) // without the private packages
 	if err != nil {
 		return nil, err
 	}
+	if err := onlyPublic(lf, filepath.Dir(lockfilePath)); err != nil {
+		return nil, err
+	}
+	report.Success(os.Stdout, "Signature verified (SCG platform key %s)", manifest.PlatformKeyFingerprint())
 	name, err := repo.Detect(filepath.Dir(lockfilePath), repoFlag)
 	if err != nil {
 		return nil, err
@@ -61,6 +70,27 @@ func doWatch(ctx context.Context, client *platform.Client, lockfilePath, repoFla
 		return nil, err
 	}
 	return client.UploadLockfile(ctx, raw, name)
+}
+
+// onlyPublic refuses a lockfile from before its packages were declared private: the
+// platform would keep their names.
+func onlyPublic(lf *manifest.Lockfile, dir string) error {
+	rules, err := policy.Find(dir)
+	if err != nil {
+		return fault.Operationalf("read policy: %w", err)
+	}
+	registries := private.New(rules, dir)
+	has := registries.Has
+	for _, p := range lf.Pipelines {
+		named := registries.HidesUncovered() && len(p.NotCovered) > 0 && p.Type != baseline.PrivateType
+		for _, s := range p.Steps {
+			named = named || slices.ContainsFunc(s.Tools, func(t manifest.ToolEntry) bool { return has(t.Ecosystem, t.Reference) })
+		}
+		if named {
+			return errors.New("the lockfile names packages that are declared private now; run 'scg update' first, so that they are not uploaded")
+		}
+	}
+	return nil
 }
 
 // runUnwatch stops watching a repository, or everything.

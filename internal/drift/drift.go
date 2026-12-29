@@ -46,17 +46,32 @@ func refs(lf *manifest.Lockfile) ([]lookup.Ref, map[lookup.Ref]int) {
 	return order, counts
 }
 
-// Detect resolves each distinct reference once and
-// compares every lockfile entry against the result. Per-reference failures
-// become warnings rather than aborting the run; stale answers are reported
-// separately because they are neither a pass nor a detection. Notices never
-// decide whether a check passes.
-func Detect(
+// Entry is an entry of the baseline and what the platform says about it now.
+type Entry struct {
+	manifest.ToolEntry
+	// LiveHash is what the reference resolves to, empty if nobody could say.
+	LiveHash string
+	// Unverified says why nobody could.
+	Unverified string
+}
+
+// Verified: the reference still resolves to the recorded digest.
+func (e Entry) Verified() bool { return e.Unverified == "" && e.LiveHash == e.Hash }
+
+// Changed: it resolves to another one.
+func (e Entry) Changed() bool {
+	return e.Unverified == "" && e.LiveHash != "" && e.LiveHash != e.Hash
+}
+
+// Compare resolves each distinct reference once and compares every lockfile
+// entry against the result. A failure concerns only its own entry; stale answers
+// are neither a pass nor a detection. Notices never decide whether a check passes.
+func Compare(
 	ctx context.Context,
 	lf *manifest.Lockfile,
 	resolvers map[api.Ecosystem]resolver.Resolver,
 	log *slog.Logger,
-) (results []Result, warnings []string, notices []Notice) {
+) (entries []Entry, notices []Notice) {
 	refs, _ := refs(lf)
 	resolved := lookup.Resolve(ctx, refs, resolvers, log)
 
@@ -64,43 +79,59 @@ func Detect(
 	for _, pipeline := range lf.Pipelines {
 		for _, step := range pipeline.Steps {
 			for _, tool := range step.Tools {
-				u := lookup.Ref{Ecosystem: tool.Ecosystem, Reference: tool.Reference}
-				got := resolved[u]
-
-				if got.Err != nil {
-					warnings = append(warnings, fmt.Sprintf("%s — %s", tool.Reference, rootCause(got.Err)))
-					continue
+				e := Entry{ToolEntry: tool}
+				switch got := resolved[lookup.Ref{Ecosystem: tool.Ecosystem, Reference: tool.Reference}]; {
+				case got.Err != nil:
+					e.Unverified = rootCause(got.Err).Error()
+				case got.Stale:
+					e.Unverified = fmt.Sprintf("platform data is stale (last confirmed %s ago); not verified", got.StaleAge.Round(time.Minute))
+				case got.Resolution == nil || got.Resolution.Hash == "":
+					e.Unverified = "the platform gave no digest"
+				default:
+					e.LiveHash = got.Resolution.Hash
 				}
-				if got.Stale {
-					warnings = append(warnings, fmt.Sprintf(
-						"%s — platform data is stale (last confirmed %s ago); not verified",
-						tool.Reference, got.StaleAge.Round(time.Minute)))
-					continue
-				}
-
-				if got.Resolution == nil || got.Resolution.Hash == "" {
-					warnings = append(warnings, tool.Reference+" — the platform gave no digest")
-					continue
-				}
-				if got.Resolution.Hash != tool.Hash {
-					results = append(results, Result{
-						Ecosystem:  tool.Ecosystem,
-						Reference:  tool.Reference,
-						LockedHash: tool.Hash,
-						LiveHash:   got.Resolution.Hash,
-						Detail: fmt.Sprintf(
-							"ALERT: %s resolved to different digest. "+
-								"Locked: %s, Live: %s. Possible tag hijack.",
-							tool.Reference,
-							tool.Hash[:min(len(tool.Hash), 16)],
-							got.Resolution.Hash[:min(len(got.Resolution.Hash), 16)],
-						),
-					})
-				}
+				entries = append(entries, e)
 			}
 		}
 	}
+	return entries, notices
+}
 
+// Findings are the changed entries, and a warning for each that could not be
+// verified.
+func Findings(entries []Entry) (results []Result, warnings []string) {
+	for _, e := range entries {
+		switch {
+		case e.Changed():
+			results = append(results, Result{
+				Ecosystem:  e.Ecosystem,
+				Reference:  e.Reference,
+				LockedHash: e.Hash,
+				LiveHash:   e.LiveHash,
+				Detail: fmt.Sprintf(
+					"ALERT: %s resolved to different digest. "+
+						"Locked: %s, Live: %s. Possible tag hijack.",
+					e.Reference,
+					e.Hash[:min(len(e.Hash), 16)],
+					e.LiveHash[:min(len(e.LiveHash), 16)],
+				),
+			})
+		case !e.Verified():
+			warnings = append(warnings, fmt.Sprintf("%s — %s", e.Reference, e.Unverified))
+		}
+	}
+	return results, warnings
+}
+
+// Detect is Compare for callers that only need the findings.
+func Detect(
+	ctx context.Context,
+	lf *manifest.Lockfile,
+	resolvers map[api.Ecosystem]resolver.Resolver,
+	log *slog.Logger,
+) (results []Result, warnings []string, notices []Notice) {
+	entries, notices := Compare(ctx, lf, resolvers, log)
+	results, warnings = Findings(entries)
 	return results, warnings, notices
 }
 
@@ -121,6 +152,9 @@ type Notice struct {
 	Ecosystem string
 	Reference string
 	api.Notice
+	// Source is whose policy judged it, empty without one. Accepted is the reason
+	// of the exception that lets it pass, AcceptedBy who made it.
+	Source, Accepted, AcceptedBy string
 }
 
 // Notices collects what the platform finds unusual about refs.
@@ -129,7 +163,7 @@ func Notices(refs []lookup.Ref, resolution func(lookup.Ref) *resolver.Resolution
 	for _, u := range refs {
 		if res := resolution(u); res != nil {
 			for _, n := range res.Notices {
-				out = append(out, Notice{u.Ecosystem, u.Reference, n})
+				out = append(out, Notice{Ecosystem: u.Ecosystem, Reference: u.Reference, Notice: n})
 			}
 		}
 	}

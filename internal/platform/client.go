@@ -42,6 +42,8 @@ var (
 	// a 5xx. Distinct from every other error because it says nothing about the
 	// supply chain, only about the service.
 	ErrUnavailable = errors.New("platform unavailable")
+	// ErrPrivate means the platform was not asked about a private package.
+	ErrPrivate = errors.New("declared private, so the platform was not asked about it")
 )
 
 const (
@@ -66,6 +68,10 @@ type Client struct {
 	MaxRetries int
 	// RetryBackoff is the base delay between attempts; it doubles each time.
 	RetryBackoff time.Duration
+
+	// Private names the packages the platform must not hear of, if set. Callers leave
+	// them out; whoever forgets gets ErrPrivate.
+	Private func(ecosystem, reference string) bool
 
 	// In-memory cache (5 min TTL).
 	mu    sync.RWMutex
@@ -119,8 +125,18 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+func (c *Client) checkPublic(ecosystem, reference string) error {
+	if c.Private != nil && c.Private(ecosystem, reference) {
+		return ErrPrivate
+	}
+	return nil
+}
+
 // Resolve fetches a pre-computed resolution from the platform.
 func (c *Client) Resolve(ctx context.Context, ecosystem, reference string) (*api.ResolveResponse, error) {
+	if err := c.checkPublic(ecosystem, reference); err != nil {
+		return nil, err
+	}
 	cacheKey := "resolve:" + ecosystem + ":" + reference
 	if cached, ok := getCache[*api.ResolveResponse](c, cacheKey); ok {
 		return cached, nil
@@ -139,6 +155,9 @@ func (c *Client) Resolve(ctx context.Context, ecosystem, reference string) (*api
 // Newest is the version a package manager installs when it is told none. On npm
 // name may carry a tag, as in react@next.
 func (c *Client) Newest(ctx context.Context, ecosystem, name string) (string, error) {
+	if err := c.checkPublic(ecosystem, name); err != nil {
+		return "", err
+	}
 	var resp struct {
 		Version string `json:"version"`
 	}
@@ -159,6 +178,11 @@ func (c *Client) Newest(ctx context.Context, ecosystem, name string) (string, er
 func (c *Client) ResolveBatch(ctx context.Context, refs []api.BatchRef) ([]api.BatchItem, error) {
 	if len(refs) == 0 {
 		return nil, nil
+	}
+	for _, ref := range refs {
+		if err := c.checkPublic(ref.Ecosystem, ref.Reference); err != nil {
+			return nil, err
+		}
 	}
 	var items []api.BatchItem
 	for len(refs) > 0 {
@@ -196,6 +220,9 @@ const (
 
 // FetchProfile fetches a curated security profile from the platform.
 func (c *Client) FetchProfile(ctx context.Context, ecosystem, reference string) (*api.ProfileResponse, error) {
+	if err := c.checkPublic(ecosystem, reference); err != nil {
+		return nil, err
+	}
 	cacheKey := "profile:" + ecosystem + ":" + reference
 	if cached, ok := getCache[*api.ProfileResponse](c, cacheKey); ok {
 		return cached, nil
@@ -358,9 +385,17 @@ func statusError(resp *http.Response) error {
 			return ErrNoPackage
 		}
 		return ErrNotFound
+	case resp.StatusCode == http.StatusRequestEntityTooLarge:
+		return ErrTooLarge
 	case resp.StatusCode >= 500:
 		return fmt.Errorf("%w: platform returned %d", ErrUnavailable, resp.StatusCode)
 	default:
+		var body struct {
+			Error string `json:"error"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&body) == nil && body.Error != "" {
+			return fmt.Errorf("platform returned %d: %s", resp.StatusCode, body.Error)
+		}
 		return fmt.Errorf("platform returned %d", resp.StatusCode)
 	}
 }
@@ -559,4 +594,44 @@ func (c *Client) PrivateIntelSTIX(ctx context.Context, limit int) (json.RawMessa
 		return nil, err
 	}
 	return raw, nil
+}
+
+// OrganizationPolicy is the text of the organization's policy, empty if it has
+// none. A platform that does not know the question has none either.
+func (c *Client) OrganizationPolicy(ctx context.Context) (string, error) {
+	if !c.IsConfigured() {
+		return "", ErrNotConfigured
+	}
+	const cacheKey = "policy" // for scg mcp, which runs for days
+	if cached, ok := getCache[string](c, cacheKey); ok {
+		return cached, nil
+	}
+	var resp api.PolicyResponse
+	if err := c.get(ctx, "/v1/policy", &resp); err != nil && !errors.Is(err, ErrNotFound) {
+		return "", err
+	}
+	c.setCache(cacheKey, resp.Text)
+	return resp.Text, nil
+}
+
+// MaxReportBytes is the largest report of a check that is sent: the answer
+// repeats it in base64 and has to stay below maxResponseBytes.
+const MaxReportBytes = 6 << 20
+
+// ErrTooLarge means the platform does not take a request of that size.
+var ErrTooLarge = errors.New("too large for the platform")
+
+// Record has a check recorded; report is a record.Report.
+func (c *Client) Record(ctx context.Context, report []byte) (*api.RecordResponse, error) {
+	if !c.IsConfigured() {
+		return nil, ErrNotConfigured
+	}
+	if len(report) > MaxReportBytes {
+		return nil, ErrTooLarge
+	}
+	var resp api.RecordResponse
+	if err := c.post(ctx, "/v1/records", report, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
 }

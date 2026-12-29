@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/data-insights-ai/rho-scg/internal/policy"
 	"github.com/data-insights-ai/rho-scg/internal/testutil"
 	"github.com/data-insights-ai/rho-scg/manifest"
+	"github.com/data-insights-ai/rho-scg/policy"
 )
 
 // Notices alone never fail a check; a policy that blocks one does, until

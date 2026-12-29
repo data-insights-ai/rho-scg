@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-29
+
+### Added
+
+- `scg check --record` has the platform sign a record of the check, also of one that
+  failed or was incomplete; `--record-file PATH` writes it to a file, and
+  `scg record verify FILE` verifies and shows it without asking anybody. The GitHub
+  Action has the inputs `record` and `record-file`. A record of an incomplete check says
+  what was missing. Private packages are counted, not named, unless you add
+  `--record-private` (`record-private` in the action).
+  [docs/records.md](docs/records.md) says what a record proves.
+- With a key, `scg check`, `add`, `hook` and `mcp` also apply the policy of your
+  organization. It and `.scg.yaml` are judged separately and the stricter answer
+  counts; reasons name the policy they come from. If it cannot be read, the check is
+  incomplete (exit code 2) and the hook asks.
+- `by` in an exception says who accepted it. `scg check` lists what passed only
+  because of an exception; `--json` has it under `accepted`.
+- The packages `policy` and `record` can be imported.
+- `private` in `.scg.yaml` declares packages from your own registry. npm packages are
+  read there with the credentials of your own npm configuration, recorded and compared
+  like public ones; private Python packages and images are listed as not covered. The
+  platform is asked about none of them. A public package that takes the place of a
+  private one is a finding in `scg check` and refused by `scg add`
+  ([docs/private-registries.md](docs/private-registries.md)).
+- `scg.private.lock` records the private packages and, beside them, all that is not
+  covered, so that the platform does not see private names when it signs `scg.lock`.
+  Commit both files.
+- `policy.Policy.Private`, `SHA256` and `PrivateRegistry`, `policy.PlainName`, `policy.Facts.Registry`. `policy.Read`, which
+  reads the policy of an organization, refuses `private`.
+- `parser.WorkflowFile.Unclear`: entries of npm lock files that a package manager may read
+  differently. Repositories with private npm packages refuse them. Also new in `parser`:
+  `ToolRef.Host` and `File`; `Name`, `Version`, `Host`, `File` and `Local` of `UnsupportedRef`;
+  `HostOf`, `FileOf` and `PublicNPM`; and `policy.Clear`.
+- `changes[].kind` in the JSON output can be `moved`: the package belongs to another
+  registry than the one it was recorded from; or `unclear`: an entry of an npm lock file
+  that could be a private package.
+
+### Changed
+
+- `scg check` ends with exit code 2 before it asks about any package if `.scg.yaml` cannot
+  be read, because it can declare private ones. If only the policy of the organization is
+  missing, it still compares the digests: exit code 1 for what was found, else 2.
+
+Older versions of `scg` refuse a `.scg.yaml` with `private`.
+
 ## [0.11.0] - 2026-12-28
 
 ### Added

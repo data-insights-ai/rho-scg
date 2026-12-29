@@ -8,6 +8,7 @@ import (
 
 	"github.com/data-insights-ai/rho-scg/internal/config"
 	"github.com/data-insights-ai/rho-scg/internal/drift"
+	"github.com/data-insights-ai/rho-scg/internal/rules"
 	"github.com/data-insights-ai/rho-scg/internal/selection"
 )
 
@@ -149,9 +150,10 @@ func writeSARIF(w io.Writer, lockfilePath string, drift []drift.Result, selectio
 					{
 						ID:               ruleRefused,
 						Name:             "DependencyRefusedByPolicy",
-						ShortDescription: sarifText{Text: "The policy of the repository refuses a dependency"},
+						ShortDescription: sarifText{Text: "A policy refuses a dependency"},
 						FullDescription: sarifText{Text: "What is known about how this version was published breaks a rule " +
-							"that .scg.yaml sets to block. Choose another version, or record an exception with a reason there."},
+							"that .scg.yaml or the policy of the organization sets to block. Choose another version, or have an " +
+							"exception with a reason recorded there."},
 						DefaultConfiguration: sarifRuleDefault{Level: "error"},
 					},
 				},
@@ -200,7 +202,7 @@ func sarifResults(lockfilePath string, drift []drift.Result, selection []selecti
 		results = append(results, sarifResult{
 			RuleID:    ruleRefused,
 			Level:     "error",
-			Message:   sarifText{Text: fmt.Sprintf("%s (%s): %s: %s", n.Reference, n.Ecosystem, n.Kind, printable(n.Detail))},
+			Message:   sarifText{Text: fmt.Sprintf("%s (%s): %s: %s%s", n.Reference, n.Ecosystem, n.Kind, printable(n.Detail), rules.Of(n.Source))},
 			Locations: loc,
 		})
 	}

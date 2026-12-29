@@ -4,6 +4,9 @@ package policy
 
 import (
 	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -76,10 +79,14 @@ const defaultMinimumAge = 3 * 24 * time.Hour
 // Policy is what a repository demands of a package.
 type Policy struct {
 	// Path is the file it was read from, empty for the defaults.
-	Path       string
+	Path string
+	// SHA256 is the hex digest of its text, empty for the defaults.
+	SHA256     string
 	MinimumAge time.Duration
 	Rules      map[string]Action
 	Exceptions []Exception
+	// Private are the packages from registries of one's own.
+	Private []Private
 }
 
 // Exception is a package somebody accepted in spite of a rule.
@@ -88,6 +95,8 @@ type Exception struct {
 	Package string `yaml:"package"`
 	Rule    string `yaml:"rule"`
 	Reason  string `yaml:"reason"`
+	// By is who accepted it.
+	By string `yaml:"by"`
 	// Until is the last day it holds, as 2027-01-31; empty is for ever.
 	Until string `yaml:"until"`
 
@@ -115,7 +124,7 @@ func Find(dir string) (Policy, error) {
 			return Policy{}, err
 		}
 		defer func() { _ = f.Close() }()
-		p, err := read(f)
+		p, err := read(f, true)
 		if err != nil {
 			return Policy{}, fmt.Errorf("%s: %w", path, err)
 		}
@@ -125,7 +134,8 @@ func Find(dir string) (Policy, error) {
 	return Default(), nil
 }
 
-const maxFile = 1 << 20
+// MaxFile is the largest policy that is read.
+const MaxFile = 1 << 20
 
 var (
 	ecosystems = []string{string(api.EcoNPM), string(api.EcoPyPI), string(api.EcoGitHubAction), string(api.EcoDocker)}
@@ -133,14 +143,20 @@ var (
 	separator  = regexp.MustCompile(`[-_.]+`)
 )
 
-// read refuses what it does not understand: a misspelled rule that is ignored
+// Read reads a policy from anywhere but the repository itself, such as that of an
+// organization. It may not declare private packages: only who has the repository
+// says where a command line sends requests with credentials of its user.
+//
+// What it does not understand is refused: a misspelled rule that is ignored
 // protects nobody.
-func read(r io.Reader) (Policy, error) {
-	data, err := io.ReadAll(io.LimitReader(r, maxFile+1))
+func Read(r io.Reader) (Policy, error) { return read(r, false) }
+
+func read(r io.Reader, ofRepository bool) (Policy, error) {
+	data, err := io.ReadAll(io.LimitReader(r, MaxFile+1))
 	if err != nil {
 		return Policy{}, err
 	}
-	if len(data) > maxFile {
+	if len(data) > MaxFile {
 		return Policy{}, errors.New("larger than 1 MB")
 	}
 	if err := parser.CheckYAML(data); err != nil {
@@ -151,6 +167,7 @@ func read(r io.Reader) (Policy, error) {
 		MinimumAge string            `yaml:"minimum_age"`
 		Rules      map[string]Action `yaml:"rules"`
 		Exceptions []Exception       `yaml:"exceptions"`
+		Private    []Private         `yaml:"private"`
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -172,7 +189,15 @@ func read(r io.Reader) (Policy, error) {
 			return Policy{}, fmt.Errorf("nothing follows %s; leave it out for the default", key)
 		}
 	}
+	if file.Private != nil && !ofRepository {
+		return Policy{}, errors.New("private belongs into the " + FileName + " of a repository; elsewhere it could send credentials to an address their owner never chose")
+	}
 	p := Default()
+	sum := sha256.Sum256(data)
+	p.SHA256 = hex.EncodeToString(sum[:])
+	if p.Private, err = readPrivate(file.Private); err != nil {
+		return Policy{}, err
+	}
 	known := slices.Sorted(maps.Keys(p.Rules))
 	if file.MinimumAge != "" {
 		if p.MinimumAge, err = age(file.MinimumAge); err != nil {
@@ -251,6 +276,8 @@ type Facts struct {
 	NotFound bool
 	// OtherFile: it would be installed from a file with another digest.
 	OtherFile bool
+	// Registry is the private one the package belongs to, empty for a public one.
+	Registry string
 }
 
 // Reason is a rule that applies to a version, and what follows from it.
@@ -260,6 +287,8 @@ type Reason struct {
 	Action Action `json:"action"`
 	// Accepted is the reason of the exception that lets it pass.
 	Accepted string `json:"accepted,omitempty"`
+	// AcceptedBy is who accepted it, if the exception says so.
+	AcceptedBy string `json:"accepted_by,omitempty"`
 }
 
 // Verdict is the strictest action of all reasons.
@@ -279,7 +308,7 @@ func (p Policy) Judge(f Facts, now time.Time) Verdict {
 		r := Reason{Rule: rule, Detail: detail, Action: action}
 		if action != Allow {
 			if e := p.exception(f, rule, now); e != nil {
-				r.Action, r.Accepted = Allow, e.Reason
+				r.Action, r.Accepted, r.AcceptedBy = Allow, e.Reason, e.By
 			}
 		}
 		v.Reasons = append(v.Reasons, r)
@@ -290,7 +319,10 @@ func (p Policy) Judge(f Facts, now time.Time) Verdict {
 		return v
 	}
 	if f.OtherFile {
-		add(RuleOtherFile, "the install would take another file than the one the public registry has under this name")
+		add(RuleOtherFile, "the install would take another file than the one "+cmp.Or(f.Registry, "the public registry")+" has under this name")
+	}
+	if f.Registry != "" {
+		return v // how it was published is known of public packages only
 	}
 	switch hasHistory := f.Ecosystem == string(api.EcoNPM) || f.Ecosystem == string(api.EcoPyPI); {
 	case !hasHistory:

@@ -90,7 +90,7 @@ func originFromGitConfig(dir string) string {
 		return ""
 	}
 	for {
-		if raw, err := os.ReadFile(filepath.Join(gitDir(abs), "config")); err == nil {
+		if raw, err := os.ReadFile(filepath.Join(commonDir(abs), "config")); err == nil {
 			return originURL(string(raw))
 		}
 		parent := filepath.Dir(abs)
@@ -101,24 +101,30 @@ func originFromGitConfig(dir string) string {
 	}
 }
 
-// gitDir returns the directory with the repository's config. In a submodule and a
-// worktree .git is a file that names it, and a worktree's names the main one in
-// turn.
-func gitDir(dir string) string {
+// commonDir returns the directory with the repository's config.
+func commonDir(dir string) string {
+	_, common := gitDirs(dir)
+	return common
+}
+
+// gitDirs returns where git keeps what belongs to this checkout, and what belongs
+// to the repository. In a submodule and a worktree .git is a file that names the
+// first, and a worktree's names the main one in turn.
+func gitDirs(dir string) (own, common string) {
 	git := filepath.Join(dir, ".git")
 	raw, err := os.ReadFile(git)
 	if err != nil {
-		return git // a directory, or nothing
+		return git, git // a directory, or nothing
 	}
 	target, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir: ")
 	if !ok {
-		return git
+		return git, git
 	}
 	target = absIn(dir, target)
 	if raw, err := os.ReadFile(filepath.Join(target, "commondir")); err == nil {
-		return absIn(target, strings.TrimSpace(string(raw)))
+		return target, absIn(target, strings.TrimSpace(string(raw)))
 	}
-	return target
+	return target, target
 }
 
 func absIn(dir, path string) string {

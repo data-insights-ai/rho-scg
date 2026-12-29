@@ -222,11 +222,14 @@ func readLock(dir, name string) ([]Package, error) {
 	out := make([]Package, 0, len(file.Tools))
 	for _, t := range file.Tools {
 		p := parseNPM(t.Reference)
-		p.Integrity, p.Address = t.Integrity, t.Address
+		p.Integrity, p.Address, p.Public = t.Integrity, t.Address, parser.PublicNPM(t.Host)
 		out = append(out, p)
 	}
 	for _, u := range file.Unsupported {
 		out = append(out, Package{Ecosystem: api.EcoNPM, Raw: u.Raw, Unclear: u.Reason})
+	}
+	for _, e := range file.Unclear {
+		out = append(out, Package{Ecosystem: api.EcoNPM, Raw: e.Raw, Unclear: e.Reason, Entry: e})
 	}
 	return out, nil
 }
@@ -237,14 +240,24 @@ func (p *Plan) compare(before, after, named []Package) {
 		if i < 0 {
 			n.Unclear = "would not come from the public registry in this project"
 		} else {
-			n.Integrity, n.Address = after[i].Integrity, after[i].Address
+			n.Integrity, n.Address, n.Public = after[i].Integrity, after[i].Address, after[i].Public
 		}
 		p.Named = append(p.Named, n)
 	}
+	type file struct {
+		reference, integrity, address string
+		public                        bool
+	}
+	fileOf := func(q Package) file { return file{q.Reference(), q.Integrity, q.Address, q.Public} }
+	had, isNamed := map[Package]bool{}, map[file]bool{}
+	for _, q := range before {
+		had[q] = true
+	}
+	for _, n := range p.Named {
+		isNamed[fileOf(n)] = true
+	}
 	for _, q := range after {
-		if !slices.Contains(before, q) && !slices.ContainsFunc(p.Named, func(n Package) bool {
-			return n.Reference() == q.Reference() && n.Integrity == q.Integrity && n.Address == q.Address
-		}) {
+		if !had[q] && !isNamed[fileOf(q)] {
 			p.Brought = append(p.Brought, q)
 		}
 	}

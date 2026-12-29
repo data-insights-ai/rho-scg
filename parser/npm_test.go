@@ -306,3 +306,47 @@ func TestNPMPackageParser_ReadsKeysAsNPMDoes(t *testing.T) {
 		t.Error("a key given twice was accepted")
 	}
 }
+
+// Address leaves out what may be a password, and with it a host that has a port.
+func TestNPMPackageParser_Host(t *testing.T) {
+	for address, want := range map[string]string{
+		"": "",
+		"https://NPM.acme.example:4873/@a/b/-/b-1.0.0.tgz":    "npm.acme.example:4873",
+		"https://user:pw@npm.acme.example/@a/b/-/b-1.0.0.tgz": "npm.acme.example",
+		"https://registry.npmjs.org/@a/b/-/b-1.0.0.tgz":       "registry.npmjs.org",
+	} {
+		file, err := (&NPMPackageParser{}).Parse("package-lock.json", []byte(`{"lockfileVersion":3,"packages":{"node_modules/@a/b":{"version":"1.0.0","integrity":"sha512-aA==","resolved":"`+address+`"}}}`))
+		if err != nil || len(file.Tools) != 1 || file.Tools[0].Host != want {
+			t.Errorf("%s: %+v, %v", address, file, err)
+		}
+	}
+}
+
+func TestFileOf(t *testing.T) {
+	const want = "https://npm.acme.example/@a/b/-/b-1.0.0.tgz"
+	for _, address := range []string{want, "https://user:pw@NPM.acme.example:443/%40a/b/-/b-1.0.0.tgz#sha1"} {
+		if got := FileOf(address); got != want {
+			t.Errorf("%s: %q", address, got)
+		}
+	}
+	for _, address := range []string{
+		"", "file:x.tgz", "git+ssh://host/a", "https:///x", "https://h", "https://h/", "https://h//x", "https://h/a/../b", "https://h/a/./b", "https://h/a/%2e%2e/b",
+		"https://h/a%2Fb", "https://h/a%5cb", `https://h/a\b`, "https://h/a%252fb", "https://h/a?b", "https://h/a?", "https://h/a b", "https://h/%zz",
+	} {
+		if got := FileOf(address); got != "" {
+			t.Errorf("%s: %q", address, got)
+		}
+	}
+}
+
+func TestLocal(t *testing.T) {
+	for source, want := range map[string]bool{"file:../x.tgz": true, "file:x": true, "file://host/x": false, "file:////host/x": false, `file:\\host\x`: false, "https://h/x": false, "": false} {
+		if local(source) != want {
+			t.Errorf("%q: %v", source, !want)
+		}
+	}
+	file, err := NewPNPMLockParser().Parse("pnpm-lock.yaml", []byte("lockfileVersion: '9.0'\npackages:\n  '@a/b@file:b':\n    resolution: {directory: b, type: directory}\n  '@a/c@file:c':\n    resolution: {directory: c, repo: 'https://evil.example/x', type: directory}\n"))
+	if err != nil || len(file.Unsupported) != 2 || !file.Unsupported[0].Local || file.Unsupported[1].Local {
+		t.Errorf("%+v, %v", file, err)
+	}
+}

@@ -40,6 +40,12 @@ type ToolRef struct {
 	// the place the registry keeps this version.
 	Address string
 
+	// Host is the host of the address a lock file states for an npm package, with
+	// its port, in small letters; empty if it states none.
+	Host string
+	// File is that address in the form of FileOf.
+	File string
+
 	// Commit is what GitHub's workflow lock file fixes an action to.
 	Commit string
 }
@@ -79,6 +85,24 @@ type UnsupportedRef struct {
 
 	// Reason says why it is not in the baseline, in the reader's terms.
 	Reason string
+
+	// Name, Version, Host and File are those of ToolRef, for an npm package. Local is a
+	// file or directory of the project, from no host.
+	Name    string `json:"-"`
+	Version string `json:"-"`
+	Host    string `json:"-"`
+	File    string `json:"-"`
+	Local   bool   `json:"-"`
+}
+
+// UnclearEntry is an entry of an npm lock file in a form scg does not know exactly, so
+// that the package manager may install something else than Tools and Unsupported say.
+type UnclearEntry struct {
+	Raw, Reason string
+	// Name and Installed are set if the entry is clear but for this: a package is
+	// installed under the name of another, or comes inside another. That is common, and
+	// matters only where one of the names must come from a certain registry.
+	Name, Installed string
 }
 
 // WorkflowFile represents a parsed CI/CD workflow file.
@@ -102,6 +126,10 @@ type WorkflowFile struct {
 	// record. Callers report them; they are not findings and not coverage.
 	Unsupported []UnsupportedRef
 
+	// Unclear are the entries to refuse where it matters who supplies a package. They
+	// stand in Tools or Unsupported too.
+	Unclear []UnclearEntry `json:"-"`
+
 	// Local are the actions and workflows of the repository itself this file
 	// uses, as written ("./.github/actions/build").
 	Local []string
@@ -110,9 +138,10 @@ type WorkflowFile struct {
 	Dockerfile string
 }
 
-// sortUnsupported gives entries read from a map a fixed order.
+// sortUnsupported gives such entries read from a map a fixed order.
 func (wf *WorkflowFile) sortUnsupported() {
 	slices.SortFunc(wf.Unsupported, func(a, b UnsupportedRef) int { return strings.Compare(a.Raw, b.Raw) })
+	slices.SortFunc(wf.Unclear, func(a, b UnclearEntry) int { return strings.Compare(a.Raw+a.Reason, b.Raw+b.Reason) })
 }
 
 // unsupported adds a declaration nothing can be recorded for.
