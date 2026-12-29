@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/data-insights-ai/rho-scg/api"
@@ -47,6 +48,10 @@ var planned = map[string]struct {
 	"pnpm": {"pnpm-lock.yaml", []string{"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"}, []string{"--lockfile-only", "--ignore-scripts"}, []string{"install", "--frozen-lockfile"}},
 }
 
+// waitDelay is how long the output of a package manager is read after it ended or
+// was stopped: what it started may live on and keep the pipe open.
+const waitDelay = 2 * time.Second
+
 // Plan has the package manager write a lock file in a copy of the project and
 // says what is new in it. Only the lock file tells where a package comes from:
 // one from any address may call itself by a known name.
@@ -80,7 +85,8 @@ func (m Manager) Plan(ctx context.Context, dir string, packages []Package) (Plan
 	}
 	cmd := exec.CommandContext(ctx, m.Name, append(m.Args(packages), how.args...)...)
 	cmd.Dir = work
-	if out, err := cmd.CombinedOutput(); err != nil {
+	cmd.WaitDelay = waitDelay
+	if out, err := cmd.CombinedOutput(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return Plan{}, fmt.Errorf("%s could not say what it would install: %s", m.Name, reason(out))
 	}
 	after, err := readLock(work, how.lock)

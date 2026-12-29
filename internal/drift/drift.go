@@ -78,6 +78,10 @@ func Detect(
 					continue
 				}
 
+				if got.Resolution == nil || got.Resolution.Hash == "" {
+					warnings = append(warnings, tool.Reference+" — the platform gave no digest")
+					continue
+				}
 				if got.Resolution.Hash != tool.Hash {
 					results = append(results, Result{
 						Ecosystem:  tool.Ecosystem,

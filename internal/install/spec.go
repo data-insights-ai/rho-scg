@@ -25,6 +25,8 @@ type Package struct {
 	// Integrity is what a lock file demands of the file, as npm writes it.
 	// Address is where it comes from, if not from where the registry keeps it.
 	Integrity, Address string
+	// Dir is where a command of Commands would install it, as far as that is known.
+	Dir string
 }
 
 // Reference is how the platform names it. Its version must be exact.

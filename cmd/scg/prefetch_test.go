@@ -59,8 +59,12 @@ func captureStdout(t *testing.T, fn func()) string {
 	old := os.Stdout
 	os.Stdout = w
 	defer func() { os.Stdout = old }()
+	read := make(chan string)
+	go func() { // while it writes: a pipe holds little
+		b, _ := io.ReadAll(r)
+		read <- string(b)
+	}()
 	fn()
 	_ = w.Close()
-	b, _ := io.ReadAll(r)
-	return string(b)
+	return <-read
 }

@@ -59,6 +59,11 @@ Before a command such as `npm install`, `pnpm add`, `npx`, `pip install`, `uv ad
 goes on as it would have; otherwise it asks you, or refuses, with the reason. If SCG
 cannot be reached, it asks.
 
+The policy is that of the directory the command installs into. `scg hook` follows
+`cd DIR &&` or `cd DIR;` with a directory written out, and one directory flag of the program
+that installs (`npm --prefix ../shop`); after anything else that may change the directory, such
+as `cd "$DIR"`, `eval`, `sudo -D` or a loop with `cd`, it asks you and looks nothing up.
+
 It also asks where it cannot tell which file or version would be installed: a name
 from a variable, another registry in the command, `--pre`, or a package that
 `package.json` already holds to a range. It checks the named packages by name and
@@ -104,7 +109,7 @@ rules:                     # allow, ask or block; what is not named stays at ask
 exceptions:
   - package: npm:left-pad@1.3.0   # or npm:left-pad for every version
     rule: install_script
-    reason: read by Dana, builds a native module
+    reason: read by the security team, builds a native module
     until: 2027-03-31             # the last day; leave it out for no end
 ```
 

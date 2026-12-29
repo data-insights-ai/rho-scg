@@ -21,6 +21,7 @@ import (
 
 	"github.com/data-insights-ai/rho-scg/api"
 	"github.com/data-insights-ai/rho-scg/internal/repo"
+	"github.com/data-insights-ai/rho-scg/parser"
 )
 
 // FileName is the policy of a repository, at its root.
@@ -142,6 +143,9 @@ func read(r io.Reader) (Policy, error) {
 	if len(data) > maxFile {
 		return Policy{}, errors.New("larger than 1 MB")
 	}
+	if err := parser.CheckYAML(data); err != nil {
+		return Policy{}, brief(err)
+	}
 	var file struct {
 		Version    int               `yaml:"version"`
 		MinimumAge string            `yaml:"minimum_age"`
@@ -154,10 +158,7 @@ func read(r io.Reader) (Policy, error) {
 		if errors.Is(err, io.EOF) {
 			return Policy{}, errors.New("empty; it needs at least version: 1")
 		}
-		return Policy{}, err
-	}
-	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return Policy{}, errors.New("there is more than one document in it; only one is read")
+		return Policy{}, brief(err)
 	}
 	if file.Version != 1 {
 		return Policy{}, fmt.Errorf("version is %d; this scg reads version 1", file.Version)
@@ -216,6 +217,15 @@ func read(r io.Reader) (Policy, error) {
 		p.Exceptions = append(p.Exceptions, e)
 	}
 	return p, nil
+}
+
+// brief shortens an error: the decoder names every value it cannot read.
+func brief(err error) error {
+	const most = 1000
+	if text := err.Error(); len(text) > most {
+		return errors.New(strings.ToValidUTF8(text[:most], "") + " ...")
+	}
+	return err
 }
 
 // age reads 3d, 2w or 36h.

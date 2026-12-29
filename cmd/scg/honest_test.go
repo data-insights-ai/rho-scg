@@ -178,7 +178,7 @@ func TestExitCodes_UsageAndOutage(t *testing.T) {
 	if err := runCheck(ctx, []string{"-h"}); !errors.Is(err, flag.ErrHelp) {
 		t.Errorf("-h: %v", err)
 	}
-	for _, err := range []error{platform.ErrUnavailable, platform.ErrRateLimited, context.Canceled} {
+	for _, err := range []error{platform.ErrUnavailable, platform.ErrRateLimited, platform.ErrNotEntitled, context.Canceled} {
 		if code := exitCodeFor(fmt.Errorf("resolve: %w", err)); code != ExitOperational {
 			t.Errorf("%v: exit %d", err, code)
 		}

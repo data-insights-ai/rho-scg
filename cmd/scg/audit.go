@@ -55,7 +55,7 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 	}
 	report.NotCovered(os.Stdout, workflows)
 	report.Notices(os.Stdout, out.Notices)
-	issues := len(out.Drift) + len(out.Violations) + len(out.Selection)
+	issues := out.Issues()
 	report.Audit(os.Stdout, workflows, out, issues)
 
 	// A finding is reported before incompleteness: a confirmed drift or a

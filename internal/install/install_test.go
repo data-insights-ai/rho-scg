@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/data-insights-ai/rho-scg/api"
 )
@@ -392,5 +393,125 @@ func TestElsewhere(t *testing.T) {
 func TestReason(t *testing.T) {
 	if got := reason([]byte("Progress: resolved 1\n ERR_PNPM_FETCH_404  http://x/\x1b[31mRED\n")); got != " ERR_PNPM_FETCH_404  http://x/[31mRED" {
 		t.Errorf("%q", got)
+	}
+}
+
+// Whose policy applies depends on where a command installs.
+func TestCommands_Dir(t *testing.T) {
+	t.Setenv("HOME", "/home/dana")
+	for command, want := range map[string]string{
+		"npm i a":                                          "/w",
+		"cd web && npm i a":                                "/w/web",
+		"cd web; cd ../api; npm i a":                       "/w/api",
+		"cd /x/y && npm i a && cd z && npm i b":            "/x/y /x/y/z",
+		"npm --prefix ../shop i a; npm i b":                "/shop /w",
+		"npm i a --prefix=/shop":                           "/shop",
+		"cd web && npm i --prefix sub a":                   "/w/web/sub",
+		"npx --prefix /shop a":                             "/shop",
+		"pnpm -C web add a":                                "/w/web",
+		"pnpm --dir=web add a":                             "/w/web",
+		"yarn --cwd web add a":                             "/w/web",
+		"bun add --cwd web a":                              "/w/web",
+		"uv add --directory web a":                         "/w/web",
+		"uvx --directory web a":                            "/w/web",
+		"uv run --project web --with a x.py":               "/w/web",
+		"uv --directory web run pip install a":             "?",
+		"poetry -C web add a":                              "/w/web",
+		"pdm add -p web a":                                 "/w/web",
+		"pip install --prefix /usr/local a":                "/w",
+		"echo a | (cd web && xargs npm i)":                 "/w/web",
+		"(cd web && npm i a) && npm i b":                   "/w/web /w",
+		"(cd web; (cd x; npm i a); npm i b)":               "/w/web/x /w/web",
+		"echo $(cd web && npm i a) && npm i b":             "/w/web /w",
+		"echo \"$(cd web && npm i a)\"; npm i b":           "/w/web /w",
+		"echo `cd web; npm i a`; npm i b":                  "/w/web /w",
+		"bash -c 'cd web && npm i a'; npm i b":             "/w/web /w",
+		"bash <<EOF\ncd web\nnpm i a\nEOF\nnpm i b":        "/w/web /w",
+		"case x in x) cd web;; esac; npm i a":              "?",
+		"npm -C web i a":                                   "/w/web",
+		"npx -C web a":                                     "/w/web",
+		"cd web 2>/dev/null; npm i a 2>&1 | tail; npm i b": "/w/web /w/web",
+		"cd web && npm i a || npm i b":                     "/w/web /w/web",
+		"npm run dev & npm i a":                            "/w",
+		"source .venv/bin/activate && pip install a":       "/w",
+		"if true; then npm i a; fi":                        "/w",
+		"cd ~/shop && npm i a":                             "/home/dana/shop",
+		"npm --prefix ~/shop i a":                          "/home/dana/shop",
+		"npx -p a --prefix ../shop b":                      "/shop",
+		"uv run --with a --project ../shop x.py":           "/shop",
+		"cd \"$DIR\" && npm i a; cd /x; npm i b":           "? /x",
+		"cd \"$DIR\"; cd web; npm i a":                     "?",
+
+		// Whatever else may change the directory.
+		"cd $(git rev-parse --show-toplevel) && npm i a": "?",
+		"cd ~dana/shop && npm i a":                       "?",
+		"cd && npm i a":                                  "?",
+		"cd - && npm i a":                                "?",
+		"cd -P web && npm i a":                           "?",
+		"cd web & npm i a":                               "?",
+		"cd web && npm run dev & npm i a":                "?",
+		"cd web | npm i a":                               "?",
+		"true | cd web; npm i a":                         "?",
+		"cd web || npm i a":                              "?",
+		"false || cd web; npm i a":                       "?",
+		"(cd web & npm i a); npm i b":                    "? /w",
+		"time cd web; npm i a":                           "?",
+		"CDPATH=/x cd web; npm i a":                      "?",
+		"export CDPATH=/x; cd web; npm i a":              "?",
+		"UV_PROJECT=../shop uv add a":                    "?",
+		"pushd web; npm i a":                             "?",
+		"popd; npm i a":                                  "?",
+		"eval \"cd web\"; npm i a":                       "?",
+		". ./env.sh; npm i a":                            "?",
+		"npm i a; if true; then cd web; fi; npm i b":     "? ?",
+		"function f {\ncd web\n}\nnpm i a":               "?",
+		"for d in a b; do npm i a; cd ..; done":          "?",
+		"f() {\ncd web\n}\nnpm i a":                      "?",
+		"npm --prefix \"$DIR\" i a; npm i b":             "? /w",
+		"npm --prefix=~/shop i a":                        "?",
+		"npm --prefix a -C b i a":                        "?",
+		"uv --directory a --project b add a":             "?",
+		"pnpm -Cweb add a":                               "?",
+		"pnpm -C web exec npm i a":                       "?",
+		"npx -C web pnpm add a":                          "? /w/web",
+		"env -C web npm i a; npm i b":                    "? /w",
+		"env --chdir=web npm i a":                        "?",
+		"env -Cweb npm i a":                              "?",
+		"sudo -D web npm i a":                            "?",
+		"sudo -i npm i a":                                "?",
+		"conda run --cwd web pip install a":              "?",
+		"conda run -n x pip install a":                   "/w",
+	} {
+		var got []string
+		for _, p := range Commands(command, "/w") {
+			dir := filepath.ToSlash(p.Dir)
+			if p.Unclear == inUnknown {
+				dir = "?"
+			}
+			got = append(got, dir)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %q; want %q", command, got, want)
+		}
+	}
+}
+
+// What a package manager leaves running keeps its output open.
+func TestPlan_DoesNotWaitForWhatIsLeftRunning(t *testing.T) {
+	bin, dir := t.TempDir(), t.TempDir()
+	script := "#!/bin/sh\nsleep 20 &\necho '{\"packages\":{}}' > package-lock.json\n"
+	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(script), 0o755); err != nil { //nolint:gosec // it has to run
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	start := time.Now()
+	if _, err := (Manager{Name: "npm"}).Plan(t.Context(), dir, nil); err != nil {
+		t.Error(err)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("it took %s", took)
 	}
 }

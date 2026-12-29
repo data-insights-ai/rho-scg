@@ -155,3 +155,32 @@ func TestDoCheck_HonoursDeadline(t *testing.T) {
 		t.Errorf("took %v; the deadline did not bound the run", elapsed)
 	}
 }
+
+// Time that ran out for one dependency does not hide what was found about another.
+func TestTimeout_KeepsWhatWasFound(t *testing.T) {
+	p := newProject(t, map[string]string{ci: "jobs: {a: {steps: [{uses: good/moved@v1}, {uses: good/hangs@v1}]}}"})
+	moved := "sha512-other"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method != http.MethodGet:
+			http.NotFound(w, r)
+		case strings.Contains(r.URL.Path, "hangs"):
+			<-r.Context().Done()
+		default:
+			_, _ = w.Write([]byte(`{"hash":"` + moved + `","algorithm":"sha256"}`))
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("SCG_PLATFORM_URL", srv.URL)
+	args := []string{"--workflows", p.workflows, "--lockfile", p.lock, "--timeout", "1s"}
+	for name, run := range map[string]func(context.Context, []string) error{"check": runCheck, "audit": runAudit} {
+		moved = "sha512-other"
+		if err := run(t.Context(), args); exitCodeFor(err) != ExitFinding {
+			t.Errorf("%s with drift: %v", name, err)
+		}
+		moved = p.hash
+		if err := run(t.Context(), args); exitCodeFor(err) != ExitOperational {
+			t.Errorf("%s without: %v", name, err)
+		}
+	}
+}
