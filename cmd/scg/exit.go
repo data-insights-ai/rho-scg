@@ -77,7 +77,7 @@ func exitCodeFor(err error) int {
 	}
 	// The platform not answering says nothing about a dependency, whichever
 	// command asked.
-	for _, outage := range []error{platform.ErrUnavailable, platform.ErrRateLimited, platform.ErrUnauthorized, platform.ErrNotConfigured, context.Canceled, context.DeadlineExceeded} {
+	for _, outage := range []error{platform.ErrUnavailable, platform.ErrRateLimited, platform.ErrUnauthorized, platform.ErrNotEntitled, platform.ErrNotConfigured, context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, outage) {
 			return ExitOperational
 		}
