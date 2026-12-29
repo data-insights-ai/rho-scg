@@ -10,6 +10,11 @@ func TestLoad_Defaults(t *testing.T) {
 	for _, k := range []string{"SCG_API_KEY", "SCG_PLATFORM_URL", "SCG_LOCKFILE", "SCG_WORKFLOW_DIR"} {
 		t.Setenv(k, "")
 	}
+	// Not the key of whoever runs the tests and is logged in.
+	home := t.TempDir()
+	for _, k := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(k, home)
+	}
 
 	cfg := Load()
 
