@@ -94,6 +94,8 @@ minimum_age: 7d            # h, d or w
 rules:                     # allow, ask or block; what is not named stays at ask
   recent: block            # younger than minimum_age
   provenance_lost: block   # published by hand, where earlier versions came from CI
+  provenance_invalid: block # its proof of where it was built does not hold for this file
+  other_source: ask        # built from another repository than the version before it
   new_publisher: ask       # by somebody who published no earlier version
   install_script: ask      # runs a script at install, no earlier version did
   new_dependency: ask      # brings in a package that is itself only days old
@@ -149,5 +151,5 @@ exit code 2, unless it found something else. If `.scg.yaml` cannot be read, the 
 with exit code 2 before it asks about any package, because that file can declare private ones. What passes only because of an exception is listed.
 
 SCG knows most about npm. PyPI does not say who published a version, so of these only
-`recent`, `provenance_lost`, `file_added` and `yanked` occur there; for GitHub Actions
+`recent`, `provenance_lost`, `provenance_invalid`, `other_source`, `file_added` and `yanked` occur there; for GitHub Actions
 only `off_branch`.

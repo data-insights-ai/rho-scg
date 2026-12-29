@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Rules `other_source` and `provenance_invalid` in `.scg.yaml`: a version on npm or PyPI
+  was built from another repository than the one before it, or its proof of where it was
+  built does not hold. Both ask by default.
+
 ## [0.13.0] - 2026-12-29
 
 ### Added
