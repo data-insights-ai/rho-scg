@@ -109,7 +109,7 @@ exceptions:
   - package: npm:left-pad@1.3.0   # or npm:left-pad for every version
     rule: install_script
     reason: builds a native module, read the script
-    by: Dana Example              # who accepted it; may be left out
+    by: security team             # who accepted it; may be left out
     until: 2027-03-31             # the last day; leave it out for no end
 ```
 
@@ -122,6 +122,8 @@ root of the repository; without a repository, in the current directory only.
 
 The answers show an exception with its reason and with `by`. `by` is text like the
 reason: SCG does not check who wrote it. The history of the file in git does.
+A team is enough; a person need not be named. `scg check --record` puts both texts into the
+signed record, which nobody can change afterwards.
 
 ### The policy of the organization
 
