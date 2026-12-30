@@ -220,8 +220,12 @@ const (
 	maxBatchBytes = 200 << 10
 )
 
-// FetchProfile fetches a curated security profile from the platform.
+// FetchProfile fetches the security profile that applies: the one of the
+// organization if it has written its own, else the curated one.
 func (c *Client) FetchProfile(ctx context.Context, ecosystem, reference string) (*api.ProfileResponse, error) {
+	if c.unproven {
+		return nil, ErrNoWorkflowToken
+	}
 	if err := c.checkPublic(ecosystem, reference); err != nil {
 		return nil, err
 	}

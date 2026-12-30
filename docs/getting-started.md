@@ -104,7 +104,7 @@ the policy of your organization, so the check ends as incomplete (exit code 2). 
 without an account and without that policy, name the organization only for your own branches:
 
 ```yaml
-      SCG_ORGANIZATION: ${{ !github.event.pull_request.head.repo.fork && '00000000-0000-0000-0000-000000000000' || '' }}
+      SCG_ORGANIZATION: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '00000000-0000-0000-0000-000000000000' || '' }}
 ```
 
 `SCG_API_KEY` goes first if both are set.

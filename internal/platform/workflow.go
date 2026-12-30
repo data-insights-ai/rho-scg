@@ -52,8 +52,8 @@ func GitHubWorkflow(organization string) *Workflow {
 var ErrNoWorkflowToken = errors.New("SCG_ORGANIZATION is set, but GitHub gives this job no token: it needs the permission id-token: write, and pull requests from forks never get one")
 
 // ActFor has the client prove itself as a workflow; an API key goes first. With a
-// nil workflow it asks without an account, and OrganizationPolicy says that the
-// policy is missing.
+// nil workflow it asks without an account, and what the organization decides, its
+// policy and its profiles, is an error rather than silently left out.
 func (c *Client) ActFor(w *Workflow) {
 	if c.apiKey == "" {
 		c.workflow, c.unproven = w, w == nil

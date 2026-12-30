@@ -81,4 +81,11 @@ func TestWorkflow_NoTokenIsNoFinding(t *testing.T) {
 	if GitHubWorkflow("org-1") != nil {
 		t.Error("a job without the permission has a token")
 	}
+	c.ActFor(nil)
+	if _, err := c.OrganizationPolicy(t.Context()); !errors.Is(err, ErrNoWorkflowToken) {
+		t.Errorf("the policy of the organization is left out: %v", err)
+	}
+	if _, err := c.FetchProfile(t.Context(), "github_action", "actions/checkout"); !errors.Is(err, ErrNoWorkflowToken) {
+		t.Errorf("the profile of the organization is left out: %v", err)
+	}
 }
