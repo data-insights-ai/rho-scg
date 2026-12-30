@@ -74,7 +74,8 @@ jobs:
       # A finding (exit 1) fails the job. An SCG operational failure (exit 2:
       # platform unreachable, budget spent, data past its freshness budget)
       # is a warning here: it says nothing about this repository and must not
-      # block merging CLI changes.
+      # block merging CLI changes. The daily run fails on it, so that somebody
+      # notices when nothing is checked any more.
       - name: verify our own lockfile
         env:
           SCG_ORGANIZATION: 01a1ab58-7ef7-7040-b601-333147dc9f54
@@ -83,7 +84,7 @@ jobs:
           ./scg check --verbose
           code=$?
           set -e
-          if [ "$code" -eq 2 ]; then
+          if [ "$code" -eq 2 ] && [ "$GITHUB_EVENT_NAME" != schedule ]; then
             echo "::warning::scg check could not complete (exit 2): SCG operational failure, not a finding"
             exit 0
           fi
