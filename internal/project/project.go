@@ -424,13 +424,13 @@ func cargoSources(dir string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, name := range []string{"config.toml", "config"} {
 		var all []string
-		seen := map[string]bool{}
+		seen := map[string]bool{} // by the path as written: what a file includes lies beside that
 		files := []parser.CargoInclude{{Path: filepath.Join(dir, name), Optional: true}}
 		for i := 0; i < len(files); i++ {
 			file := files[i].Path
 			real, err := filepath.EvalSymlinks(file)
 			switch {
-			case errors.Is(err, fs.ErrNotExist) && files[i].Optional, err == nil && seen[real]:
+			case errors.Is(err, fs.ErrNotExist) && files[i].Optional, seen[file]:
 				continue
 			case err != nil || !isRegularFile(real):
 				all = append(all, fmt.Sprintf("include-not-read:%q", strings.TrimPrefix(file, dir)))
@@ -438,7 +438,7 @@ func cargoSources(dir string) (map[string]string, error) {
 			case len(seen) == maxIncludes:
 				return nil, fault.Operationalf("%s includes more than %d files", filepath.Join(dir, name), maxIncludes)
 			}
-			seen[real] = true
+			seen[file] = true
 			content, err := readFile(real)
 			if err != nil {
 				return nil, err
@@ -450,7 +450,8 @@ func cargoSources(dir string) (map[string]string, error) {
 			for _, include := range includes {
 				if include.Path = filepath.FromSlash(include.Path); !filepath.IsAbs(include.Path) {
 					// Not cleaned: behind a link, ".." is another directory.
-					include.Path = filepath.Dir(file) + string(filepath.Separator) + include.Path
+					parent, _ := filepath.Split(file)
+					include.Path = parent + include.Path
 				}
 				files = append(files, include)
 			}

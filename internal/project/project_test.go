@@ -347,6 +347,21 @@ func TestRead_CargoConfigurationElsewhere(t *testing.T) {
 	if got := read(sub); len(got) != 2 || !strings.Contains(got[0], "paths") {
 		t.Errorf("a file behind a link: %q", got)
 	}
+	write("other/x.toml", "include = \"y.toml\"\n")
+	write("other/y.toml", "paths = [\"y\"]\n")
+	write("y.toml", "")
+	if got := read(sub); len(got) != 2 || !strings.Contains(got[0], "paths") {
+		t.Errorf("a file beside one behind a link: %q", got)
+	}
+	write(".cargo/config.toml", "include = [\"a.toml\", \"../k/b.toml\"]\n")
+	write(".cargo/a.toml", "include = [{path = \"s.toml\", optional = true}]\n")
+	write("k/s.toml", "paths = [\"s\"]\n")
+	if err := os.Symlink(filepath.Join("..", ".cargo", "a.toml"), filepath.Join(top, "k", "b.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(sub); len(got) != 2 || !strings.Contains(got[0], "paths") {
+		t.Errorf("one file by two paths: %q", got)
+	}
 	if got := read(filepath.Join(top, "link")); len(got) != 2 || !strings.Contains(got[0], "../.cargo/config.toml paths") {
 		t.Errorf("above the target of a link: %q", got)
 	}
