@@ -204,6 +204,40 @@ func TestRead_CoversWhatGitHubLocks(t *testing.T) {
 	}
 }
 
+// Cargo.lock does not say where a crate without a source lies, and Cargo's own
+// configuration can take crates from elsewhere.
+func TestRead_Crates(t *testing.T) {
+	root := t.TempDir()
+	for file, content := range map[string]string{
+		"Cargo.lock":             "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n[[package]]\nname = \"core\"\nversion = \"0.1.0\"\n[[package]]\nname = \"gone\"\nversion = \"1.0.0\"\n",
+		"Cargo.toml":             "[package]\nname = \"app\"\n",
+		"crates/a/Cargo.toml":    "[package]\nname = \"core\"\nversion.workspace = true\n",
+		"vendor/gone/Cargo.toml": "[package]\nname = \"gone\"\n",
+		".cargo/config.toml":     "[source.crates-io]\nreplace-with = \"v\"\n[source.v]\ndirectory = \"vendor\"\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := Read(root, filepath.Join(root, ".github", "workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, wf := range files {
+		for _, u := range wf.Unsupported {
+			got = append(got, u.Raw)
+		}
+	}
+	if len(got) != 2 || got[0] != "gone without a source" || !strings.HasPrefix(got[1], ".cargo/config.toml source") {
+		t.Errorf("%q", got)
+	}
+}
+
 // Go builds what lies in vendor and compares it with nothing, so go.sum does not
 // speak for it.
 func TestDiscoverProjectFiles_GoVendor(t *testing.T) {
@@ -231,5 +265,61 @@ func TestDiscoverProjectFiles_GoVendor(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("not covered: %q, want %q", got, want)
+	}
+}
+
+// Cargo reads its configuration in every directory up from the project, and in the files
+// that one includes.
+func TestRead_CargoConfigurationElsewhere(t *testing.T) {
+	top := t.TempDir()
+	write := func(file, content string) {
+		t.Helper()
+		path := filepath.Join(top, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".git/HEAD", "ref: refs/heads/main\n")
+	write("sub/Cargo.lock", "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n")
+	write("sub/Cargo.toml", "[package]\nname = \"app\"\n")
+	write("sub/template/.cargo/config.toml", "target = {{ target }}\n")
+	write(".cargo/config.toml", "include = \"more.toml\"\n")
+	read := func(root string) []string {
+		t.Helper()
+		files, err := Read(root, filepath.Join(root, ".github", "workflows"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, wf := range files {
+			for _, u := range wf.Unsupported {
+				got = append(got, u.Raw)
+			}
+		}
+		return got
+	}
+	sub := filepath.Join(top, "sub")
+	write(".cargo/more.toml", "[build]\njobs = 2\n")
+	if got := read(sub); len(got) != 1 || !strings.HasPrefix(got[0], "template/.cargo/config.toml unreadable") {
+		t.Errorf("harmless above: %q", got)
+	}
+	write(".cargo/more.toml", "[source.crates-io]\nreplace-with = \"v\"\n")
+	first := read(sub)
+	if len(first) != 2 || !strings.HasPrefix(first[0], "../.cargo/config.toml source") {
+		t.Fatalf("above: %q", first)
+	}
+	write(".cargo/more.toml", "[source.crates-io]\nreplace-with = \"w\"\n")
+	if second := read(sub); len(second) != 2 || second[0] == first[0] {
+		t.Errorf("a changed include looks the same: %q", second)
+	}
+	link := filepath.Join(top, "link")
+	if err := os.Symlink("sub", link); err != nil {
+		t.Skip("no symbolic links here")
+	}
+	if got := read(link); len(got) != 2 {
+		t.Errorf("through a link: %q", got)
 	}
 }

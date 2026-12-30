@@ -138,6 +138,10 @@ type WorkflowFile struct {
 	// uses, as written ("./.github/actions/build").
 	Local []string
 
+	// LocalCrates are the packages of a Cargo.lock without a source. Whoever has the
+	// repository can tell which lie in it.
+	LocalCrates []string
+
 	// Dockerfile is the one a local action is built from, relative to it.
 	Dockerfile string
 }

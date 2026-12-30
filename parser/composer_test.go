@@ -69,6 +69,16 @@ func TestComposerLock_AnAddressThatDoesNotFixTheCommit(t *testing.T) {
 	}
 }
 
+// A checksum is the only thing that fixes a file from another host: without it the
+// declaration is another one.
+func TestComposerLock_AChecksumIsNamed(t *testing.T) {
+	elsewhere := strings.Replace(monolog, "https://api.github.com/repos/Seldaek/monolog/zipball/"+commitA, "https://dl.acme.example/x.zip", 1)
+	with := composer(t, strings.Replace(elsewhere, `"shasum":""`, `"shasum":"`+commitB+`"`, 1)).Unsupported
+	if without := composer(t, elsewhere).Unsupported; len(with) != 1 || len(without) != 1 || with[0].Raw == without[0].Raw {
+		t.Errorf("%+v, %+v", with, without)
+	}
+}
+
 // What is not covered is compared by its text: another commit of a branch is a change.
 func TestComposerLock_ABranchNamesItsCommit(t *testing.T) {
 	branch := strings.Replace(monolog, `"3.14.0"`, `"dev-main"`, 1)

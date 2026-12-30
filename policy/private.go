@@ -120,11 +120,15 @@ func PlainName(ecosystem, s string) string {
 			s = s[:i]
 		}
 		s = separator.ReplaceAllString(s, "-")
-	case string(api.EcoGo), string(api.EcoComposer):
+	case string(api.EcoGo):
 		s, _, _ = strings.Cut(s, "@")
-	case string(api.EcoCargo): // crates.io takes no notice of - and _ either
-		s, _, _ = strings.Cut(s, "@")
-		s = strings.ReplaceAll(s, "_", "-")
+	case string(api.EcoCargo), string(api.EcoComposer): // what is not covered has a space there
+		if i := strings.IndexAny(s, "@ "); i >= 0 {
+			s = s[:i]
+		}
+		if ecosystem == string(api.EcoCargo) { // crates.io takes no notice of - and _ either
+			s = strings.ReplaceAll(s, "_", "-")
+		}
 	case string(api.EcoDocker):
 		s = strings.TrimPrefix(s, "docker://")
 		for _, hub := range []string{"docker.io/", "index.docker.io/", "registry-1.docker.io/", "library/"} {

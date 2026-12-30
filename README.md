@@ -184,7 +184,7 @@ about SCG's availability.
 | npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` | Implemented |
 | PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements*.txt` (only the pinned lines) | Implemented |
 | Go | `go.sum`, `go.work.sum`: the modules a build takes code from, not those only looked at to choose versions. Copies in `vendor` are listed as not covered | Implemented |
-| Rust | `Cargo.lock` | Implemented |
+| Rust | `Cargo.lock`; crates that `.cargo/config.toml` takes from elsewhere, such as a vendor directory, are listed as not covered | Implemented |
 | PHP | `composer.lock`: Packagist names a commit and no checksum, so an entry counts only if its address fixes the commit (GitHub, GitLab.com, Bitbucket) | Implemented |
 | Helm | `Chart.yaml` | Planned |
 

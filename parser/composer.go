@@ -38,6 +38,7 @@ type composerOrigin struct {
 	Type      string `json:"type"`
 	URL       string `json:"url"`
 	Reference string `json:"reference"`
+	Checksum  string `json:"shasum"`
 	// Mirrors are asked before URL.
 	Mirrors []any `json:"mirrors"`
 }
@@ -114,7 +115,7 @@ func (p composerPackage) origin(name string) (commit, raw, reason string) {
 	// Composer takes either: the archive, or with --prefer-source the repository.
 	if p.Dist != nil {
 		if commit = p.Dist.archived(); commit == "" {
-			return "", raw, "its address does not fix which commit is downloaded, and Composer does not check it"
+			return "", raw, "its address does not fix which commit is downloaded, so it cannot be compared with Packagist"
 		}
 	}
 	if p.Source != nil {
@@ -128,11 +129,17 @@ func (p composerPackage) origin(name string) (commit, raw, reason string) {
 
 func (p composerPackage) addresses() string {
 	var out strings.Builder
-	for _, o := range []*composerOrigin{p.Dist, p.Source} {
-		if o != nil {
-			out.WriteString(" " + o.URL + " " + o.Reference)
+	for i, o := range []*composerOrigin{p.Dist, p.Source} {
+		if o == nil {
+			continue
 		}
-		if o != nil && len(o.Mirrors) > 0 {
+		out.WriteString([]string{" dist", " source"}[i])
+		for _, part := range []string{o.Type, o.URL, o.Reference, o.Checksum} {
+			if part != "" {
+				out.WriteString(" " + part)
+			}
+		}
+		if len(o.Mirrors) > 0 {
 			out.WriteString(" " + mark("mirrors", fmt.Sprint(o.Mirrors...)))
 		}
 	}
