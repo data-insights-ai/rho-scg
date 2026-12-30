@@ -51,7 +51,7 @@ func (p *CargoLockParser) Parse(path string, content []byte) (*WorkflowFile, err
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	wf := &WorkflowFile{Path: path, Type: "cargo"}
-	seen := map[string]bool{}
+	seen, local := map[string]bool{}, map[string]bool{}
 	for _, pkg := range packages {
 		c, err := readCrate(pkg, sums)
 		if err != nil {
@@ -61,6 +61,13 @@ func (p *CargoLockParser) Parse(path string, content []byte) (*WorkflowFile, err
 			continue
 		} else {
 			seen[key] = true
+		}
+		if c.source == "" && c.replace == "" {
+			if !local[c.name] {
+				local[c.name] = true
+				wf.LocalCrates = append(wf.LocalCrates, c.name)
+			}
+			continue
 		}
 		wf.addCrate(c)
 	}
@@ -148,10 +155,6 @@ func (wf *WorkflowFile) addCrate(c crate) {
 	switch {
 	case c.replace != "":
 		wf.unsupported("cargo", strings.TrimSpace(raw+" "+c.source+" "+c.checksum)+" replaced by "+c.replace, "Cargo.toml replaces it, so Cargo builds something else")
-	case c.source == "":
-		if !slices.Contains(wf.LocalCrates, c.name) {
-			wf.LocalCrates = append(wf.LocalCrates, c.name)
-		}
 	case !slices.Contains(cratesIO, c.source):
 		wf.unsupported("cargo", strings.TrimSpace(raw+" "+c.source+" "+c.checksum), "not from crates.io (another registry or version control), so it cannot be compared with it")
 	case !crateNamePattern.MatchString(c.name) || !crateVersionPattern.MatchString(c.version):
