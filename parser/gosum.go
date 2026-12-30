@@ -29,6 +29,7 @@ var (
 	goModulePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*(/[A-Za-z0-9._~-]+)*$`)
 	goVersionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$`)
 	goHashPattern    = regexp.MustCompile(`^h1:[A-Za-z0-9+/]{43}=$`)
+	hexPattern       = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
 // Parse extracts the modules whose code Go verifies. Those of which only go.mod was
@@ -69,11 +70,7 @@ func (p *GoSumParser) Parse(path string, content []byte) (*WorkflowFile, error) 
 			})
 		}
 	}
-	wf.sortUnsupported()
-	if len(wf.Tools) > 0 {
-		slices.SortStableFunc(wf.Tools, func(a, b ToolRef) int { return strings.Compare(a.Reference, b.Reference) })
-		wf.Steps = []StepDef{{Name: "dependencies", Job: "go-mod-download"}}
-	}
+	wf.finish("go-mod-download")
 	return wf, nil
 }
 
@@ -83,6 +80,12 @@ func (p *GoSumParser) Parse(path string, content []byte) (*WorkflowFile, error) 
 func OtherDigest(demanded, published string) string {
 	if goHashPattern.MatchString(published) {
 		if goHashPattern.MatchString(demanded) && demanded != published {
+			return demanded
+		}
+		return ""
+	}
+	if hexPattern.MatchString(published) { // a crate's checksum, the commit of a PHP package
+		if hexPattern.MatchString(demanded) && demanded != published {
 			return demanded
 		}
 		return ""

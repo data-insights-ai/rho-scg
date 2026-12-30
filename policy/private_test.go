@@ -19,6 +19,9 @@ private:
   - {package: "go_module:github.com/Acme/*"}
   - {package: "go_module:git.acme.example"}
   - {package: "go_module:github.com/other/tool"}
+  - {package: "cargo:acme_*"}
+  - {package: "composer:Acme/*"}
+  - {package: "composer:other/tool"}
 `
 
 func TestPrivateRegistry(t *testing.T) {
@@ -41,6 +44,8 @@ func TestPrivateRegistry(t *testing.T) {
 		"go_module git.acme.example/a/b@v1.0.0": none, "go_module git.acme.example.evil.example/a@v1.0.0": public,
 		"go_module github.com/other/tool@v1.0.0": none, "go_module github.com/other/tool/v2@v2.0.0": none, "go_module github.com/other/tools@v1.0.0": public,
 		"go_module x.example/a?b=github.com/acme/x@v1.0.0": none,
+		"cargo acme-core@1.0.0":                            none, "cargo Acme_core": none, "cargo acme": public, "cargo acme-core 1.0.0 registry+https://x.example": none, "composer acme/ui 1.0.0 dist zip https://x.example/y": none,
+		"composer acme/ui@1.0.0": none, "composer ACME/ui@v1": none, "composer acmee/ui@1.0.0": public, "composer other/tool@1.0.0": none, "composer other/tools": public,
 	} {
 		eco, name, _ := strings.Cut(declaration, " ")
 		registry, private := p.PrivateRegistry(eco, name)
@@ -55,11 +60,14 @@ func TestPrivateRegistry(t *testing.T) {
 
 func TestRead_RefusesUnclearPrivatePackages(t *testing.T) {
 	for entry, want := range map[string]string{
-		`{package: "npm:*", registry: "https://a.example"}`:                    "not like",
-		`{package: "npm:@acme*", registry: "https://a.example"}`:               "not like",
-		`{package: "npm:@acme", registry: "https://a.example"}`:                "not like",
-		`{package: "npm:@acme/*/x", registry: "https://a.example"}`:            "not like",
-		`{package: "cargo:acme", registry: "https://a.example"}`:               "not like",
+		`{package: "npm:*", registry: "https://a.example"}`:         "not like",
+		`{package: "npm:@acme*", registry: "https://a.example"}`:    "not like",
+		`{package: "npm:@acme", registry: "https://a.example"}`:     "not like",
+		`{package: "npm:@acme/*/x", registry: "https://a.example"}`: "not like",
+		`{package: "cargo:acme", registry: "https://a.example"}`:    "npm only",
+		`{package: "cargo:*"}`:                                                 "not like",
+		`{package: "composer:acme"}`:                                           "not like",
+		`{package: "gem:acme"}`:                                                "not like",
 		`{package: "docker:registry.acme.example"}`:                            "without an image",
 		`{package: "docker:registry.acme.example*"}`:                           "not like",
 		`{package: "docker:registry.acme.example/*", registry: "https://a.b"}`: "npm only",
@@ -100,7 +108,20 @@ func TestRead_OrganizationsDeclareNoRegistry(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(ofRepository), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := Find(dir); err != nil || len(p.Private) != 9 {
+	if p, err := Find(dir); err != nil || len(p.Private) != 12 {
 		t.Errorf("the file of a repository: %d entries, %v", len(p.Private), err)
+	}
+}
+
+// What is not covered is remembered by its name, whatever follows it.
+func TestPlainName_CratesAndPHP(t *testing.T) {
+	for declaration, want := range map[string]string{
+		"cargo Acme_x 1.0.0 registry+https://crates.acme.example": "acme-x", "cargo acme-x@1.0.0": "acme-x",
+		"composer acme/x 1.0.0 dist zip https://a.example/@x": "acme/x", "composer Acme/x@1.0.0": "acme/x",
+	} {
+		eco, text, _ := strings.Cut(declaration, " ")
+		if got := PlainName(eco, text); got != want {
+			t.Errorf("%s: %q", declaration, got)
+		}
 	}
 }

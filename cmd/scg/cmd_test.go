@@ -122,9 +122,7 @@ func TestDoCheck_MissingLockfile(t *testing.T) {
 
 func TestBuildResolvers_CoversEveryLockedEcosystem(t *testing.T) {
 	resolvers := buildResolvers()
-	for _, eco := range []api.Ecosystem{
-		api.EcoGitHubAction, api.EcoDocker, api.EcoPyPI, api.EcoNPM,
-	} {
+	for _, eco := range api.Ecosystems {
 		r, ok := resolvers[eco]
 		if !ok {
 			t.Errorf("no resolver for %q; entries in that ecosystem would go unchecked", eco)

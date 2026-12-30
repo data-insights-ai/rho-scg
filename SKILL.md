@@ -156,6 +156,8 @@ treating it as a detection turns an SCG outage into a false alarm.
 | npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` | Implemented |
 | PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements*.txt` (only the pinned lines) | Implemented |
 | Go | `go.sum`, `go.work.sum` (without modules only looked at to choose versions) | Implemented |
+| Rust | `Cargo.lock`; crates that `.cargo/config.toml` takes from elsewhere, such as a vendor directory, are listed as not covered | Implemented |
+| PHP | `composer.lock`: Packagist names a commit and no checksum, so an entry counts only if its address fixes the commit (GitHub, GitLab.com, Bitbucket) | Implemented |
 | Helm | `Chart.yaml` | Planned |
 
 ## Data Model

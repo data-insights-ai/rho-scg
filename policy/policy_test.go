@@ -176,3 +176,11 @@ func TestDocumentedPolicy(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 }
+
+func TestExceptions_InEveryEcosystem(t *testing.T) {
+	for _, name := range []string{"go_module:golang.org/x/net@v0.30.0", "cargo:serde", "composer:monolog/monolog@3.14.0"} {
+		if _, err := Read(strings.NewReader("version: 1\nexceptions:\n  - {package: \"" + name + "\", rule: recent, reason: known}\n")); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

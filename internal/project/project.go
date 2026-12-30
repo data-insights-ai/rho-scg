@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/data-insights-ai/rho-scg/internal/fault"
+	"github.com/data-insights-ai/rho-scg/internal/repo"
 	"github.com/data-insights-ai/rho-scg/parser"
 )
 
@@ -80,7 +83,56 @@ func Read(root, workflowDir string) ([]*parser.WorkflowFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := findCrates(root, extra); err != nil {
+		return nil, err
+	}
 	return append(append(workflows, extra...), notRead...), nil
+}
+
+// findCrates lists the crates a Cargo.lock has without a source and that do not lie in
+// the repository: scg sees no file of them, and if no Cargo.toml leads to them, Cargo
+// chooses a version of that name itself.
+func findCrates(root string, files []*parser.WorkflowFile) error {
+	if !slices.ContainsFunc(files, func(wf *parser.WorkflowFile) bool { return len(wf.LocalCrates) > 0 }) {
+		return nil
+	}
+	own := map[string]bool{}
+	entries := 0
+	root, err := filepath.EvalSymlinks(root) // the walk does not follow a link
+	if err != nil {
+		return fmt.Errorf("read project directory: %w", err)
+	}
+	err = filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
+		switch entries++; {
+		case err != nil:
+			return fmt.Errorf("read project directory: %w", err)
+		case entries > maxDirectoryEntries:
+			return fault.Operationalf("more than %d files under %s; pass the root of the project with -root", maxDirectoryEntries, root)
+		case e.IsDir() && path != root && (parser.NotOwn(e.Name()) || isWorktree(path)):
+			return fs.SkipDir
+		case e.Name() != "Cargo.toml" || !isRegularFile(path):
+			return nil
+		}
+		content, err := readFile(path)
+		if err != nil {
+			return err
+		}
+		own[parser.CrateName(content)] = true
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, wf := range files {
+		for _, name := range wf.LocalCrates {
+			if !own[name] {
+				wf.Unsupported = append(wf.Unsupported, parser.UnsupportedRef{
+					Ecosystem: "cargo", Raw: name + " without a source", Reason: "no crate of this name lies in the repository, and the lock file does not say where it comes from",
+				})
+			}
+		}
+	}
+	return nil
 }
 
 // readLocalActions adds the actions and workflows of the repository itself that
@@ -280,6 +332,19 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 			Raw: filepath.ToSlash(rel), Reason: reason,
 		}}})
 	}
+	configured := func(dir, rel string) error {
+		sources, err := cargoSources(dir)
+		for _, file := range slices.Sorted(maps.Keys(sources)) {
+			leaveOut(filepath.Join(rel, file)+" "+sources[file], parser.ReasonCargoSources)
+		}
+		return err
+	}
+	// Cargo reads the configuration of all directories above as well.
+	for i, dir := range repo.Upwards(real)[1:] {
+		if err := configured(filepath.Join(dir, ".cargo"), filepath.Join(strings.Repeat("../", i+1), ".cargo")); err != nil {
+			return nil, nil, err
+		}
+	}
 	entries := 0
 	err = filepath.WalkDir(real, func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
@@ -297,6 +362,11 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 		// The directory may be a link, which Go follows.
 		if list := filepath.Join(rel, "modules.txt"); parser.GoVendors(filepath.ToSlash(list)) && isRegularFile(filepath.Join(root, list)) {
 			leaveOut(list, parser.ReasonGoVendor)
+		}
+		if name == ".cargo" { // may be a link too
+			if err := configured(path, rel); err != nil {
+				return err
+			}
 		}
 		if e.IsDir() {
 			if rel != "." && (parser.NotOwn(name) || isWorktree(path)) {
@@ -343,6 +413,54 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 		return nil
 	})
 	return paths, notRead, err
+}
+
+// maxIncludes is how many files of Cargo's configuration are followed.
+const maxIncludes = 20
+
+// cargoSources reads where the configuration in a directory .cargo has Cargo take
+// crates from, with the files it includes: file by file, empty if from nowhere else.
+func cargoSources(dir string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, name := range []string{"config.toml", "config"} {
+		var all []string
+		seen := map[string]bool{} // by the path as written: what a file includes lies beside that
+		files := []parser.CargoInclude{{Path: filepath.Join(dir, name), Optional: true}}
+		for i := 0; i < len(files); i++ {
+			file := files[i].Path
+			real, err := filepath.EvalSymlinks(file)
+			switch {
+			case errors.Is(err, fs.ErrNotExist) && files[i].Optional, seen[file]:
+				continue
+			case err != nil || !isRegularFile(real):
+				all = append(all, fmt.Sprintf("include-not-read:%q", strings.TrimPrefix(file, dir)))
+				continue
+			case len(seen) == maxIncludes:
+				return nil, fault.Operationalf("%s includes more than %d files", filepath.Join(dir, name), maxIncludes)
+			}
+			seen[file] = true
+			content, err := readFile(real)
+			if err != nil {
+				return nil, err
+			}
+			sources, includes := parser.CargoSources(content)
+			if sources != "" {
+				all = append(all, sources)
+			}
+			for _, include := range includes {
+				if include.Path = filepath.FromSlash(include.Path); !filepath.IsAbs(include.Path) {
+					// Not cleaned: behind a link, ".." is another directory.
+					parent, _ := filepath.Split(file)
+					include.Path = parent + include.Path
+				}
+				files = append(files, include)
+			}
+		}
+		if len(all) > 0 {
+			out[name] = strings.Join(all, " ")
+		}
+	}
+	return out, nil
 }
 
 // parseProjectFiles reads each file with the parser for its name.

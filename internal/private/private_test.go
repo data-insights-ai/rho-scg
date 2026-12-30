@@ -342,3 +342,26 @@ func TestExclude_StopsWithTheContext(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A lock file of Cargo or Composer names the registry, so one that takes a package
+// declared private from the public one is a finding, not a gap.
+func TestForeign_CratesAndPHP(t *testing.T) {
+	rules := filepath.Join(t.TempDir(), policy.FileName)
+	if err := os.WriteFile(rules, []byte("version: 1\nprivate:\n  - package: cargo:acme-*\n  - package: composer:acme/*\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := policy.Find(filepath.Dir(rules))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(p, t.TempDir())
+	if err := r.Exclude(t.Context(), []*parser.WorkflowFile{{Path: "Cargo.lock", Tools: []parser.ToolRef{
+		{Ecosystem: "cargo", Reference: "acme_core@1.0.0"}, {Ecosystem: "cargo", Reference: "serde@1.0.0"}, {Ecosystem: "composer", Reference: "acme/ui@1.0.0"},
+	}, Unsupported: []parser.UnsupportedRef{{Ecosystem: "cargo", Raw: "acme-bare 1.0.0", Public: "acme-bare"}, {Ecosystem: "cargo", Raw: "bare 1.0.0", Public: "bare"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Foreign(); err == nil || !strings.Contains(err.Error(), "acme_core") || !strings.Contains(err.Error(), "acme/ui") ||
+		!strings.Contains(err.Error(), "acme-bare") || strings.Contains(err.Error(), "serde") || strings.Contains(err.Error(), "\nbare") {
+		t.Error(err)
+	}
+}

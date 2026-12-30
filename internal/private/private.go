@@ -218,7 +218,11 @@ func (r *Registries) findForeign(ctx context.Context, files []*parser.WorkflowFi
 				return ctx.Err()
 			}
 			registry, private := r.rules.PrivateRegistry(t.Ecosystem, t.Reference)
-			if private && parser.PublicNPM(t.Host) && !parser.PublicNPM(parser.HostOf(registry)) {
+			// Cargo.lock and composer.lock say from where, and parser has only what is
+			// from the public one among the tools.
+			public := t.Ecosystem == string(api.EcoCargo) || t.Ecosystem == string(api.EcoComposer) ||
+				parser.PublicNPM(t.Host) && !parser.PublicNPM(parser.HostOf(registry))
+			if private && public {
 				note(t.Ecosystem, t.Reference, wf.Path, fromPublic)
 			}
 		}
@@ -233,6 +237,9 @@ func (r *Registries) findForeign(ctx context.Context, files []*parser.WorkflowFi
 		for _, u := range wf.Unsupported {
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			if _, private := r.rules.PrivateRegistry(u.Ecosystem, u.Public); private && u.Public != "" {
+				note(u.Ecosystem, u.Public, wf.Path, fromPublic)
 			}
 			if u.Name == "" || u.Local {
 				continue // no package of npm, or unclear

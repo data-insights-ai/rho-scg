@@ -53,7 +53,7 @@ func Create(
 	if len(uniqueTools) == 0 {
 		return nil, fmt.Errorf("no supported dependencies found in %q\n"+
 			"scg reads .github/workflows/*.yml, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, "+
-			"poetry.lock, uv.lock, Pipfile.lock, requirements*.txt, go.sum, go.work.sum, Dockerfile and Containerfile. "+
+			"poetry.lock, uv.lock, Pipfile.lock, requirements*.txt, go.sum, go.work.sum, Cargo.lock, composer.lock, Dockerfile and Containerfile. "+
 			"Run from your project root, or pass "+
 			"-root; an empty lockfile would claim a protection it does not give", root)
 	}
@@ -85,8 +85,13 @@ func Create(
 		for _, t := range wf.Tools {
 			if res := resolved[lookup.Ref{Ecosystem: t.Ecosystem, Reference: t.Reference}]; res != nil && parser.OtherDigest(t.Integrity, res.Hash) != "" {
 				published := "npm published"
-				if t.Ecosystem == string(api.EcoGo) {
+				switch t.Ecosystem {
+				case string(api.EcoGo):
 					published = "Go's checksum database has"
+				case string(api.EcoCargo):
+					published = "crates.io has"
+				case string(api.EcoComposer):
+					published = "Packagist names"
 				}
 				if registry, ok := strings.CutPrefix(res.Source, selection.PrivateSource); ok {
 					published = registry + " has: a public package of the same name may have taken its place"

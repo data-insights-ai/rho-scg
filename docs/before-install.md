@@ -152,4 +152,4 @@ with exit code 2 before it asks about any package, because that file can declare
 
 SCG knows most about npm. PyPI does not say who published a version, so of these only
 `recent`, `provenance_lost`, `provenance_invalid`, `other_source`, `file_added` and `yanked` occur there; for GitHub Actions
-only `off_branch`.
+only `off_branch`, for Rust `recent` and `yanked`, for PHP `recent`.

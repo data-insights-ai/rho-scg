@@ -56,7 +56,7 @@ tag that was moved:
 
 ```yaml
 - uses: actions/checkout@v4        # pin this one too
-- uses: data-insights-ai/rho-scg@v0.15.0
+- uses: data-insights-ai/rho-scg@v0.16.0
   with:
     mode: check
 ```
@@ -143,7 +143,7 @@ than the plan allows, or reading the private feed on a plan without it, exits
 What SCG cannot check is named, never skipped in silence: an unpinned
 requirement, an image built from a build argument without a default, a
 dependency from a git URL, a lock file it has no parser for (`yarn.lock`,
-`Cargo.lock`). `scg init` records these in the baseline and `scg check` lists
+`Gemfile.lock`). `scg init` records these in the baseline and `scg check` lists
 them; one that is not in the baseline is a change like any other, exit 1.
 
 ## Configuration
@@ -184,6 +184,8 @@ about SCG's availability.
 | npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` | Implemented |
 | PyPI | `poetry.lock`, `uv.lock`, `Pipfile.lock` (the resolved tree), `requirements*.txt` (only the pinned lines) | Implemented |
 | Go | `go.sum`, `go.work.sum`: the modules a build takes code from, not those only looked at to choose versions. Copies in `vendor` are listed as not covered | Implemented |
+| Rust | `Cargo.lock`; crates that `.cargo/config.toml` takes from elsewhere, such as a vendor directory, are listed as not covered | Implemented |
+| PHP | `composer.lock`: Packagist names a commit and no checksum, so an entry counts only if its address fixes the commit (GitHub, GitLab.com, Bitbucket) | Implemented |
 | Helm | `Chart.yaml` | Planned |
 
 These files are read in the root of the project (`-root`). Lock files and
