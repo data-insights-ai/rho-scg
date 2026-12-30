@@ -36,7 +36,27 @@ since. It holds two things that `scg record verify` shows apart:
 | What the organization reported | the organization's | repository, commit, the digest of the lockfile, the policies by their digest, every entry with its status, the reasons of the policies, exceptions and who accepted them, what kept the check from being complete, what is not covered |
 | What the platform itself knew | the platform's | for each entry the digest the platform had on file when it signed, and when that was last confirmed |
 
-It does not prove
+### The timestamp
+
+Within minutes a record also gets a timestamp from somebody else: the public service of
+[Sigstore](https://www.sigstore.dev) signs that it saw the signature of the record then
+(RFC 3161). So the time does not rest on the word of the platform alone. Sigstore gets a
+SHA-256 and nothing else. Download it on the account page beside the record, or from
+`/v1/records/{id}/timestamp`; the export has it as `.tsr` beside each record. To check it with OpenSSL (the `openssl` that
+macOS brings is LibreSSL, which refuses these timestamps; `brew install openssl`):
+
+```bash
+jq -r '.signatures[0].sig' scg-record.json | base64 -d > signature
+curl -s https://timestamp.sigstore.dev/api/v1/timestamp/certchain -o tsa.pem
+openssl ts -verify -data signature -in record.tsr -CAfile tsa.pem
+openssl ts -reply -in record.tsr -text | grep 'Time stamp'
+```
+
+The downloaded record from the account page and the file of `--record-file` are the same.
+A record that was made before there were timestamps has a later one: the time says when
+Sigstore saw it, not when the check ran.
+
+### What it does not prove
 
 - that the report is true. Whoever has the key can report what they like, from any
   machine. The platform compares nothing and corrects nothing; it only adds what it
