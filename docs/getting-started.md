@@ -82,6 +82,33 @@ organization creates it on the [account page](https://scg.data-insights.ai/accou
 on a paid plan. It needs no seat and keeps working when people leave. Pull requests from
 forks get no secrets.
 
+#### Without a stored key
+
+On GitHub a run can prove itself, so there is no key to store, rotate or leak. An owner of your
+organization allows the repository, or all of your GitHub account, once on the
+[account page](https://scg.data-insights.ai/account) under "API keys", and the workflow
+names the organization by the id shown there:
+
+```yaml
+    permissions:
+      contents: read
+      id-token: write            # lets the run ask GitHub for its token
+    env:
+      SCG_ORGANIZATION: 00000000-0000-0000-0000-000000000000
+```
+
+With the action, use its input `organization` instead of the variable. Everything else is as
+with a CI key: a paid plan, no seat, the same allowance. The token is made for SCG alone and
+holds for a few minutes. Pull requests from forks never get one: nobody then knows
+the policy of your organization, so the check ends as incomplete (exit code 2). To check them
+without an account and without that policy, name the organization only for your own branches:
+
+```yaml
+      SCG_ORGANIZATION: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '00000000-0000-0000-0000-000000000000' || '' }}
+```
+
+`SCG_API_KEY` goes first if both are set.
+
 If any dependency has drifted since you locked it, `scg check` exits with code 1 and your build halts. Exit code 2 means SCG could not complete the check (platform unreachable or its data too old to trust): retry, it says nothing about your dependencies.
 
 Lines under "Worth a look" name dependencies that were published in an unusual way, such as by a new publisher or with a new install script. They do not fail the check: the digest is the one you locked. Look at the release before you rely on it.
@@ -135,7 +162,7 @@ Run `scg init` to regenerate and sign the lockfile.
 
 ### Rate limiting
 Without a key: 15 dependencies an hour per address. Run `scg login` on your computer, or
-set `SCG_API_KEY` in CI. Then the monthly allowance of
+use a CI key or [no key at all](#without-a-stored-key) in CI. Then the monthly allowance of
 [your plan](https://scg.data-insights.ai/#pricing) counts, one for each person and one for
 all CI keys together. When it is used up twice over, `scg check` says so and exits with 2:
 nothing was checked, and nothing is said about your dependencies.

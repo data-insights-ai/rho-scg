@@ -19,7 +19,7 @@ In GitHub Actions:
     mode: check
     record-file: scg-record.json           # or record: 'true' without the file
   env:
-    SCG_API_KEY: ${{ secrets.SCG_API_KEY }}
+    SCG_API_KEY: ${{ secrets.SCG_API_KEY }}    # or without a stored key, see the first steps
 ```
 
 Pull requests from forks get no secrets, so record on pushes to your own branches or

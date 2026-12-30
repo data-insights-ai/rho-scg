@@ -14,6 +14,9 @@ type SCGConfig struct {
 	// PlatformAPIKey for higher rate limits (optional, 15/hr without).
 	PlatformAPIKey string
 
+	// Organization is whom a GitHub workflow acts for without a key.
+	Organization string
+
 	// PlatformBaseURL is the SCG platform API endpoint.
 	PlatformBaseURL string
 
@@ -26,17 +29,20 @@ type SCGConfig struct {
 
 // Load reads configuration from environment variables with sensible defaults.
 // The API key comes from SCG_API_KEY, or else from the credentials `scg
-// login` stored, when they were issued by the same platform.
+// login` stored, when they were issued by the same platform and no organization
+// is named.
 func Load() *SCGConfig {
 	baseURL := envOrDefault("SCG_PLATFORM_URL", "https://scg.data-insights.ai")
 	apiKey := os.Getenv("SCG_API_KEY")
-	if apiKey == "" {
+	organization := strings.TrimSpace(os.Getenv("SCG_ORGANIZATION"))
+	if apiKey == "" && organization == "" {
 		if creds, err := LoadCredentials(); err == nil && creds.APIKey != "" && (creds.PlatformURL == "" || SamePlatform(creds.PlatformURL, baseURL)) {
 			apiKey = creds.APIKey
 		}
 	}
 	return &SCGConfig{
 		PlatformAPIKey:  apiKey,
+		Organization:    organization,
 		PlatformBaseURL: baseURL,
 		LockfilePath:    envOrDefault("SCG_LOCKFILE", "scg.lock"),
 		WorkflowDir:     envOrDefault("SCG_WORKFLOW_DIR", ".github/workflows"),
@@ -57,10 +63,11 @@ const LegacyPlatformURL = "https://api.scg.data-insights.ai"
 // `scg login` — their saved key names the old host, which is the same
 // platform reached by a different name.
 func SamePlatform(a, b string) bool {
-	return canonicalPlatform(a) == canonicalPlatform(b)
+	return CanonicalPlatform(a) == CanonicalPlatform(b)
 }
 
-func canonicalPlatform(u string) string {
+// CanonicalPlatform is the address a platform calls itself by.
+func CanonicalPlatform(u string) string {
 	u = strings.TrimRight(strings.TrimSpace(u), "/")
 	if u == LegacyPlatformURL {
 		return "https://scg.data-insights.ai"

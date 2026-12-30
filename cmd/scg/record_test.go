@@ -198,6 +198,15 @@ func TestCheck_AppliesThePolicyOfTheOrganization(t *testing.T) {
 	if err := p.check(t); err != nil || p.policyReads != 0 {
 		t.Errorf("without a key: %v, asked %d times", err, p.policyReads)
 	}
+
+	// An organization is named, but the job cannot prove itself: its policy is
+	// missing, which must not look like a passed check.
+	t.Setenv("SCG_ORGANIZATION", "acme")
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "")
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")
+	if err := p.check(t); exitCodeFor(err) != ExitOperational || p.policyReads != 0 {
+		t.Errorf("without a token: %v, asked %d times", err, p.policyReads)
+	}
 }
 
 // What was found is worth more than a policy that is missing.

@@ -253,7 +253,11 @@ func openBaseline(path string) (*manifest.Lockfile, error) {
 // newClient returns the platform client for this configuration.
 func newClient() *platform.Client {
 	cfg := config.Load()
-	return platform.NewClient(cfg.PlatformBaseURL, cfg.PlatformAPIKey)
+	client := platform.NewClient(cfg.PlatformBaseURL, cfg.PlatformAPIKey)
+	if cfg.PlatformAPIKey == "" && cfg.Organization != "" {
+		client.ActFor(platform.GitHubWorkflow(cfg.Organization))
+	}
+	return client
 }
 
 // buildResolvers creates platform resolvers for all supported ecosystems.

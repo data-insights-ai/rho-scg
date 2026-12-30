@@ -31,7 +31,7 @@ var (
 	// ErrNotConfigured indicates no platform API key is set.
 	ErrNotConfigured = errors.New("SCG platform not configured: set SCG_API_KEY for access to pre-computed hashes and curated profiles")
 	// ErrUnauthorized means the API key was rejected.
-	ErrUnauthorized = errors.New("platform rejected the API key")
+	ErrUnauthorized = errors.New("the platform refused the credential")
 	// ErrRateLimited means the caller is over its request budget.
 	ErrRateLimited = errors.New("platform rate limit exceeded")
 	// ErrNotFound means the platform has no record of the reference.
@@ -62,6 +62,8 @@ const (
 type Client struct {
 	baseURL    string
 	apiKey     string
+	workflow   *Workflow
+	unproven   bool // an organization was named, without a token for it
 	httpClient *http.Client
 
 	// MaxRetries bounds retry attempts for transient failures.
@@ -95,16 +97,16 @@ func NewClient(baseURL, apiKey string) *Client {
 	}
 }
 
-// IsConfigured reports whether the platform API key is set.
-func (c *Client) IsConfigured() bool { return c.apiKey != "" }
+// IsConfigured reports whether requests act for an organization.
+func (c *Client) IsConfigured() bool { return c.apiKey != "" || c.workflow != nil }
 
 // BaseURL returns the configured platform endpoint.
 func (c *Client) BaseURL() string { return c.baseURL }
 
-// checkTransport refuses to send an API key over an unencrypted connection.
+// checkTransport refuses to send an API key or token over an unencrypted connection.
 // Loopback is exempt so the platform can be run locally during development.
 func (c *Client) checkTransport() error {
-	if c.apiKey == "" {
+	if !c.IsConfigured() {
 		return nil
 	}
 	u, err := url.Parse(c.baseURL)
@@ -218,8 +220,12 @@ const (
 	maxBatchBytes = 200 << 10
 )
 
-// FetchProfile fetches a curated security profile from the platform.
+// FetchProfile fetches the security profile that applies: the one of the
+// organization if it has written its own, else the curated one.
 func (c *Client) FetchProfile(ctx context.Context, ecosystem, reference string) (*api.ProfileResponse, error) {
+	if c.unproven {
+		return nil, ErrNoWorkflowToken
+	}
 	if err := c.checkPublic(ecosystem, reference); err != nil {
 		return nil, err
 	}
@@ -329,8 +335,8 @@ func (c *Client) attempt(ctx context.Context, method, path string, body []byte, 
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	if c.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	if err := c.authorize(req); err != nil {
+		return err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "scg/"+config.Version)
@@ -352,7 +358,11 @@ func (c *Client) attempt(ctx context.Context, method, path string, body []byte, 
 		_ = resp.Body.Close()
 	}()
 
-	if err := statusError(resp); err != nil {
+	err = statusError(resp)
+	if errors.Is(err, ErrUnauthorized) && req.Header.Get(organizationHeader) != "" {
+		return fmt.Errorf("%w: it refused the token of this workflow for the organization %q; an administrator has to allow this repository on the account page, under API keys", ErrUnauthorized, c.workflow.organization)
+	}
+	if err != nil {
 		return err
 	}
 
@@ -599,6 +609,9 @@ func (c *Client) PrivateIntelSTIX(ctx context.Context, limit int) (json.RawMessa
 // OrganizationPolicy is the text of the organization's policy, empty if it has
 // none. A platform that does not know the question has none either.
 func (c *Client) OrganizationPolicy(ctx context.Context) (string, error) {
+	if c.unproven {
+		return "", ErrNoWorkflowToken
+	}
 	if !c.IsConfigured() {
 		return "", ErrNotConfigured
 	}

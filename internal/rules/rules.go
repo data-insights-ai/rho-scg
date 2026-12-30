@@ -62,11 +62,8 @@ func Repository(dir string) (Set, error) {
 // WithOrganization adds the policy of the organization. Beside an error stands the
 // set without it: that may refuse something, but it is not all that applies.
 func (s Set) WithOrganization(ctx context.Context, client *platform.Client) (Set, error) {
-	if !client.IsConfigured() {
-		return s, nil
-	}
 	text, err := client.OrganizationPolicy(ctx)
-	if err == nil && text == "" {
+	if errors.Is(err, platform.ErrNotConfigured) || err == nil && text == "" {
 		return s, nil
 	}
 	var p policy.Policy
@@ -94,6 +91,8 @@ func (s Set) OfRepository() policy.Policy {
 func Problem(err error) string {
 	why := "it is not a valid policy"
 	switch {
+	case errors.Is(err, platform.ErrNoWorkflowToken):
+		why = "GitHub gave the workflow no token for it"
 	case errors.Is(err, platform.ErrUnauthorized):
 		why = "the platform rejected the key"
 	case errors.Is(err, platform.ErrRateLimited):
