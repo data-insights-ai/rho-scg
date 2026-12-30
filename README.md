@@ -1,15 +1,14 @@
 # Supply Chain Guardian (SCG)
 
-**What changed in your dependencies, and is it unusual?**
+**What is your code trusting right now?**
 
-A lock file makes sure that you get what was recorded. It does not tell you that
-the tag has moved since, that a version was published yesterday by somebody new,
-or that it lost the provenance its predecessors had. SCG does: its platform keeps
-the history of packages, images and actions, and this CLI compares your project
-with it.
+Most projects run on hundreds of packages written by people you have never met. SCG shows
+which of them can change under you, and which updates look unusual. It does so from the
+moment of a release: a scanner can only warn about what somebody has already reported.
 
-Try it without installing anything: [check a public repository](https://scg.data-insights.ai/#try)
-or [look up a package](https://scg.data-insights.ai/#lookup).
+**[Check a public repository](https://scg.data-insights.ai/#try)** in the browser, without
+installing anything or signing in, or [look up a single package](https://scg.data-insights.ai/#lookup). The
+[documentation](https://scg.data-insights.ai/docs) starts with the [first steps](https://scg.data-insights.ai/docs/getting-started).
 
 - **What changed:** `scg init` records what every dependency resolves to in a signed
   `scg.lock`. `scg check` reports a tag that moved, a version that was published
@@ -19,10 +18,13 @@ or [look up a package](https://scg.data-insights.ai/#lookup).
   CI, a new install script, no signature, a file added later, withdrawn.
 - **What a step can read:** `scg audit` reports the credentials a workflow step hands
   to a tool that does not need them.
+- **Before it is installed:** `scg add` checks a package first, and a hook does the same
+  for an AI agent that installs packages for you.
 
-SCG does not intercept installs, inspect processes or search code for malware. A
-matching fingerprint says that the content is the recorded one, not that it is
-safe, and a first record takes what was there when you made it.
+Keep your lock file and your scanner. SCG does not intercept installs,
+inspect processes or search code for malware. A matching fingerprint says that the
+content is the recorded one, not that it is safe, and a first record takes what was there
+when you made it.
 
 ## Quick start
 
@@ -97,8 +99,9 @@ this proves and what not: [docs/records.md](docs/records.md).
 | **axios** (March 2026): a stolen token, and a dependency made for the attack | Not from the project's usual build; brings in a days-old package |
 | **ultralytics** 8.3.41 (December 2024): the project's own build was manipulated | Only that the version is new |
 
-[scg.data-insights.ai/attacks](https://scg.data-insights.ai/attacks) has the whole list of
-harmful releases we replayed, with those SCG would have missed. A comparison with your
+[scg.data-insights.ai/attacks](https://scg.data-insights.ai/attacks) has all 24
+harmful releases we replayed, with the 7 that showed no sign besides being new, and how
+often a sign turned out to mean nothing. A comparison with your
 record does not warn a project that accepted the malicious version into it.
 
 ## Commands
@@ -217,17 +220,21 @@ it answers for 15 dependencies an hour, with one for the
 
 ## Documentation
 
+Everything a user needs is at **[scg.data-insights.ai/docs](https://scg.data-insights.ai/docs)**:
+
 | Document | Contents |
 |---|---|
-| [Architecture](docs/architecture.md) | Platform-first design, data flow, package structure |
-| [Security Model](docs/security-model.md) | Threat model, trust boundaries, input validation |
-| [Before an install](docs/before-install.md) | `scg add`, the hook, the MCP server and the policies |
-| [Records](docs/records.md) | Signed records of a check, and what they prove |
-| [Private Registries](docs/private-registries.md) | Declaring your own packages, credentials, what the platform sees |
-| [Signing](docs/signing.md) | How the platform signs, and what that proves |
-| [Getting Started](docs/getting-started.md) | Installation, first run, CI integration |
-| [Lockfile Spec](docs/lockfile-spec.md) | `scg.lock` format, fields, signing |
-| [SKILL.md](SKILL.md) | Agent/tool integration interface |
+| [First steps](https://scg.data-insights.ai/docs/getting-started) | Installation, first run, CI |
+| [Commands and settings](https://scg.data-insights.ai/docs/commands) | Every command, exit code and setting |
+| [Before an install](https://scg.data-insights.ai/docs/before-install) | `scg add`, the hook, the MCP server and the policies |
+| [Private packages](https://scg.data-insights.ai/docs/private-registries) | Declaring your own packages, and what the platform sees |
+| [Signed records](https://scg.data-insights.ai/docs/records) | Proof of a check, and what it proves |
+| [Security model](https://scg.data-insights.ai/docs/security-model) | Which attacks SCG is about, and what it has to trust |
+| [Signatures](https://scg.data-insights.ai/docs/signing) | What the platform signs |
+| [The lock file](https://scg.data-insights.ai/docs/lockfile-spec) | The format of `scg.lock` |
+
+For work on the CLI itself: [architecture](docs/architecture.md). For agents and tools that
+call it: [SKILL.md](SKILL.md).
 
 ## Development
 

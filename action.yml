@@ -1,5 +1,5 @@
 name: 'Supply Chain Guardian'
-description: 'Enforce dependency integrity and secret least-privilege in CI/CD pipelines'
+description: 'See which dependencies changed since you recorded them, and which releases look unusual'
 author: "data-insights-ai"
 
 branding:

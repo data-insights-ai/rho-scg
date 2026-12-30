@@ -1,6 +1,6 @@
 # Contributing to Supply Chain Guardian
 
-Thank you for your interest in making CI/CD pipelines safer.
+Thank you for your interest in making dependencies safer.
 
 ## Getting Started
 
@@ -10,7 +10,7 @@ cd rho-scg
 make check   # build + test + vet
 ```
 
-Requirements: Go 1.26+
+Requirements: Go 1.27.5+
 
 ## Development Workflow
 

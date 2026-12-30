@@ -1,6 +1,6 @@
 #!/bin/sh
 # Supply Chain Guardian — Install Script
-# Usage: curl -sSL https://scg.data-insights.ai/install.sh | sh
+# Usage: curl -sSfL https://scg.data-insights.ai/install.sh | sh
 #
 # This script detects your OS and architecture, downloads the correct
 # SCG binary, verifies its checksum, and installs it.
@@ -160,9 +160,9 @@ main() {
     if command -v scg >/dev/null 2>&1; then
         printf "\n"
         scg version
-        printf "\n${BOLD}Ready.${RESET} Run ${GREEN}scg init${RESET} to get started.\n\n"
+        printf "\n${BOLD}Ready.${RESET} Run ${GREEN}scg init${RESET} in your project to record what it uses.\nFirst steps: https://scg.data-insights.ai/docs/getting-started\n\n"
     else
-        printf "\n${BOLD}Installed.${RESET} You may need to restart your shell or add the install directory to PATH.\n\n"
+        printf "\n${BOLD}Installed.${RESET} You may need to restart your shell or add the install directory to PATH.\nFirst steps: https://scg.data-insights.ai/docs/getting-started\n\n"
     fi
 }
 

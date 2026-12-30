@@ -5,18 +5,14 @@
 ### Binary Release
 
 ```bash
-# Linux (amd64)
-curl -sSL https://scg.data-insights.ai/install.sh | sh
-
-# macOS (Apple Silicon)
-curl -sSL https://scg.data-insights.ai/install.sh | sh
+curl -sSfL https://scg.data-insights.ai/install.sh | sh    # Linux and macOS
 ```
 
 ### From Source
 
 ```bash
 git clone https://github.com/data-insights-ai/rho-scg.git
-cd supply-chain-guardian
+cd rho-scg
 make build
 ./scg version
 ```
@@ -77,7 +73,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify supply chain
         run: |
-          curl -sSL https://scg.data-insights.ai/install.sh | sh
+          curl -sSfL https://scg.data-insights.ai/install.sh | sh
           scg check
 ```
 
@@ -131,7 +127,8 @@ This combines dependency verification and secret exposure analysis into a single
 ## Troubleshooting
 
 ### "tool not found"
-The tool hasn't been indexed by the platform yet. The crawler indexes tools with 100+ stars from known organizations.
+The registry has no such version, tag or image, or it is private. Check the name. Your own
+packages are declared in `.scg.yaml`: [Private registries](private-registries.md).
 
 ### "Lockfile is not signed"
 Run `scg init` to regenerate and sign the lockfile.
