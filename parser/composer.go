@@ -30,6 +30,8 @@ type composerPackage struct {
 	Notify string          `json:"notification-url"`
 	Source *composerOrigin `json:"source"`
 	Dist   *composerOrigin `json:"dist"`
+	// Transport can turn off encryption for the download, among others.
+	Transport any `json:"transport-options"`
 }
 
 type composerOrigin struct {
@@ -89,28 +91,31 @@ func (p *ComposerLockParser) Parse(path string, content []byte) (*WorkflowFile, 
 	return wf, nil
 }
 
-// origin returns the commit that is installed, or why none can be told.
+// origin returns the commit that is installed, or why none can be told. Then raw has
+// all that says what is installed instead: another address is another declaration.
 func (p composerPackage) origin(name string) (commit, raw, reason string) {
-	raw = name + " " + p.Version
+	raw = name + " " + p.Version + p.addresses()
 	switch {
 	case p.Notify != packagistNotify:
-		return "", raw + p.addresses(), "not from Packagist (another repository, a path or version control), so it cannot be compared with it"
+		return "", raw, "not from Packagist (another repository, a path or version control), so it cannot be compared with it"
 	case strings.HasPrefix(p.Version, "dev-") || strings.HasSuffix(p.Version, "-dev"):
 		return "", raw, "a branch and no released version"
 	case !composerNamePattern.MatchString(name) || !composerVersionPattern.MatchString(p.Version):
 		return "", raw, "not the name and version of a package"
+	case !empty(p.Transport):
+		return "", raw, "the lock file changes how it is downloaded"
 	case p.Dist == nil && p.Source == nil:
 		return "", raw, "the lock file does not say where it comes from"
 	}
 	// Composer takes either: the archive, or with --prefer-source the repository.
 	if p.Dist != nil {
 		if commit = p.Dist.archived(); commit == "" {
-			return "", raw + p.addresses(), "its address does not fix which commit is downloaded, and Composer does not check it"
+			return "", raw, "its address does not fix which commit is downloaded, and Composer does not check it"
 		}
 	}
 	if p.Source != nil {
 		if p.Source.Type != "git" || len(p.Source.Mirrors) > 0 || !commitPattern.MatchString(p.Source.Reference) || commit != "" && commit != p.Source.Reference {
-			return "", raw + p.addresses(), "its archive and its repository are not of one commit"
+			return "", raw, "its archive and its repository are not of one commit"
 		}
 		commit = p.Source.Reference
 	}
@@ -127,7 +132,23 @@ func (p composerPackage) addresses() string {
 			out.WriteString(" " + mark("mirrors", fmt.Sprint(o.Mirrors...)))
 		}
 	}
+	if !empty(p.Transport) {
+		out.WriteString(" " + mark("options", fmt.Sprint(p.Transport)))
+	}
 	return out.String()
+}
+
+// empty: PHP writes an empty table as a list.
+func empty(options any) bool {
+	switch o := options.(type) {
+	case nil:
+		return true
+	case map[string]any:
+		return len(o) == 0
+	case []any:
+		return len(o) == 0
+	}
+	return false
 }
 
 // archived returns the commit an archive is of, by its address: the hash of a commit

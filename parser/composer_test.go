@@ -56,6 +56,7 @@ func TestComposerLock_AnAddressThatDoesNotFixTheCommit(t *testing.T) {
 		"another repository": {`monolog.git","reference":"` + commitA, `monolog.git","reference":"` + commitB},
 		"a path":             {`"type":"zip"`, `"type":"path"`},
 		"no Packagist":       {`"https://packagist.org/downloads/"`, `"https://packages.acme.example/downloads/"`},
+		"no certificate":     {`"shasum":""}`, `"shasum":""},"transport-options":{"ssl":{"verify_peer":false}}`},
 		"a branch as such":   {`"3.14.0"`, `"dev-main"`},
 	} {
 		changed := strings.Replace(monolog, change[0], change[1], 1)
@@ -65,6 +66,15 @@ func TestComposerLock_AnAddressThatDoesNotFixTheCommit(t *testing.T) {
 		if wf := composer(t, changed); len(wf.Tools) != 0 || len(wf.Unsupported) != 1 {
 			t.Errorf("%s: %+v", name, wf)
 		}
+	}
+}
+
+// What is not covered is compared by its text: another commit of a branch is a change.
+func TestComposerLock_ABranchNamesItsCommit(t *testing.T) {
+	branch := strings.Replace(monolog, `"3.14.0"`, `"dev-main"`, 1)
+	a, b := composer(t, branch).Unsupported, composer(t, strings.ReplaceAll(branch, commitA, commitB)).Unsupported
+	if len(a) != 1 || len(b) != 1 || a[0].Raw == b[0].Raw {
+		t.Errorf("%+v, %+v", a, b)
 	}
 }
 

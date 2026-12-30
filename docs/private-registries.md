@@ -37,6 +37,7 @@ GitHub Actions cannot be declared.
 |---|---|
 | The lock file demands another file than your registry has, for example one from npmjs under the same name | exit code 1, in `check`, `audit`, `init` and `update`; `scg add` refuses it (rule `other_file`) |
 | The lock file takes a package declared private from the public npm registry, whatever its digest and also if your registry states none | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` refuses it. Not if you declare the public registry itself as `registry` |
+| `Cargo.lock` or `composer.lock` takes a package declared private from crates.io or Packagist | exit code 1 in `check`, `audit`, `init` and `update` |
 | The lock file has no `sha512` for a package declared private and takes it from another host than the declared registry, or does not say from where. Files and directories of the project are listed as not covered | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` does not install it |
 | An entry of `package-lock.json` or `pnpm-lock.yaml`, also of a public package, is in a form SCG does not know exactly (see below) | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` does not install it |
 | The lock file has a version that your registry does not have | exit code 1: `check` reports it as not in the baseline, `update` does not record it, `scg add` asks (rule `not_found`) |

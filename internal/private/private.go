@@ -218,7 +218,11 @@ func (r *Registries) findForeign(ctx context.Context, files []*parser.WorkflowFi
 				return ctx.Err()
 			}
 			registry, private := r.rules.PrivateRegistry(t.Ecosystem, t.Reference)
-			if private && parser.PublicNPM(t.Host) && !parser.PublicNPM(parser.HostOf(registry)) {
+			// Cargo.lock and composer.lock say from where, and parser has only what is
+			// from the public one among the tools.
+			public := t.Ecosystem == string(api.EcoCargo) || t.Ecosystem == string(api.EcoComposer) ||
+				parser.PublicNPM(t.Host) && !parser.PublicNPM(parser.HostOf(registry))
+			if private && public {
 				note(t.Ecosystem, t.Reference, wf.Path, fromPublic)
 			}
 		}

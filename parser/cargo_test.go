@@ -74,6 +74,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 	}
 }
 
+func TestCargoLock_TwoChecksums(t *testing.T) {
+	const pkg = "[[package]]\nname = \"serde\"\nversion = \"1.0.230\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"" + crateSum +
+		"\"\n[metadata]\n\"checksum serde 1.0.230 (registry+https://github.com/rust-lang/crates.io-index)\" = "
+	if _, err := NewCargoLockParser().Parse("Cargo.lock", []byte(pkg+"\""+strings.Repeat("0", 64)+"\"\n")); err == nil {
+		t.Error("two checksums of one crate were read")
+	}
+	if wf, err := NewCargoLockParser().Parse("Cargo.lock", []byte(pkg+"\""+crateSum+"\"\n")); err != nil || len(wf.Tools) != 1 {
+		t.Errorf("%+v, %v", wf, err)
+	}
+}
+
 func FuzzCargoLock(f *testing.F) {
 	f.Add([]byte("[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nsource = \"sparse+https://index.crates.io/\"\nchecksum = \"" + crateSum + "\"\n"))
 	f.Fuzz(func(_ *testing.T, data []byte) { _, _ = NewCargoLockParser().Parse("Cargo.lock", data) })

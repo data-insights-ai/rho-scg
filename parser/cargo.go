@@ -51,8 +51,10 @@ func (p *CargoLockParser) Parse(path string, content []byte) (*WorkflowFile, err
 			continue
 		}
 		written, stated := pkg["checksum"]
-		if !stated {
-			written, stated = metadata[fmt.Sprintf("checksum %s %s (%s)", name, version, source)]
+		if old, ok := metadata[fmt.Sprintf("checksum %s %s (%s)", name, version, source)]; !stated {
+			written, stated = old, ok
+		} else if ok && old != written {
+			return nil, fmt.Errorf("parse %s: two checksums of %s %s", path, name, version)
 		}
 		checksum, _ := written.(string)
 		if key := name + " " + version + " " + source + " " + checksum; seen[key] {
@@ -62,13 +64,13 @@ func (p *CargoLockParser) Parse(path string, content []byte) (*WorkflowFile, err
 		}
 		switch {
 		case !isText || !slices.Contains(cratesIO, source):
-			wf.unsupported("cargo", name+" "+version+" "+fmt.Sprint(pkg["source"]), "not from crates.io (another registry or version control), so it cannot be compared with it")
+			wf.unsupported("cargo", name+" "+version+" "+fmt.Sprint(pkg["source"])+" "+checksum, "not from crates.io (another registry or version control), so it cannot be compared with it")
+		case checksum != "" && !sha256Pattern.MatchString(checksum):
+			wf.unsupported("cargo", name+" "+version+" "+checksum, "its checksum has a form scg does not know, so there is nothing to compare")
 		case !crateNamePattern.MatchString(name) || !crateVersionPattern.MatchString(version):
-			wf.unsupported("cargo", name+" "+version, "not the name and version of a crate")
-		case !stated:
+			wf.unsupported("cargo", name+" "+version+" "+checksum, "not the name and version of a crate")
+		case !stated || checksum == "":
 			wf.unsupported("cargo", name+" "+version, "the lock file states no checksum of it, so Cargo takes any file")
-		case !sha256Pattern.MatchString(checksum):
-			wf.unsupported("cargo", name+" "+version, "its checksum has a form scg does not know, so there is nothing to compare")
 		default:
 			wf.Tools = append(wf.Tools, ToolRef{
 				Ecosystem: "cargo", Reference: name + "@" + version, Name: name, Version: version, Integrity: checksum,
