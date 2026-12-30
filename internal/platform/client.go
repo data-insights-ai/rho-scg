@@ -63,6 +63,7 @@ type Client struct {
 	baseURL    string
 	apiKey     string
 	workflow   *Workflow
+	unproven   bool // an organization was named, without a token for it
 	httpClient *http.Client
 
 	// MaxRetries bounds retry attempts for transient failures.
@@ -604,6 +605,9 @@ func (c *Client) PrivateIntelSTIX(ctx context.Context, limit int) (json.RawMessa
 // OrganizationPolicy is the text of the organization's policy, empty if it has
 // none. A platform that does not know the question has none either.
 func (c *Client) OrganizationPolicy(ctx context.Context) (string, error) {
+	if c.unproven {
+		return "", ErrNoWorkflowToken
+	}
 	if !c.IsConfigured() {
 		return "", ErrNotConfigured
 	}

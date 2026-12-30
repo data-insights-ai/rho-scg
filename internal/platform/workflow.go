@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,10 +47,16 @@ func GitHubWorkflow(organization string) *Workflow {
 	return w
 }
 
-// ActFor has the client prove itself as a workflow; an API key goes first.
+// ErrNoWorkflowToken means that an organization was named, but nothing proves that
+// this run may act for it.
+var ErrNoWorkflowToken = errors.New("SCG_ORGANIZATION is set, but GitHub gives this job no token: it needs the permission id-token: write, and pull requests from forks never get one")
+
+// ActFor has the client prove itself as a workflow; an API key goes first. With a
+// nil workflow it asks without an account, and OrganizationPolicy says that the
+// policy is missing.
 func (c *Client) ActFor(w *Workflow) {
 	if c.apiKey == "" {
-		c.workflow = w
+		c.workflow, c.unproven = w, w == nil
 	}
 }
 

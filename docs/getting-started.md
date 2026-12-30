@@ -99,8 +99,15 @@ names the organization by the id shown there:
 
 With the action, use its input `organization` instead of the variable. Everything else is as
 with a CI key: a paid plan, no seat, the same allowance. The token is made for SCG alone and
-holds for a few minutes. Runs without one, such as pull requests from forks, are checked
-without an account. `SCG_API_KEY` goes first if both are set.
+holds for a few minutes. Pull requests from forks never get one: nobody then knows
+the policy of your organization, so the check ends as incomplete (exit code 2). To check them
+without an account and without that policy, name the organization only for your own branches:
+
+```yaml
+      SCG_ORGANIZATION: ${{ !github.event.pull_request.head.repo.fork && '00000000-0000-0000-0000-000000000000' || '' }}
+```
+
+`SCG_API_KEY` goes first if both are set.
 
 If any dependency has drifted since you locked it, `scg check` exits with code 1 and your build halts. Exit code 2 means SCG could not complete the check (platform unreachable or its data too old to trust): retry, it says nothing about your dependencies.
 
