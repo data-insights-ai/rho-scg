@@ -1,8 +1,10 @@
 package parser
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 const crateSum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
@@ -107,6 +109,31 @@ func TestCargoLock_NoWayAround(t *testing.T) {
 		if err != nil || len(wf.Tools) != 0 || len(wf.Unsupported) != 1 || !strings.Contains(wf.Unsupported[0].Raw, "x.example") {
 			t.Errorf("%s: %+v, %v", name, wf, err)
 		}
+	}
+}
+
+// Whoever opens a pull request decides how many there are: five times as many may take
+// about five times as long, not twenty-five times.
+func TestCargoLock_ManyLocalCrates(t *testing.T) {
+	read := func(many int) time.Duration {
+		var lock strings.Builder
+		for i := range many {
+			fmt.Fprintf(&lock, "[[package]]\nname = \"%05d\"\nversion = \"1\"\n", i)
+		}
+		lock.WriteString("[[package]]\nname = \"00001\"\nversion = \"2\"\n")
+		best := time.Hour
+		for range 3 {
+			started := time.Now()
+			wf, err := NewCargoLockParser().Parse("Cargo.lock", []byte(lock.String()))
+			if err != nil || len(wf.LocalCrates) != many {
+				t.Fatalf("%d: %v", many, err)
+			}
+			best = min(best, time.Since(started))
+		}
+		return best
+	}
+	if few, many := read(10_000), read(50_000); many > 12*few {
+		t.Errorf("10,000 took %s, 50,000 took %s", few, many)
 	}
 }
 
