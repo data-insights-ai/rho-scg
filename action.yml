@@ -51,7 +51,7 @@ inputs:
   record:
     description: >-
       In check mode, have the platform sign a record of the check, whatever its
-      result. Needs SCG_API_KEY in the environment. See docs/records.md.
+      result. Needs organization, or SCG_API_KEY in the environment. See docs/records.md.
     required: false
     default: 'false'
   record-file:
@@ -65,13 +65,20 @@ inputs:
   watch:
     description: >-
       In init mode, upload the signed lockfile afterwards so the platform
-      watches its tools for this repository. Needs SCG_API_KEY in the
-      environment.
+      watches its tools for this repository. Needs organization, or SCG_API_KEY
+      in the environment.
     required: false
     default: 'false'
   repo:
     description: >-
       Repository name for watch and record (defaults to GITHUB_REPOSITORY).
+    required: false
+    default: ''
+  organization:
+    description: >-
+      The organization this run acts for, instead of SCG_API_KEY: its id from the account
+      page, where an administrator has allowed the repository. The job needs the permission
+      id-token: write.
     required: false
     default: ''
   version:
@@ -195,6 +202,7 @@ runs:
         SCG_RECORD_PRIVATE: ${{ inputs.record-private }}
         SCG_WATCH: ${{ inputs.watch }}
         SCG_REPO_NAME: ${{ inputs.repo }}
+        SCG_ORGANIZATION: ${{ inputs.organization || env.SCG_ORGANIZATION }}
       run: |
         set -uo pipefail
 

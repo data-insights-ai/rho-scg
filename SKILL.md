@@ -125,6 +125,7 @@ An agent or automation should invoke SCG when:
 | Variable | Required | Purpose |
 |---|---|---|
 | `SCG_API_KEY` | Recommended | Raises the request budget from 15 dependencies an hour (anonymous) to your plan's limit |
+| `SCG_ORGANIZATION` | In GitHub Actions | Instead of a key: the organization that has allowed the repository; the job needs `id-token: write` |
 | `SCG_PLATFORM_URL` | Optional | Platform endpoint; defaults to `https://scg.data-insights.ai` |
 
 `GITHUB_TOKEN` is **not** used and not needed. For public

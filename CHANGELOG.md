@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- In GitHub Actions no key has to be stored: an owner of your organization allows the
+  repository on the account page, and the workflow names the organization with
+  `SCG_ORGANIZATION` or the input `organization` of the action. The job needs the
+  permission `id-token: write`.
+
 ### Changed
 
 - The README, the description of the action and the installer say what SCG is for in the

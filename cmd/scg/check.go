@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/data-insights-ai/rho-scg/api"
@@ -253,8 +254,20 @@ func openBaseline(path string) (*manifest.Lockfile, error) {
 // newClient returns the platform client for this configuration.
 func newClient() *platform.Client {
 	cfg := config.Load()
-	return platform.NewClient(cfg.PlatformBaseURL, cfg.PlatformAPIKey)
+	client := platform.NewClient(cfg.PlatformBaseURL, cfg.PlatformAPIKey)
+	if cfg.PlatformAPIKey == "" && cfg.Organization != "" {
+		workflow := platform.GitHubWorkflow(cfg.Organization)
+		if workflow == nil {
+			warnNoWorkflow()
+		}
+		client.ActFor(workflow)
+	}
+	return client
 }
+
+var warnNoWorkflow = sync.OnceFunc(func() {
+	_, _ = fmt.Fprintln(os.Stderr, "SCG_ORGANIZATION is set, but GitHub gives this job no token, so scg asks without an account. The job needs the permission id-token: write; pull requests from forks never get one.")
+})
 
 // buildResolvers creates platform resolvers for all supported ecosystems.
 // The platform IS the resolver. No GitHub token needed.

@@ -341,6 +341,7 @@ Flags (where they apply; scg <command> -h lists them):
 
 Environment:
   SCG_API_KEY        SCG Platform API key (CI; overrides the key stored by login)
+  SCG_ORGANIZATION   In GitHub Actions instead of a key: the organization that has allowed the repository
   SCG_CONFIG_DIR     Where login stores credentials (default: the OS config dir, scg/)
   SCG_LOCKFILE       Default for --lockfile
   SCG_WORKFLOW_DIR   Default for --workflows

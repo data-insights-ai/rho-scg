@@ -153,6 +153,7 @@ Zero-config by default. Optional environment variables:
 | Variable | Default | Purpose |
 |---|---|---|
 | `SCG_API_KEY` | (none) | API key of your organization; without it `scg login` credentials are used, else anonymous |
+| `SCG_ORGANIZATION` | (none) | In GitHub Actions instead of a key: the organization that has [allowed the repository](docs/getting-started.md#without-a-stored-key) |
 | `SCG_REPO` | (detected) | Repository name for `watch` and `check --record`, e.g. `github.com/acme/app` |
 | `SCG_PLATFORM_URL` | `https://scg.data-insights.ai` | Platform API endpoint |
 | `SCG_LOCKFILE` | `scg.lock` | Lockfile path |
