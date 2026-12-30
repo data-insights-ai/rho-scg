@@ -238,6 +238,9 @@ func (r *Registries) findForeign(ctx context.Context, files []*parser.WorkflowFi
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if _, private := r.rules.PrivateRegistry(u.Ecosystem, u.Public); private && u.Public != "" {
+				note(u.Ecosystem, u.Public, wf.Path, fromPublic)
+			}
 			if u.Name == "" || u.Local {
 				continue // no package of npm, or unclear
 			}

@@ -78,7 +78,11 @@ func (p *ComposerLockParser) Parse(path string, content []byte) (*WorkflowFile, 
 		} else {
 			seen[key] = true
 		}
-		if reason != "" {
+		switch {
+		case reason != "" && pkg.Notify == packagistNotify:
+			wf.uncheckedPublic("composer", name, raw, reason)
+			continue
+		case reason != "":
 			wf.unsupported("composer", raw, reason)
 			continue
 		}

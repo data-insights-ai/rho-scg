@@ -357,10 +357,11 @@ func TestForeign_CratesAndPHP(t *testing.T) {
 	r := New(p, t.TempDir())
 	if err := r.Exclude(t.Context(), []*parser.WorkflowFile{{Path: "Cargo.lock", Tools: []parser.ToolRef{
 		{Ecosystem: "cargo", Reference: "acme_core@1.0.0"}, {Ecosystem: "cargo", Reference: "serde@1.0.0"}, {Ecosystem: "composer", Reference: "acme/ui@1.0.0"},
-	}}}); err != nil {
+	}, Unsupported: []parser.UnsupportedRef{{Ecosystem: "cargo", Raw: "acme-bare 1.0.0", Public: "acme-bare"}, {Ecosystem: "cargo", Raw: "bare 1.0.0", Public: "bare"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Foreign(); err == nil || !strings.Contains(err.Error(), "acme_core") || !strings.Contains(err.Error(), "acme/ui") || strings.Contains(err.Error(), "serde") {
+	if err := r.Foreign(); err == nil || !strings.Contains(err.Error(), "acme_core") || !strings.Contains(err.Error(), "acme/ui") ||
+		!strings.Contains(err.Error(), "acme-bare") || strings.Contains(err.Error(), "serde") || strings.Contains(err.Error(), "\nbare") {
 		t.Error(err)
 	}
 }

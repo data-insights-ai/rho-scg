@@ -93,6 +93,10 @@ type UnsupportedRef struct {
 	Host    string `json:"-"`
 	File    string `json:"-"`
 	Local   bool   `json:"-"`
+
+	// Public is the name of a crate or PHP package the lock file takes from the public
+	// registry.
+	Public string `json:"-"`
 }
 
 // UnclearEntry is an entry of an npm lock file in a form scg does not know exactly, so
@@ -147,6 +151,12 @@ func (wf *WorkflowFile) sortUnsupported() {
 // unsupported adds a declaration nothing can be recorded for.
 func (wf *WorkflowFile) unsupported(ecosystem, raw, reason string) {
 	wf.Unsupported = append(wf.Unsupported, UnsupportedRef{Ecosystem: ecosystem, Raw: withoutCredentials(raw), Reason: reason})
+}
+
+// uncheckedPublic adds one of a package from the public registry.
+func (wf *WorkflowFile) uncheckedPublic(ecosystem, name, raw, reason string) {
+	wf.unsupported(ecosystem, raw, reason)
+	wf.Unsupported[len(wf.Unsupported)-1].Public = name
 }
 
 var (

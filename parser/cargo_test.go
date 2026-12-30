@@ -80,6 +80,12 @@ func TestCargoLock_TwoChecksums(t *testing.T) {
 	if _, err := NewCargoLockParser().Parse("Cargo.lock", []byte(pkg+"\""+strings.Repeat("0", 64)+"\"\n")); err == nil {
 		t.Error("two checksums of one crate were read")
 	}
+	for _, odd := range []string{"[1]", "{a = 1}", "1"} {
+		both := strings.Replace(pkg, "checksum = \""+crateSum+"\"", "checksum = "+odd, 1) + odd + "\n"
+		if _, err := NewCargoLockParser().Parse("Cargo.lock", []byte(both)); err == nil {
+			t.Errorf("%s was taken for a checksum", odd)
+		}
+	}
 	if wf, err := NewCargoLockParser().Parse("Cargo.lock", []byte(pkg+"\""+crateSum+"\"\n")); err != nil || len(wf.Tools) != 1 {
 		t.Errorf("%+v, %v", wf, err)
 	}
@@ -87,5 +93,6 @@ func TestCargoLock_TwoChecksums(t *testing.T) {
 
 func FuzzCargoLock(f *testing.F) {
 	f.Add([]byte("[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nsource = \"sparse+https://index.crates.io/\"\nchecksum = \"" + crateSum + "\"\n"))
+	f.Add([]byte("[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nsource = \"x\"\nchecksum = [1]\n[metadata]\n\"checksum a 1.0.0 (x)\" = [1]\n"))
 	f.Fuzz(func(_ *testing.T, data []byte) { _, _ = NewCargoLockParser().Parse("Cargo.lock", data) })
 }
