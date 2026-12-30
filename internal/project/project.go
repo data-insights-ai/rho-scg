@@ -332,16 +332,16 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 			Raw: filepath.ToSlash(rel), Reason: reason,
 		}}})
 	}
-	configured := func(rel string) error {
-		sources, err := cargoSources(filepath.Join(root, rel))
+	configured := func(dir, rel string) error {
+		sources, err := cargoSources(dir)
 		for _, file := range slices.Sorted(maps.Keys(sources)) {
 			leaveOut(filepath.Join(rel, file)+" "+sources[file], parser.ReasonCargoSources)
 		}
 		return err
 	}
 	// Cargo reads the configuration of all directories above as well.
-	for i := range repo.Upwards(real)[1:] {
-		if err := configured(filepath.Join(strings.Repeat("../", i+1), ".cargo")); err != nil {
+	for i, dir := range repo.Upwards(real)[1:] {
+		if err := configured(filepath.Join(dir, ".cargo"), filepath.Join(strings.Repeat("../", i+1), ".cargo")); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -364,7 +364,7 @@ func discoverProjectFiles(root string) (paths []string, notRead []*parser.Workfl
 			leaveOut(list, parser.ReasonGoVendor)
 		}
 		if name == ".cargo" { // may be a link too
-			if err := configured(rel); err != nil {
+			if err := configured(path, rel); err != nil {
 				return err
 			}
 		}
@@ -423,18 +423,23 @@ const maxIncludes = 20
 func cargoSources(dir string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, name := range []string{"config.toml", "config"} {
-		file := filepath.Join(dir, name)
-		if !isRegularFile(file) {
-			continue
-		}
 		var all []string
-		files := []string{file}
+		seen := map[string]bool{}
+		files := []parser.CargoInclude{{Path: filepath.Join(dir, name), Optional: true}}
 		for i := 0; i < len(files); i++ {
-			if i == maxIncludes || !isRegularFile(files[i]) {
-				all = append(all, "include-that-is-not-read")
-				break
+			file := files[i].Path
+			real, err := filepath.EvalSymlinks(file)
+			switch {
+			case errors.Is(err, fs.ErrNotExist) && files[i].Optional, err == nil && seen[real]:
+				continue
+			case err != nil || !isRegularFile(real):
+				all = append(all, fmt.Sprintf("include-not-read:%q", strings.TrimPrefix(file, dir)))
+				continue
+			case len(seen) == maxIncludes:
+				return nil, fault.Operationalf("%s includes more than %d files", filepath.Join(dir, name), maxIncludes)
 			}
-			content, err := readFile(files[i])
+			seen[real] = true
+			content, err := readFile(real)
 			if err != nil {
 				return nil, err
 			}
@@ -443,12 +448,11 @@ func cargoSources(dir string) (map[string]string, error) {
 				all = append(all, sources)
 			}
 			for _, include := range includes {
-				if include = filepath.FromSlash(include); !filepath.IsAbs(include) {
-					include = filepath.Join(filepath.Dir(files[i]), include)
+				if include.Path = filepath.FromSlash(include.Path); !filepath.IsAbs(include.Path) {
+					// Not cleaned: behind a link, ".." is another directory.
+					include.Path = filepath.Dir(file) + string(filepath.Separator) + include.Path
 				}
-				if !slices.Contains(files, include) {
-					files = append(files, include)
-				}
+				files = append(files, include)
 			}
 		}
 		if len(all) > 0 {

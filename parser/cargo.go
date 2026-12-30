@@ -185,10 +185,17 @@ func CrateName(content []byte) string {
 // ReasonCargoSources is why CargoSources are not covered.
 const ReasonCargoSources = "Cargo takes crates from another place than crates.io; copies in a directory are not compared with Cargo.lock"
 
+// CargoInclude is another file of Cargo's configuration. Cargo passes over an optional
+// one that is not there.
+type CargoInclude struct {
+	Path     string
+	Optional bool
+}
+
 // CargoSources says what in Cargo's configuration has it take crates from elsewhere
 // than Cargo.lock says, in a form that changes with it; empty if nothing does. The
 // configuration goes on in the files of includes.
-func CargoSources(content []byte) (sources string, includes []string) {
+func CargoSources(content []byte) (sources string, includes []CargoInclude) {
 	var file map[string]any
 	if decodeTOML(content, &file) != nil { // a template, for one
 		return "unreadable" + mark("is", string(content)), nil
@@ -207,10 +214,12 @@ func CargoSources(content []byte) (sources string, includes []string) {
 		list = []any{file["include"]}
 	}
 	for _, entry := range list {
+		optional := false
 		if table, ok := entry.(map[string]any); ok {
 			entry = table["path"]
+			optional, _ = table["optional"].(bool)
 		}
-		includes = append(includes, fmt.Sprint(entry))
+		includes = append(includes, CargoInclude{Path: fmt.Sprint(entry), Optional: optional})
 	}
 	return strings.TrimSpace(sources), includes
 }

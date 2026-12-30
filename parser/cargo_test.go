@@ -129,8 +129,8 @@ func TestCargoSources(t *testing.T) {
 		t.Error("a file nobody can read was not named")
 	}
 	for _, text := range []string{"include = \"a.toml\"", "include = [\"a.toml\"]", "include = [{path = \"a.toml\", optional = true}]", "[[include]]\npath = \"a.toml\""} {
-		if _, includes := CargoSources([]byte(text)); len(includes) != 1 || includes[0] != "a.toml" {
-			t.Errorf("%s: %q", text, includes)
+		if _, includes := CargoSources([]byte(text)); len(includes) != 1 || includes[0].Path != "a.toml" || includes[0].Optional != strings.Contains(text, "optional") {
+			t.Errorf("%s: %+v", text, includes)
 		}
 	}
 	if CrateName([]byte("[project]\nname = \"old\"")) != "old" {

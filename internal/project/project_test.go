@@ -1,6 +1,7 @@
 package project
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -315,11 +316,38 @@ func TestRead_CargoConfigurationElsewhere(t *testing.T) {
 	if second := read(sub); len(second) != 2 || second[0] == first[0] {
 		t.Errorf("a changed include looks the same: %q", second)
 	}
-	link := filepath.Join(top, "link")
-	if err := os.Symlink("sub", link); err != nil {
+	// A file that is not there hides none after it, and an optional one is nothing to tell.
+	write(".cargo/config.toml", "include = [{path = \"none.toml\", optional = true}]\n")
+	if got := read(sub); len(got) != 1 {
+		t.Errorf("an optional file that is not there: %q", got)
+	}
+	write(".cargo/config.toml", "include = [{path = \"none.toml\", optional = true}, \"gone.toml\", \"config.toml\", \"more.toml\"]\n")
+	if got := read(sub); len(got) != 2 || !strings.Contains(got[0], "gone.toml") || !strings.Contains(got[0], "source") {
+		t.Errorf("after a missing file: %q", got)
+	}
+	var many strings.Builder
+	for i := range maxIncludes {
+		name := fmt.Sprintf("m%d.toml", i)
+		write(".cargo/"+name, "")
+		fmt.Fprintf(&many, "%q,", name)
+	}
+	write(".cargo/config.toml", "include = ["+many.String()+"]\n")
+	if _, err := Read(sub, filepath.Join(sub, "none")); err == nil {
+		t.Error("files beyond the limit were passed over")
+	}
+
+	write("other/deep/x", "")
+	write("other/x.toml", "paths = [\"y\"]\n")
+	write(".cargo/config.toml", "include = \"../l/../x.toml\"\n")
+	write("other/.cargo/config.toml", "paths = [\"z\"]\n")
+	write("other/app/Cargo.toml", "[package]\nname = \"app\"\n")
+	if os.Symlink(filepath.Join("other", "deep"), filepath.Join(top, "l")) != nil || os.Symlink(filepath.Join("other", "app"), filepath.Join(top, "link")) != nil {
 		t.Skip("no symbolic links here")
 	}
-	if got := read(link); len(got) != 2 {
-		t.Errorf("through a link: %q", got)
+	if got := read(sub); len(got) != 2 || !strings.Contains(got[0], "paths") {
+		t.Errorf("a file behind a link: %q", got)
+	}
+	if got := read(filepath.Join(top, "link")); len(got) != 2 || !strings.Contains(got[0], "../.cargo/config.toml paths") {
+		t.Errorf("above the target of a link: %q", got)
 	}
 }
