@@ -4,7 +4,7 @@
 
 - **Name:** Supply Chain Guardian
 - **Short name:** scg
-- **Description:** Prevents CI/CD supply chain attacks by enforcing dependency integrity (digest pinning) and secret least-privilege (scoped environment variables).
+- **Description:** Shows which dependencies of a project can change or have changed, which releases look unusual, and which secrets a CI step can read without needing them.
 - **License:** Apache-2.0
 - **Repository:** https://github.com/data-insights-ai/rho-scg
 
@@ -20,7 +20,7 @@ SCG provides two independent defense layers for CI/CD pipelines:
 ### Layer 2: Secret Scoping
 - Evaluates which secrets each CI step should have access to
 - Uses embedded security profiles (Dependency Security Model) with forbidden patterns
-- Strips unauthorized secrets from the environment before a step runs
+- Fails the job when a step could read a secret its tool must not see
 
 ## CLI Interface
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The README, the description of the action and the installer say what SCG is for in the
+  words of the website and lead to the documentation there.
+
 ## [0.14.0] - 2026-12-29
 
 ### Added
