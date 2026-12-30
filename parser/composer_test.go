@@ -78,6 +78,15 @@ func TestComposerLock_ABranchNamesItsCommit(t *testing.T) {
 	}
 }
 
+// Another spelling of Packagist's address hides nothing: the entry is not covered, and
+// still known to be from there.
+func TestComposerLock_OtherSpellingsOfPackagist(t *testing.T) {
+	wf := composer(t, strings.Replace(monolog, "https://packagist.org/downloads/", "https://Packagist.org/downloads", 1))
+	if len(wf.Tools) != 0 || len(wf.Unsupported) != 1 || wf.Unsupported[0].Public != "monolog/monolog" || !strings.Contains(wf.Unsupported[0].Raw, "Packagist.org") {
+		t.Errorf("%+v", wf)
+	}
+}
+
 func FuzzComposerLock(f *testing.F) {
 	f.Add([]byte(`{"packages":[` + monolog + `]}`))
 	f.Fuzz(func(_ *testing.T, data []byte) { _, _ = NewComposerLockParser().Parse("composer.lock", data) })

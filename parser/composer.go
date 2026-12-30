@@ -79,7 +79,7 @@ func (p *ComposerLockParser) Parse(path string, content []byte) (*WorkflowFile, 
 			seen[key] = true
 		}
 		switch {
-		case reason != "" && pkg.Notify == packagistNotify:
+		case reason != "" && strings.Contains(strings.ToLower(pkg.Notify), "packagist.org"): // however it is spelled
 			wf.uncheckedPublic("composer", name, raw, reason)
 			continue
 		case reason != "":
@@ -101,7 +101,7 @@ func (p composerPackage) origin(name string) (commit, raw, reason string) {
 	raw = name + " " + p.Version + p.addresses()
 	switch {
 	case p.Notify != packagistNotify:
-		return "", raw, "not from Packagist (another repository, a path or version control), so it cannot be compared with it"
+		return "", strings.TrimSpace(raw + " " + p.Notify), "not from Packagist (another repository, a path or version control), so it cannot be compared with it"
 	case strings.HasPrefix(p.Version, "dev-") || strings.HasSuffix(p.Version, "-dev"):
 		return "", raw, "a branch and no released version"
 	case !composerNamePattern.MatchString(name) || !composerVersionPattern.MatchString(p.Version):
