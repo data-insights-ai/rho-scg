@@ -117,7 +117,7 @@ another digest.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `ecosystem` | string | Yes | `github_action`, `docker`, `pypi`, `npm`, `go_module` |
+| `ecosystem` | string | Yes | `github_action`, `docker`, `pypi`, `npm`, `go_module`, `cargo`, `composer` |
 | `reference` | string | Yes | Original mutable reference (e.g., `actions/checkout@v4`) |
 | `hash` | string | Yes | Immutable content digest |
 | `algorithm` | string | Yes | Hash algorithm (e.g., `sha256`) |

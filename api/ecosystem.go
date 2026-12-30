@@ -11,4 +11,9 @@ const (
 	EcoPyPI         Ecosystem = "pypi"
 	EcoNPM          Ecosystem = "npm"
 	EcoGo           Ecosystem = "go_module"
+	EcoCargo        Ecosystem = "cargo"
+	EcoComposer     Ecosystem = "composer"
 )
+
+// Ecosystems are all of them.
+var Ecosystems = []Ecosystem{EcoGitHubAction, EcoDocker, EcoPyPI, EcoNPM, EcoGo, EcoCargo, EcoComposer}

@@ -1,0 +1,80 @@
+package parser
+
+import (
+	"strings"
+	"testing"
+)
+
+const crateSum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
+
+func TestCargoLock(t *testing.T) {
+	wf, err := NewCargoLockParser().Parse("Cargo.lock", []byte(`version = 4
+
+[[package]]
+name = "my-project"
+version = "0.1.0"
+dependencies = ["serde"]
+
+[[package]]
+name = "serde"
+version = "1.0.230"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "`+crateSum+`"
+
+[[package]]
+name = "ours"
+version = "1.0.0"
+source = "registry+https://user:secret-word@crates.acme.example/index"
+checksum = "`+crateSum+`"
+
+[[package]]
+name = "forked"
+version = "1.0.0"
+source = "git+https://github.com/x/forked#0123456789012345678901234567890123456789"
+
+[[package]]
+name = "bare"
+version = "1.0.0"
+source = "sparse+https://index.crates.io/"
+
+[[package]]
+name = "odd"
+version = "1.0.0"
+source = "sparse+https://index.crates.io/"
+checksum = "ABC"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wf.Tools) != 1 || wf.Tools[0].Reference != "serde@1.0.230" || wf.Tools[0].Integrity != crateSum || len(wf.Steps) != 1 {
+		t.Errorf("tools %+v", wf.Tools)
+	}
+	if len(wf.Unsupported) != 4 {
+		t.Errorf("left out %+v", wf.Unsupported)
+	}
+	for _, u := range wf.Unsupported {
+		if strings.Contains(u.Raw, "secret-word") {
+			t.Errorf("a password in %q", u.Raw)
+		}
+	}
+}
+
+// Before 2020 the checksums stood at the end of the file.
+func TestCargoLock_OldForm(t *testing.T) {
+	wf, err := NewCargoLockParser().Parse("Cargo.lock", []byte(`[[package]]
+name = "serde"
+version = "1.0.230"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[metadata]
+"checksum serde 1.0.230 (registry+https://github.com/rust-lang/crates.io-index)" = "`+crateSum+`"
+`))
+	if err != nil || len(wf.Tools) != 1 || wf.Tools[0].Integrity != crateSum {
+		t.Fatalf("%+v, %v", wf, err)
+	}
+}
+
+func FuzzCargoLock(f *testing.F) {
+	f.Add([]byte("[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nsource = \"sparse+https://index.crates.io/\"\nchecksum = \"" + crateSum + "\"\n"))
+	f.Fuzz(func(_ *testing.T, data []byte) { _, _ = NewCargoLockParser().Parse("Cargo.lock", data) })
+}

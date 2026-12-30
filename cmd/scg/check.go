@@ -265,11 +265,9 @@ func newClient() *platform.Client {
 func buildResolvers() map[api.Ecosystem]resolver.Resolver {
 	client := newClient()
 
-	return map[api.Ecosystem]resolver.Resolver{
-		api.EcoGitHubAction: platform.NewResolver(client, api.EcoGitHubAction),
-		api.EcoDocker:       platform.NewResolver(client, api.EcoDocker),
-		api.EcoPyPI:         platform.NewResolver(client, api.EcoPyPI),
-		api.EcoNPM:          platform.NewResolver(client, api.EcoNPM),
-		api.EcoGo:           platform.NewResolver(client, api.EcoGo),
+	resolvers := make(map[api.Ecosystem]resolver.Resolver, len(api.Ecosystems))
+	for _, eco := range api.Ecosystems {
+		resolvers[eco] = platform.NewResolver(client, eco)
 	}
+	return resolvers
 }

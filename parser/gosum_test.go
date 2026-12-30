@@ -80,6 +80,10 @@ func TestOtherDigest(t *testing.T) {
 		{"sha512-YWJj", "sha512-YWJj", ""},
 		{"sha512-YWJj sha512-eHh4", "sha512-YWJj", "sha512-eHh4"},
 		{"sha512-eHh4", "sha1-eHh4", ""},
+		{crateSum, crateSum, ""},
+		{strings.Repeat("0", 64), crateSum, strings.Repeat("0", 64)},
+		{commitB, commitA, commitB},
+		{"", commitA, ""},
 	} {
 		if got := OtherDigest(c.demanded, c.published); got != c.want {
 			t.Errorf("OtherDigest(%q, %q) = %q, want %q", c.demanded, c.published, got, c.want)

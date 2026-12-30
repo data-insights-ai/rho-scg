@@ -31,14 +31,18 @@ var (
 	pypiPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\*?$`)
 	dockerPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*(/\*)?$`)
 	goPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(/[a-z0-9._~-]+)*(/\*)?$`)
+	cargoPattern  = regexp.MustCompile(`^[a-z][a-z0-9-]*\*?$`)
+	phpPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*/(\*|[a-z0-9][a-z0-9._-]*\*?)$`)
 	hostPattern   = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])(:[0-9]+)?$`)
 	pathPattern   = regexp.MustCompile(`^(/[A-Za-z0-9~_@-][A-Za-z0-9~._@-]*)*/?$`)
 	// clearReference are references whose name can be told without doubt, in small letters.
 	clearReference = map[string]*regexp.Regexp{
-		string(api.EcoNPM):    regexp.MustCompile(`^(@[a-z0-9~._-]+/)?[a-z0-9~._-]+(@[a-z0-9~._+-]*)?$`),
-		string(api.EcoPyPI):   regexp.MustCompile(`^[a-z0-9._-]+(@[a-z0-9._+!-]*)?$`),
-		string(api.EcoDocker): regexp.MustCompile(`^[a-z0-9._-]+(:[0-9]+)?(/[a-z0-9._-]+)*(:[a-z0-9._-]+)?(@[a-z0-9]+:[a-f0-9]+)?$`),
-		string(api.EcoGo):     regexp.MustCompile(`^[a-z0-9._~/-]+(@[a-z0-9.+-]*)?$`),
+		string(api.EcoNPM):      regexp.MustCompile(`^(@[a-z0-9~._-]+/)?[a-z0-9~._-]+(@[a-z0-9~._+-]*)?$`),
+		string(api.EcoPyPI):     regexp.MustCompile(`^[a-z0-9._-]+(@[a-z0-9._+!-]*)?$`),
+		string(api.EcoDocker):   regexp.MustCompile(`^[a-z0-9._-]+(:[0-9]+)?(/[a-z0-9._-]+)*(:[a-z0-9._-]+)?(@[a-z0-9]+:[a-f0-9]+)?$`),
+		string(api.EcoGo):       regexp.MustCompile(`^[a-z0-9._~/-]+(@[a-z0-9.+-]*)?$`),
+		string(api.EcoCargo):    regexp.MustCompile(`^[a-z0-9_-]+(@[a-z0-9.+-]*)?$`),
+		string(api.EcoComposer): regexp.MustCompile(`^[a-z0-9._-]+/[a-z0-9._-]+(@[a-z0-9._+-]*)?$`),
 	}
 )
 
@@ -50,9 +54,12 @@ func readPrivate(entries []Private) ([]Private, error) {
 	for i, p := range entries {
 		eco, name, _ := strings.Cut(p.Package, ":")
 		p.ecosystem, p.name = eco, PlainName(eco, name)
-		pattern, known := map[string]*regexp.Regexp{string(api.EcoNPM): npmPattern, string(api.EcoPyPI): pypiPattern, string(api.EcoDocker): dockerPattern, string(api.EcoGo): goPattern}[eco]
+		pattern, known := map[api.Ecosystem]*regexp.Regexp{
+			api.EcoNPM: npmPattern, api.EcoPyPI: pypiPattern, api.EcoDocker: dockerPattern, api.EcoGo: goPattern,
+			api.EcoCargo: cargoPattern, api.EcoComposer: phpPattern,
+		}[api.Ecosystem(eco)]
 		if !known || !pattern.MatchString(p.name) {
-			return nil, fmt.Errorf("private entry %d: package %q is not like npm:@acme/*, npm:acme-tool, pypi:acme-*, docker:registry.acme.example/* or go_module:github.com/acme", i+1, p.Package)
+			return nil, fmt.Errorf("private entry %d: package %q is not like npm:@acme/*, npm:acme-tool, pypi:acme-*, docker:registry.acme.example/*, go_module:github.com/acme, cargo:acme-* or composer:acme/*", i+1, p.Package)
 		}
 		if eco == string(api.EcoDocker) && !strings.Contains(p.name, "/") && strings.ContainsAny(p.name, ".:") {
 			return nil, fmt.Errorf("private entry %d: %q names a registry without an image; %s/* stands for all of them", i+1, p.Package, p.Package)
@@ -113,8 +120,11 @@ func PlainName(ecosystem, s string) string {
 			s = s[:i]
 		}
 		s = separator.ReplaceAllString(s, "-")
-	case string(api.EcoGo):
+	case string(api.EcoGo), string(api.EcoComposer):
 		s, _, _ = strings.Cut(s, "@")
+	case string(api.EcoCargo): // crates.io takes no notice of - and _ either
+		s, _, _ = strings.Cut(s, "@")
+		s = strings.ReplaceAll(s, "_", "-")
 	case string(api.EcoDocker):
 		s = strings.TrimPrefix(s, "docker://")
 		for _, hub := range []string{"docker.io/", "index.docker.io/", "registry-1.docker.io/", "library/"} {

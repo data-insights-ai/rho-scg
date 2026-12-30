@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Rust: `Cargo.lock` is read, recorded and compared with crates.io. An entry with another
+  checksum than the one there is a finding.
+- PHP: `composer.lock` is read, recorded and compared with Packagist. Packagist has no
+  checksum of the files but the commit a version stands for; an entry whose address does
+  not fix that commit is listed as not covered, because Composer does not check what it
+  downloads. So are branches and packages from other repositories.
+- `cargo:` and `composer:` under `private` in `.scg.yaml`.
+- Exceptions in `.scg.yaml` for Go modules, crates and PHP packages.
+
+### Changed
+
+- The age rules `recent` and `unknown_history` apply to crates and PHP packages too.
+- In a project with a `Cargo.lock` or `composer.lock`, `scg check` reports the packages as not
+  in the baseline and exits 1 until `scg update` has recorded them.
+
 ## [0.15.0] - 2026-12-30
 
 ### Added

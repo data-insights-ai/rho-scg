@@ -58,7 +58,7 @@ each time it is checked.
 # .github/workflows/scg.yml
 on:
   pull_request:
-    paths: [scg.lock, package-lock.json, go.sum, requirements*.txt, '**/Dockerfile', '.github/workflows/**']
+    paths: [scg.lock, package-lock.json, go.sum, Cargo.lock, composer.lock, requirements*.txt, '**/Dockerfile', '.github/workflows/**']
   schedule:
     - cron: '17 5 * * *'
 

@@ -139,9 +139,8 @@ func Find(dir string) (Policy, error) {
 const MaxFile = 1 << 20
 
 var (
-	ecosystems = []string{string(api.EcoNPM), string(api.EcoPyPI), string(api.EcoGitHubAction), string(api.EcoDocker)}
-	exactNPM   = regexp.MustCompile(`^\d+\.\d+\.\d+`)
-	separator  = regexp.MustCompile(`[-_.]+`)
+	exactNPM  = regexp.MustCompile(`^\d+\.\d+\.\d+`)
+	separator = regexp.MustCompile(`[-_.]+`)
 )
 
 // Read reads a policy from anywhere but the repository itself, such as that of an
@@ -226,8 +225,8 @@ func read(r io.Reader, ofRepository bool) (Policy, error) {
 		switch {
 		case versioned && (version == "" || eco == string(api.EcoNPM) && !exactNPM.MatchString(version) || eco == string(api.EcoPyPI) && (version[0] < '0' || version[0] > '9')):
 			return Policy{}, fmt.Errorf("exception %d: %q names no exact version", i+1, e.Package)
-		case !slices.Contains(ecosystems, eco) || name == "" || strings.ContainsAny(name, "^<>=~* |"):
-			return Policy{}, fmt.Errorf("exception %d: package %q is not ecosystem:name or ecosystem:name@version, with one of the ecosystems %s and an exact version", i+1, e.Package, strings.Join(ecosystems, ", "))
+		case !slices.Contains(api.Ecosystems, api.Ecosystem(eco)) || name == "" || strings.ContainsAny(name, "^<>=~* |"):
+			return Policy{}, fmt.Errorf("exception %d: package %q is not ecosystem:name or ecosystem:name@version, with one of the ecosystems %s and an exact version", i+1, e.Package, strings.Trim(fmt.Sprint(api.Ecosystems), "[]"))
 		case !slices.Contains(known, e.Rule):
 			return Policy{}, fmt.Errorf("exception for %s: no rule %q; there are %s", e.Package, e.Rule, strings.Join(known, ", "))
 		case strings.TrimSpace(e.Reason) == "":
@@ -325,7 +324,7 @@ func (p Policy) Judge(f Facts, now time.Time) Verdict {
 	if f.Registry != "" {
 		return v // how it was published is known of public packages only
 	}
-	switch hasHistory := f.Ecosystem == string(api.EcoNPM) || f.Ecosystem == string(api.EcoPyPI); {
+	switch hasHistory := slices.Contains([]api.Ecosystem{api.EcoNPM, api.EcoPyPI, api.EcoCargo, api.EcoComposer}, api.Ecosystem(f.Ecosystem)); {
 	case !hasHistory:
 	case f.PublishedAt.IsZero():
 		add(RuleUnknownHistory, "how it was published is not known")

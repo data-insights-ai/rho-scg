@@ -15,6 +15,8 @@ private:
   - package: pypi:acme-*
   - package: docker:registry.acme.example/*
   - package: go_module:github.com/acme    # and all below it, as in GOPRIVATE
+  - package: cargo:acme-*
+  - package: composer:acme/*
 ```
 
 The first entry that matches a name counts. If `.scg.yaml` cannot be read, SCG names no
@@ -24,7 +26,7 @@ package to the platform and ends with exit code 2. What is declared here has two
   leave your machine, except to the registry you declared.
 - **npm:** `scg init`, `scg update`, `scg check`, `scg audit` and `scg add` read the digest
   at the declared registry and compare it like that of a public package.
-  **PyPI, Docker and Go:** SCG does not read private registries of these yet. The packages are
+  **PyPI, Docker, Go, Rust and PHP:** SCG does not read private registries of these yet. The packages are
   listed as not covered, and are never counted as verified.
 
 GitHub Actions cannot be declared.
