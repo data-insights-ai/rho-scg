@@ -181,3 +181,16 @@ func TestElsewhere_RustAndPHP(t *testing.T) {
 		t.Error("COMPOSER names another file, and nobody says so")
 	}
 }
+
+func TestPlan_ThroughALink(t *testing.T) {
+	script := "[ -f package.json ] || [ -f Cargo.toml ] || exit 9\necho 'version = 4' > Cargo.lock"
+	dir := project(t, "cargo", script, map[string]string{"Cargo.toml": ""})
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skip(err)
+	}
+	t.Chdir(link) // sets PWD to the link, as a shell does
+	if _, err := (Manager{Name: "cargo"}).Plan(t.Context(), ".", nil); err != nil {
+		t.Error(err)
+	}
+}

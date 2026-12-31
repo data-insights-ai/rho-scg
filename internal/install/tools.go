@@ -118,10 +118,11 @@ var tools = map[string]tool{
 		valued: []string{
 			"-F", "--features", "--rename", "--manifest-path", "-p", "--package", "--color", "-Z", "--target", "--target-dir", "--lockfile-path", "--version", "--vers",
 			"--root", "--profile", "-j", "--jobs", "--bin", "--example", "--branch", "--tag", "--rev", "--base", "-C", "--path", "--message-format",
+			"--targets", "--install-path", "--pkg-fmt", "--bin-dir", "--strategies", "--disable-strategies", "--log-level", "--github-token", "--min-tls-version", // of binstall
 		},
-		elsewhere: []string{"--git", "--registry", "--index", "--config"}, chdir: []string{"-C", "--manifest-path"}, local: []string{"--path"}, exact: []string{"--version", "--vers"},
+		elsewhere: []string{"--git", "--registry", "--index", "--config", "--pkg-url"}, chdir: []string{"-C", "--manifest-path"}, local: []string{"--path"}, exact: []string{"--version", "--vers"},
 	},
-	"cargo-binstall": {eco: api.EcoCargo, installs: []string{""}, valued: []string{"--version", "--targets", "--root", "--install-path", "-j", "--jobs"}, elsewhere: []string{"--git", "--registry", "--index", "--manifest-path"}, exact: []string{"--version"}},
+	"cargo-binstall": {eco: api.EcoCargo, installs: []string{""}, valued: []string{"--version", "--targets", "--root", "--install-path", "-j", "--jobs", "--pkg-fmt", "--bin-dir", "--strategies", "--disable-strategies", "--log-level", "--github-token", "--min-tls-version"}, elsewhere: []string{"--git", "--registry", "--index", "--manifest-path", "--pkg-url"}, exact: []string{"--version"}},
 	"composer": {
 		eco: api.EcoComposer, installs: []string{"require", "global require", "update", "global update"}, ranged: []string{"require"}, creates: []string{"create-project"},
 		valued:    []string{"-d", "--working-dir", "--ignore-platform-req", "--prefer-install", "--apcu-autoloader-prefix", "--audit-format", "-s", "--stability"},

@@ -149,6 +149,11 @@ func cargoElsewhere(dir string) string {
 	if where := cargoSettings(dir); where != "" {
 		return where
 	}
+	return cargoReplaces(dir)
+}
+
+// cargoReplaces is the Cargo.toml that replaces crates, or that nobody can read.
+func cargoReplaces(dir string) string {
 	for _, d := range above(dir) {
 		name := filepath.Join(d, "Cargo.toml")
 		if data, err := os.ReadFile(name); err == nil && parser.ReadCargoManifest(data).Replaces {

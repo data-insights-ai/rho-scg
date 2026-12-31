@@ -134,6 +134,10 @@ func cargoPrecise(args []string) []Package {
 			precise = value
 		case "-p", "--package":
 			names = append(names, value)
+		default:
+			if name, ok := strings.CutPrefix(flag, "-p"); ok {
+				names = append(names, name)
+			}
 		}
 	}
 	if precise == "" {

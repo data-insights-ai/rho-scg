@@ -84,9 +84,7 @@ const waitDelay = 2 * time.Second
 // one from any address may call itself by a known name.
 func (m Manager) Plan(ctx context.Context, dir string, packages []Package) (Plan, error) {
 	how, ok := planned[m.Name]
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = real
-	}
+	dir = above(dir)[0]
 	root := dir
 	if ok {
 		root, ok = how.root(dir)
@@ -299,6 +297,10 @@ func above(dir string) []string {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return []string{dir}
+	}
+	// The programs see the directory itself, not the link somebody went through.
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
 	}
 	out := []string{abs}
 	for d := abs; filepath.Dir(d) != d; {

@@ -230,9 +230,9 @@ func compareWithPlan(ctx context.Context, client *platform.Client, advisor advis
 		return depsChecked, advisor.Advise(ctx, plan.Brought), &plan, nil
 	}
 	// Where they come from costs no question to the platform. A lock file of pnpm
-	// does not name another registry; the settings do.
+	// does not name another registry; the settings do. One of Cargo names every source.
 	for i, p := range plan.Brought {
-		if p.Unclear == "" && p.Address == "" && !isPrivate(p) {
+		if p.Ecosystem != api.EcoCargo && p.Unclear == "" && p.Address == "" && !isPrivate(p) {
 			if where := install.Elsewhere(".", []install.Package{p}); where != "" {
 				plan.Brought[i].Unclear = "may come from another registry than the public one (" + where + ")"
 			}

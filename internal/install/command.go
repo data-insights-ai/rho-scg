@@ -216,6 +216,9 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 		}
 		return
 	case "rustup":
+		for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+			rest = rest[1:]
+		}
 		if len(rest) > 1 && rest[0] == "run" {
 			rest = slices.DeleteFunc(slices.Clone(rest[1:]), func(w string) bool { return w == "--install" })
 			r.started(rest[min(1, len(rest)):], r.dir, foreign, depth+1)
@@ -357,11 +360,11 @@ func parseWord(eco api.Ecosystem, raw string) Package {
 
 func (r *reader) arguments(t tool, args []string, sub string, runs, create bool) {
 	var (
-		out                          []Package
-		foreign, another, named, own bool
-		tag, from                    string
-		words                        []string // of Composer, where the version may be the next one
-		dir                          = r.dir
+		out                                  []Package
+		foreign, another, named, own, member bool
+		tag, from                            string
+		words                                []string // of Composer, where the version may be the next one
+		dir                                  = r.dir
 	)
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -400,6 +403,7 @@ func (r *reader) arguments(t tool, args []string, sub string, runs, create bool)
 		}
 		foreign = foreign || hasFlag(t.elsewhere, flag)
 		own = own || hasFlag(t.local, flag)
+		member = member || flag == "--package" || strings.HasPrefix(flag, "-p") // of a workspace
 		if flag == "--git" && t.eco == api.EcoCargo {
 			from = value
 		}
@@ -434,12 +438,16 @@ func (r *reader) arguments(t tool, args []string, sub string, runs, create bool)
 		case p.Local:
 		case foreign:
 			out[i].Unclear = otherIndex
+		case t.eco == api.EcoCargo && (sub == "add" || sub == "update") && cargoReplaces(dir) != "":
+			out[i].Unclear = "may be another crate of that name: " + cargoReplaces(dir) + " replaces some, or cannot be read"
+		case t.eco == api.EcoCargo && sub == "add" && p.Version == "" && member:
+			out[i].Unclear = cargoKeeps
 		case t.eco == api.EcoCargo && sub == "add" && p.Exact() && !strings.Contains(p.Raw, "@="):
 			out[i].Unclear = cargoAdds
 		case p.Unclear != "" || p.Exact():
 		case another:
 			out[i].Unclear = preRelease
-		case p.Version == "" && tag == "" && !runs && slices.Contains(t.ranged, sub) && mayBeOlder(t.eco, dir, p.Name) != "":
+		case p.Version == "" && !runs && slices.Contains(t.ranged, sub) && mayBeOlder(t.eco, dir, p.Name) != "":
 			out[i].Unclear = mayBeOlder(t.eco, dir, p.Name)
 		case p.Version == "":
 			if out[i].Version = tag; tag != "" && t.eco == api.EcoCargo && !out[i].Exact() {
