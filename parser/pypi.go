@@ -62,7 +62,15 @@ func (p *PyPIRequirementsParser) Parse(path string, content []byte) (*WorkflowFi
 			wf.unsupported("pypi", strings.TrimSpace(spec), "version range: pin with == for a baseline entry, or record a resolved requirements file")
 		default:
 			name, version := normalizePyPIName(m[1]), pipPinPattern.FindStringSubmatch(m[2])[1]
-			tools = append(tools, ToolRef{Ecosystem: "pypi", Reference: name + "@" + version, Name: name, Version: version})
+			var hashes []any
+			for i, o := range options {
+				if value, ok := strings.CutPrefix(o, "--hash="); ok {
+					hashes = append(hashes, value)
+				} else if o == "--hash" && i+1 < len(options) {
+					hashes = append(hashes, options[i+1])
+				}
+			}
+			tools = append(tools, ToolRef{Ecosystem: "pypi", Reference: name + "@" + version, Name: name, Version: version, SHA256: pipHashes(hashes)})
 		}
 	}
 
@@ -75,14 +83,13 @@ func (p *PyPIRequirementsParser) Parse(path string, content []byte) (*WorkflowFi
 	})
 
 	for i := range tools {
-		tools[i].StepName = "dependencies"
-		tools[i].JobName = "pip-install"
+		tools[i].StepName, tools[i].JobName = pythonStep, pythonJob
 	}
 
 	wf.Tools = tools
 	wf.Steps = []StepDef{{
-		Name:  "dependencies",
-		Job:   "pip-install",
+		Name:  pythonStep,
+		Job:   pythonJob,
 		Order: 0,
 	}}
 
@@ -168,7 +175,7 @@ func (p *PyPIRequirementsParser) harmless(options []string) bool {
 				return false // else it lies beside this one, and is read itself
 			}
 		case "-i", "--index-url", "--extra-index-url":
-			if !isPyPI(value) {
+			if !IsPyPI(value) {
 				return false
 			}
 		}

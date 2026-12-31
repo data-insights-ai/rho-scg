@@ -24,7 +24,7 @@ For public packages the CLI never calls GitHub, Docker Hub, PyPI, or npm directl
 - Centralized drift detection across all users
 - Rate tiers scale with subscription, not registry limits
 
-The one exception are the packages `.scg.yaml` declares private: `internal/private` reads npm packages and images at the declared registry with the credentials of the user's own configuration of npm or Docker, and the platform is not asked about them. Its resolver wraps the platform's, so that `init`, `check` and `audit` treat both alike; `platform.Client.Private` refuses such a name wherever else one would be sent. See [private-registries.md](private-registries.md).
+The one exception are the packages `.scg.yaml` declares private: `internal/private` reads npm and Python packages and images at the declared registry with the credentials of the user's own configuration of npm, pip, uv or Docker, and the platform is not asked about them. Its resolver wraps the platform's, so that `init`, `check` and `audit` treat both alike; `platform.Client.Private` refuses such a name wherever else one would be sent. See [private-registries.md](private-registries.md).
 
 ### 2. Two Independent Defense Layers
 

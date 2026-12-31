@@ -112,7 +112,7 @@ func (a Advisor) advisePrivate(ctx context.Context, p install.Package) Answer {
 	registry, _ := a.Policies.OfRepository().PrivateRegistry(out.Ecosystem, p.Name)
 	switch {
 	case registry == "":
-		out.Uncheck(private.NotRead)
+		out.Uncheck(private.WhyNotRead(out.Ecosystem))
 		return out
 	case a.Private == nil:
 		out.Uncheck("declared private in " + policy.FileName + "; only scg add can say whether the install would take it from " + registry)
@@ -121,6 +121,10 @@ func (a Advisor) advisePrivate(ctx context.Context, p install.Package) Answer {
 	if p.Public && p.Exact() && !parser.PublicNPM(parser.HostOf(registry)) {
 		out.Reference = p.Reference()
 		out.comparePrivate(a.Policies, registry, p)
+		return out
+	}
+	if p.Ecosystem != api.EcoNPM {
+		out.Uncheck("declared private in " + policy.FileName + "; before an install scg compares private packages of npm only, 'scg check' compares this one afterwards")
 		return out
 	}
 	var res *resolver.Resolution

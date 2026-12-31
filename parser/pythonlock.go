@@ -69,15 +69,17 @@ func (p *PythonLockParser) Parse(path string, content []byte) (*WorkflowFile, er
 
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Reference < tools[j].Reference })
 	for i := range tools {
-		tools[i].StepName = "dependencies"
-		tools[i].JobName = "pip-install"
+		tools[i].StepName, tools[i].JobName = pythonStep, pythonJob
 	}
 	wf.Tools = tools
-	wf.Steps = []StepDef{{Name: "dependencies", Job: "pip-install", Order: 0}}
+	wf.Steps = []StepDef{{Name: pythonStep, Job: pythonJob, Order: 0}}
 	return wf, nil
 }
 
 const (
+	pythonStep = "dependencies"
+	pythonJob  = "pip-install"
+
 	reasonNotPyPI     = "not from PyPI (another index, a path, an address or version control), so it cannot be compared with PyPI"
 	reasonNoPyVersion = "the lock file states no version, so there is no artifact to record"
 )
@@ -101,6 +103,10 @@ func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolR
 		version, _ := pkg["version"].(string)
 		source, isTable := pkg["source"].(map[string]any)
 		name := normalizePyPIName(written)
+		tool := ToolRef{
+			Ecosystem: "pypi", Reference: name + "@" + version, Name: name, Version: version,
+			StepName: pythonStep, JobName: pythonJob, Index: indexOf(source), SHA256: pythonDigests(lock, written, pkg),
+		}
 		switch {
 		case name == "":
 			return nil, fmt.Errorf("parse python lockfile %s: a package without a name", path)
@@ -111,6 +117,9 @@ func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolR
 			continue
 		case pkg["source"] != nil && !isTable || !fromPyPI(source):
 			wf.unsupported("pypi", strings.TrimSpace(name+" "+version+" "+sourceAddress(source)), reasonNotPyPI)
+			if tool.Index != "" && version != "" {
+				wf.Unsupported[len(wf.Unsupported)-1].Tool = &tool
+			}
 			continue
 		case version == "":
 			wf.unsupported("pypi", name, reasonNoPyVersion)
@@ -118,16 +127,56 @@ func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolR
 		}
 		if address, ok := otherPyPIFile(name, version, pkg); ok {
 			wf.unsupported("pypi", name+" "+version+" "+address, "the lock file takes it from a file that is not PyPI's of this name and version")
+			wf.Unsupported[len(wf.Unsupported)-1].Tool = &tool
 			continue
 		}
-		ref := name + "@" + version
-		if seen[ref] {
+		if seen[tool.Reference] {
 			continue
 		}
-		seen[ref] = true
-		tools = append(tools, ToolRef{Ecosystem: "pypi", Reference: ref, Name: name, Version: version})
+		seen[tool.Reference] = true
+		tools = append(tools, tool)
 	}
 	return tools, nil
+}
+
+// indexOf is the index a package comes from: poetry writes none for PyPI. It is empty
+// for any other source.
+func indexOf(source map[string]any) string {
+	address, _ := source["registry"].(string)
+	switch kind, _ := source["type"].(string); {
+	case len(source) == 0:
+		return "https://pypi.org/simple"
+	case kind == "legacy":
+		address, _ = source["url"].(string)
+	case len(source) != 1:
+		return ""
+	}
+	return withoutCredentials(address)
+}
+
+// pythonDigests are the sha256 of all files a lock file names of a package.
+func pythonDigests(lock map[string]any, name string, pkg map[string]any) []string {
+	var out []string
+	metadata, _ := lock["metadata"].(map[string]any) // where older versions of poetry list them
+	older, _ := metadata["files"].(map[string]any)
+	for _, list := range []any{pkg["wheels"], pkg["files"], older[name], []any{pkg["sdist"]}} {
+		tables, ok := tomlTables(list)
+		if !ok && pkg["sdist"] != nil {
+			tables = []map[string]any{{}} // unread, so without a digest
+		}
+		for _, file := range tables {
+			stated, _ := file["hash"].(string)
+			digest, _ := strings.CutPrefix(stated, "sha256:")
+			if len(digest) != 64 || digest == stated {
+				digest = ""
+			}
+			out = append(out, strings.ToLower(digest))
+		}
+	}
+	if len(out) == 0 {
+		return []string{""}
+	}
+	return out
 }
 
 // ownProject reports whether a uv source is the locked project itself or
@@ -192,11 +241,11 @@ func fromPyPI(source map[string]any) bool {
 		return true
 	}
 	registry, _ := source["registry"].(string)
-	return len(source) == 1 && isPyPI(registry)
+	return len(source) == 1 && IsPyPI(registry)
 }
 
-// isPyPI reports whether an index address is PyPI's own.
-func isPyPI(address string) bool {
+// IsPyPI reports whether an index address is PyPI's own.
+func IsPyPI(address string) bool {
 	u, err := url.Parse(address)
 	return err == nil && u.Scheme == "https" && u.Host == "pypi.org" && strings.TrimSuffix(u.Path, "/") == "/simple"
 }
@@ -207,7 +256,11 @@ func pypiFile(address, name, version string) bool {
 	if err != nil || u.Scheme != "https" || u.Host != "files.pythonhosted.org" {
 		return false
 	}
-	file := u.Path[strings.LastIndex(u.Path, "/")+1:]
+	return PythonFile(u.Path[strings.LastIndex(u.Path, "/")+1:], name, version)
+}
+
+// PythonFile reports whether a file is one of this version by its name.
+func PythonFile(file, name, version string) bool {
 	if wheel, ok := strings.CutSuffix(file, ".whl"); ok {
 		parts := strings.Split(wheel, "-")
 		return len(parts) >= 5 && normalizePyPIName(parts[0]) == name && sameVersion(parts[1], version)
@@ -288,7 +341,8 @@ func parsePipfileLock(path string, content []byte, wf *WorkflowFile) ([]ToolRef,
 	}
 	var meta struct {
 		Sources []struct {
-			URL string `json:"url"`
+			Name string `json:"name"`
+			URL  string `json:"url"`
 		} `json:"sources"`
 	}
 	if raw, ok := lock["_meta"]; ok {
@@ -296,8 +350,12 @@ func parsePipfileLock(path string, content []byte, wf *WorkflowFile) ([]ToolRef,
 			return nil, fmt.Errorf("parse python lockfile %s: _meta: %w", path, err)
 		}
 	}
-	for _, source := range meta.Sources {
-		if !isPyPI(source.URL) {
+	index := map[string]string{}
+	for i, source := range meta.Sources {
+		if index[source.Name] = withoutCredentials(source.URL); i == 0 {
+			index[""] = index[source.Name] // where pipenv looks if an entry names none
+		}
+		if !IsPyPI(source.URL) {
 			wf.unsupported("pypi", "source "+source.URL, "packages may come from another index than PyPI, which they are compared with")
 		}
 	}
@@ -332,10 +390,26 @@ func parsePipfileLock(path string, content []byte, wf *WorkflowFile) ([]ToolRef,
 				continue
 			}
 			seen[ref] = true
-			tools = append(tools, ToolRef{Ecosystem: "pypi", Reference: ref, Name: name, Version: version})
+			from, _ := entry["index"].(string)
+			tools = append(tools, ToolRef{Ecosystem: "pypi", Reference: ref, Name: name, Version: version, Index: index[from], SHA256: pipHashes(entry["hashes"])})
 		}
 	}
 	return tools, nil
+}
+
+// pipHashes are the sha256 among the digests of an entry: any of them is accepted.
+func pipHashes(value any) []string {
+	list, _ := value.([]any)
+	var out []string
+	for _, v := range list {
+		stated, _ := v.(string)
+		digest, ok := strings.CutPrefix(stated, "sha256:")
+		if !ok || len(digest) != 64 {
+			digest = ""
+		}
+		out = append(out, strings.ToLower(digest))
+	}
+	return out
 }
 
 // pipfileOrigin returns where an entry comes from if that is not an index.

@@ -13,6 +13,7 @@ private:
   - package: npm:acme-*                   # all names that begin so
     registry: https://npm.acme.example/repository/npm/
   - package: pypi:acme-*
+    registry: https://pypi.acme.example/simple/   # the index as in your lock file
   - package: docker:registry.acme.example/*
     registry: https://registry.acme.example/   # the registry in the name of the image
   - package: go_module:github.com/acme    # and all below it, as in GOPRIVATE
@@ -25,10 +26,10 @@ package to the platform and ends with exit code 2. What is declared here has two
 
 - **The platform is not asked about it, in no command.** Neither names nor credentials
   leave your machine, except to the registry you declared.
-- **npm and images:** `scg init`, `scg update`, `scg check`, `scg audit` and, for npm, `scg add`
-  read the digest at the declared registry and compare it like that of a public package. Images
-  without a `registry` are listed as not covered.
-  **PyPI, Go, Rust and PHP:** SCG does not read private registries of these yet. The packages are
+- **npm, Python and images:** `scg init`, `scg update`, `scg check`, `scg audit` and, for npm, `scg add`
+  read the digest at the declared registry and compare it like that of a public package. Python
+  packages and images without a `registry` are listed as not covered.
+  **Go, Rust and PHP:** SCG does not read private registries of these yet. The packages are
   listed as not covered, and are never counted as verified.
 
 GitHub Actions cannot be declared.
@@ -39,7 +40,8 @@ GitHub Actions cannot be declared.
 |---|---|
 | The lock file demands another file than your registry has, for example one from npmjs under the same name | exit code 1, in `check`, `audit`, `init` and `update`; `scg add` refuses it (rule `other_file`) |
 | The lock file takes a package declared private from the public npm registry, whatever its digest and also if your registry states none | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` refuses it. Not if you declare the public registry itself as `registry` |
-| `Cargo.lock` or `composer.lock` takes a package declared private from crates.io or Packagist | exit code 1 in `check`, `audit`, `init` and `update` |
+| `poetry.lock`, `uv.lock` or `Pipfile.lock` takes a package declared private from another index than the declared one, or demands a file (`sha256`) that index does not have. So too a `--hash` in `requirements.txt` | exit code 1 in `check`, `audit`, `init` and `update` |
+| A Python lock file, `Cargo.lock` or `composer.lock` takes a package declared private from PyPI, crates.io or Packagist, also without a `registry` | exit code 1 in `check`, `audit`, `init` and `update` |
 | The lock file has no `sha512` for a package declared private and takes it from another host than the declared registry, or does not say from where. Files and directories of the project are listed as not covered | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` does not install it |
 | An entry of `package-lock.json` or `pnpm-lock.yaml`, also of a public package, is in a form SCG does not know exactly (see below) | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` does not install it |
 | The lock file has a version that your registry does not have | exit code 1: `check` reports it as not in the baseline, `update` does not record it, `scg add` asks (rule `not_found`) |
@@ -102,6 +104,15 @@ Desktop keeps passwords in another program (`credsStore`, `credHelpers`), which 
 message then says so. As with Docker, the password goes to the address where the registry
 says its tokens are to be had. For private images on Docker Hub declare
 `docker:acme/*` with `registry: https://docker.io/`.
+
+**For Python** it uses the login your `~/.netrc` (or `NETRC`) has for exactly the host and port, or an
+address with name and password for exactly the declared index in `pip.conf`, `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`,
+`UV_DEFAULT_INDEX`, `UV_INDEX` and their older names. It does not read `UV_INDEX_…_PASSWORD` and `POETRY_HTTP_BASIC_…`,
+because only the repository says which address those are for, and no keyring.
+
+The index has to answer as PyPI's `/simple/` does and state the `sha256` of its files; GitLab, Artifactory,
+Nexus and devpi do. SCG records the digest of the source archive, or else of the first wheel. Without
+digests in the lock file, SCG cannot tell which of the files pip takes.
 
 The declared address comes from a file that everybody who opens a pull request can
 change. Therefore:

@@ -23,7 +23,7 @@ more than in most tools. Please report one privately.
 The CLI verifies lockfile signatures against an ed25519 platform key
 compiled into the binary, and compares pinned hashes with what the
 platform resolves. It holds no registry credentials of its
-own; for packages declared private it uses those of the user's npm or Docker configuration, for
+own; for packages declared private it uses those of the user's npm, Python or Docker configuration, for
 exactly the declared address. A finding that sends them anywhere else, lets
 a lockfile verify without the platform's signature, or a stale platform
 answer pass as verified, is the kind of report we most want.

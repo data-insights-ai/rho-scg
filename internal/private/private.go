@@ -40,10 +40,21 @@ func (f *failure) Error() string        { return f.text }
 func (f *failure) Is(target error) bool { return target == f.kind }
 
 // NotRead is why a package is not covered whose registry is not read.
-const NotRead = "declared private in " + policy.FileName + "; scg reads private registries of npm and of images only"
+const NotRead = "declared private in " + policy.FileName + "; scg reads private registries of npm, Python and images only"
+
+// NoRegistry is why one is not covered that scg could read.
+const NoRegistry = "declared private in " + policy.FileName + " without a registry, so there is nothing to compare with"
+
+// WhyNotRead is the reason for a private package without a registry.
+func WhyNotRead(ecosystem string) string {
+	if ecosystem == docker || ecosystem == pypi {
+		return NoRegistry
+	}
+	return NotRead
+}
 
 // NoDigest is why a package is not covered whose registry has it without a sha512.
-const NoDigest = "its private registry states no sha512, so there is nothing to compare with"
+const NoDigest = "its private registry states no sha512 (Python: no sha256), so there is nothing to compare with"
 
 // Undeclared is what to do about a package of one's own that no public registry has.
 const Undeclared = "if it is your own, declare it as private in " + policy.FileName
@@ -63,13 +74,17 @@ type Registries struct {
 	user  func() (settings, error)
 	// dockerUser is the same of Docker.
 	dockerUser func() (dockerUser, error)
+	// pythonUser is the same of pip and uv.
+	pythonUser func() (pythonUser, error)
 
 	// npm: the policy declares private packages of npm.
 	npm bool
 	// recorded are the registries the entries of the baseline were read from,
 	// moved those that belong to another one now.
 	recorded map[key]string
-	moved    []selection.Change
+	// digests are those recorded of private packages.
+	digests map[key]string
+	moved   []selection.Change
 	// names are the packages recorded as private, without their version: a pull
 	// request that takes a declaration away does not make them public.
 	names map[key]bool
@@ -82,16 +97,18 @@ type Registries struct {
 
 	mu       sync.Mutex
 	packages map[string]*reading
-	images   map[string]*image // by reference
-	read     atomic.Int64      // bytes of all answers
+	images   map[string]*image   // by reference
+	projects map[string]*project // of Python, by address
+	read     atomic.Int64        // bytes of all answers
 }
 
 // New takes the declarations from rules; dir lies in the repository.
 func New(rules policy.Policy, dir string) *Registries {
 	dirs := repo.Upwards(dir)
 	return &Registries{
-		rules: rules, npm: slices.ContainsFunc(rules.Private, func(p policy.Private) bool { return strings.HasPrefix(p.Package, npm+":") }), recorded: map[key]string{}, names: map[key]bool{}, ecosystems: map[string]bool{}, packages: map[string]*reading{}, images: map[string]*image{},
+		rules: rules, npm: slices.ContainsFunc(rules.Private, func(p policy.Private) bool { return strings.HasPrefix(p.Package, npm+":") }), recorded: map[key]string{}, names: map[key]bool{}, ecosystems: map[string]bool{}, packages: map[string]*reading{}, images: map[string]*image{}, projects: map[string]*project{}, digests: map[key]string{},
 		user:       sync.OnceValues(func() (settings, error) { return userSettings(dirs[len(dirs)-1]) }),
+		pythonUser: sync.OnceValues(func() (pythonUser, error) { return pythonSettings(dirs[len(dirs)-1]) }),
 		dockerUser: sync.OnceValues(func() (dockerUser, error) { return dockerSettings(dirs[len(dirs)-1]) }),
 	}
 }
@@ -128,6 +145,9 @@ func (r *Registries) Remember(lf *manifest.Lockfile) {
 					continue
 				}
 				r.recorded[id] = was
+				if wasPrivate {
+					r.digests[id] = t.Hash
+				}
 				if now, isPrivate := r.rules.PrivateRegistry(t.Ecosystem, t.Reference); was != now {
 					from, to := was, now
 					if !wasPrivate {
@@ -229,6 +249,11 @@ func (r *Registries) findForeign(ctx context.Context, files []*parser.WorkflowFi
 			if private && public {
 				note(t.Ecosystem, t.Reference, wf.Path, fromPublic)
 			}
+			if private && t.Ecosystem == pypi {
+				if other := r.otherPython(ctx, t, registry); other != "" {
+					note(t.Ecosystem, t.Reference, wf.Path, other)
+				}
+			}
 		}
 		for _, e := range wf.Unclear {
 			if ctx.Err() != nil {
@@ -244,6 +269,13 @@ func (r *Registries) findForeign(ctx context.Context, files []*parser.WorkflowFi
 			}
 			if _, private := r.rules.PrivateRegistry(u.Ecosystem, u.Public); private && u.Public != "" {
 				note(u.Ecosystem, u.Public, wf.Path, fromPublic)
+			}
+			if u.Tool != nil {
+				if registry, private := r.rules.PrivateRegistry(u.Ecosystem, u.Tool.Name); private {
+					if other := r.otherPython(ctx, *u.Tool, registry); other != "" {
+						note(u.Ecosystem, u.Tool.Reference, wf.Path, other)
+					}
+				}
 			}
 			if u.Name == "" || u.Local {
 				continue // no package of npm, or unclear
@@ -314,20 +346,40 @@ func (r *Registries) Exclude(ctx context.Context, files []*parser.WorkflowFile) 
 		for _, u := range wf.Unsupported {
 			r.announce(u.Name, u.Version)
 		}
-		listed := map[parser.UnsupportedRef]bool{}
+		r.takeIn(wf)
+		listed := map[string]bool{}
 		wf.Tools = slices.DeleteFunc(wf.Tools, func(t parser.ToolRef) bool {
 			registry, private := r.rules.PrivateRegistry(t.Ecosystem, t.Reference)
 			if !private || registry != "" {
 				return false
 			}
-			if u := (parser.UnsupportedRef{Ecosystem: t.Ecosystem, Raw: t.Reference, Reason: NotRead}); !listed[u] {
-				listed[u] = true
-				wf.Unsupported = append(wf.Unsupported, u)
+			if id := t.Ecosystem + ":" + t.Reference; !listed[id] {
+				listed[id] = true
+				wf.Unsupported = append(wf.Unsupported, parser.UnsupportedRef{Ecosystem: t.Ecosystem, Raw: t.Reference, Reason: WhyNotRead(t.Ecosystem)})
 			}
 			return true
 		})
 	}
 	return nil
+}
+
+// takeIn makes tools of the Python packages from the index they are declared to come from.
+func (r *Registries) takeIn(wf *parser.WorkflowFile) {
+	wf.Unsupported = slices.DeleteFunc(wf.Unsupported, func(u parser.UnsupportedRef) bool {
+		if u.Tool == nil {
+			return false
+		}
+		registry, _ := r.rules.PrivateRegistry(u.Ecosystem, u.Tool.Name)
+		if from, err := policy.RegistryAddress(u.Tool.Index); registry == "" || err != nil || from != registry {
+			return false
+		}
+		step := parser.StepDef{Name: u.Tool.StepName, Job: u.Tool.JobName}
+		if !slices.Contains(wf.Steps, step) {
+			wf.Steps = append(wf.Steps, step)
+		}
+		wf.Tools = append(wf.Tools, *u.Tool)
+		return true
+	})
 }
 
 // Wrap has each resolver answer for public packages only.
@@ -399,7 +451,7 @@ func (r *Registries) Resolve(ctx context.Context, ecosystem, reference string) (
 	case !private:
 		return nil, fault.Operationalf("recorded as private, but %s does not declare it any more; nobody was asked about it", policy.FileName)
 	case registry == "":
-		return nil, fault.Operationalf("%s; nobody was asked about it", NotRead)
+		return nil, fault.Operationalf("%s; nobody was asked about it", WhyNotRead(ecosystem))
 	case known && was != registry:
 		return nil, fault.Operationalf("%s names another registry for it than the one it was recorded from; nobody was asked about it", policy.FileName)
 	}
@@ -416,6 +468,20 @@ func (r *Registries) Resolve(ctx context.Context, ecosystem, reference string) (
 	name, version, ok := strings.CutLast(reference, "@")
 	if !ok || name == "" {
 		return nil, fault.Operationalf("%q names no version", reference)
+	}
+	if ecosystem == pypi {
+		has, err := r.pythonRelease(ctx, registry, name, version)
+		if err != nil {
+			return nil, err
+		}
+		digest := r.digests[key{ecosystem, reference}] // a file added since changes nothing
+		if !slices.Contains(has, digest) {
+			digest = has[0]
+		}
+		return &resolver.Resolution{
+			Original: reference, Hash: digest, Algorithm: "sha256", Canonical: reference + "@" + digest,
+			Source: selection.PrivateSource + registry, ResolvedAt: time.Now(),
+		}, nil
 	}
 	doc, err := r.document(ctx, registry, name, want{version: version})
 	if err != nil {

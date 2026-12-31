@@ -83,7 +83,10 @@ func dockerSettings(repository string) (dockerUser, error) {
 // login is the user's name and password for a registry in the form of Basic, empty if
 // there is none; hint says why.
 func (u dockerUser) login(host string) (basic, hint string) {
-	found := u.Auths[configName(host)]
+	found, ok := u.Auths[configName(host)]
+	if !ok {
+		found = u.Auths[host+":443"] // as somebody may have written it
+	}
 	switch {
 	case found.IdentityToken != "":
 		return "", "; Docker has a token for it that scg cannot use"
@@ -101,7 +104,8 @@ func (u dockerUser) login(host string) (basic, hint string) {
 // names reports whether the user has logged in to this host.
 func (u dockerUser) names(host string) bool {
 	_, ok := u.Auths[configName(host)]
-	return ok || u.CredHelpers[configName(host)] != ""
+	_, port := u.Auths[host+":443"]
+	return ok || port || u.CredHelpers[configName(host)] != ""
 }
 
 // configName is how Docker calls a registry in its configuration.
@@ -187,16 +191,8 @@ func (r *Registries) askImage(ctx context.Context, registry, reference string) (
 		}
 		return "", fault.Operationalf("%s did not answer: %v", registry, err)
 	}
-	switch {
-	case status == http.StatusOK:
-	case status == http.StatusNotFound:
-		return "", &failure{ErrNotFound, fmt.Sprintf("%s does not have %s%s", registry, reference, hint)}
-	case status == http.StatusUnauthorized, status == http.StatusForbidden:
-		return "", fault.Operationalf("%s refuses to show %s%s", registry, reference, hint)
-	case status >= 300 && status < 400:
-		return "", fault.Operationalf("%s answers with a redirect, which scg does not follow", registry)
-	default:
-		return "", fault.Operationalf("%s answers %d for %s", registry, status, reference)
+	if err := refused(status, registry, reference, hint); err != nil {
+		return "", err
 	}
 	digest := header.Get("Docker-Content-Digest")
 	if !imageDigest.MatchString(digest) {

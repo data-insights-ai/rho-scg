@@ -139,16 +139,18 @@ func TestImages_Credentials(t *testing.T) {
 
 func TestImageAt(t *testing.T) {
 	for ref, want := range map[string]string{
-		"acme/app":                   "docker.io acme/app latest",
-		"tool:2":                     "docker.io library/tool 2",
-		"docker.io/acme/app:1":       "docker.io acme/app 1",
-		"index.docker.io/acme/app:1": "docker.io acme/app 1",
-		"R.example:5000/a/b/c:1":     "r.example:5000 a/b/c 1",
-		"localhost/a:1":              "localhost a 1",
-		"r.example/a:1@" + digestA:   "r.example a " + digestA,
-		"r.example/A:1":              "",
-		"r.example/a/:1":             "",
-		"r.example/a:":               "",
+		"acme/app":                         "docker.io acme/app latest",
+		"tool:2":                           "docker.io library/tool 2",
+		"docker.io/acme/app:1":             "docker.io acme/app 1",
+		"index.docker.io/acme/app:1":       "docker.io acme/app 1",
+		"R.example:5000/a/b/c:1":           "r.example:5000 a/b/c 1",
+		"r.example:443/a:1":                "r.example a 1",
+		"registry.hub.docker.com/acme/app": "docker.io acme/app latest",
+		"localhost/a:1":                    "localhost a 1",
+		"r.example/a:1@" + digestA:         "r.example a " + digestA,
+		"r.example/A:1":                    "",
+		"r.example/a/:1":                   "",
+		"r.example/a:":                     "",
 	} {
 		host, name, version, ok := imageAt(ref)
 		if got := strings.TrimSpace(host + " " + name + " " + version); ok != (want != "") || ok && got != want {

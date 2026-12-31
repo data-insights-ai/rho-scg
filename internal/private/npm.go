@@ -144,16 +144,8 @@ func (r *Registries) fetch(ctx context.Context, registry, address, name string, 
 		return doc, fault.Operationalf("%s did not answer: %v", registry, err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	switch {
-	case res.StatusCode == http.StatusOK:
-	case res.StatusCode == http.StatusNotFound:
-		return doc, &failure{ErrNotFound, fmt.Sprintf("%s does not have %s%s", registry, name, hint)}
-	case res.StatusCode == http.StatusUnauthorized, res.StatusCode == http.StatusForbidden:
-		return doc, fault.Operationalf("%s refuses to show %s%s", registry, name, hint)
-	case res.StatusCode >= 300 && res.StatusCode < 400:
-		return doc, fault.Operationalf("%s answers with a redirect, which scg does not follow", registry)
-	default:
-		return doc, fault.Operationalf("%s answers %d for %s", registry, res.StatusCode, name)
+	if err := refused(res.StatusCode, registry, name, hint); err != nil {
+		return doc, err
 	}
 	body := &io.LimitedReader{R: &counted{res.Body, &r.read}, N: maxDocument}
 	if doc, err = readDocument(body, wanted); err != nil {
@@ -170,6 +162,21 @@ func (r *Registries) fetch(ctx context.Context, registry, address, name string, 
 		return document{}, fault.Operationalf("what %s says about %s is not what an npm registry answers", registry, name)
 	}
 	return doc, nil
+}
+
+// refused is what the status of a registry's answer means, nil if it is one.
+func refused(status int, registry, what, hint string) error {
+	switch {
+	case status == http.StatusOK:
+		return nil
+	case status == http.StatusNotFound:
+		return &failure{ErrNotFound, fmt.Sprintf("%s does not have %s%s", registry, what, hint)}
+	case status == http.StatusUnauthorized, status == http.StatusForbidden:
+		return fault.Operationalf("%s refuses to show %s%s", registry, what, hint)
+	case status >= 300 && status < 400:
+		return fault.Operationalf("%s answers with a redirect, which scg does not follow", registry)
+	}
+	return fault.Operationalf("%s answers %d for %s", registry, status, what)
 }
 
 var errTooMuch = errors.New("too much in this run")
@@ -315,7 +322,7 @@ func onlyPublic(_, address string, _ syscall.RawConn) error {
 		refused = refused || p.Contains(ip)
 	}
 	if refused {
-		return fmt.Errorf("%s is not a public address; scg connects to it only if your own configuration of npm or Docker, outside of the repository, names the host", ip)
+		return fmt.Errorf("%s is not a public address; scg connects to it only if your own configuration of npm, pip, uv or Docker, outside of the repository, names the host", ip)
 	}
 	return nil
 }

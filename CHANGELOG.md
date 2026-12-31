@@ -9,8 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Private Python packages: with a `registry` in `.scg.yaml`, their files are read at that index with the
+  login of `.netrc`, pip or uv, recorded, and compared with the digests the lock file demands.
 - Private images: with a `registry` in `.scg.yaml`, their digests are read at the registry in their
   name with the login Docker has, recorded and compared. The platform is not asked about them.
+
+### Changed
+
+- A Python lock file that takes a package declared private from PyPI is a finding (exit code 1), as
+  `Cargo.lock` and `composer.lock` already were.
 
 ## [0.17.0] - 2026-12-31
 

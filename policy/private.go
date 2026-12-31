@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/data-insights-ai/rho-scg/api"
@@ -17,7 +18,7 @@ type Private struct {
 	// Package is ecosystem:name. A name that ends in * stands for all that begin so,
 	// one of a Go module for all below it.
 	Package string `yaml:"package"`
-	// Registry is where scg reads it: any for npm, for an image that of its name. Without
+	// Registry is where scg reads it: any for npm and Python, for an image that of its name. Without
 	// one it is not checked.
 	Registry string `yaml:"registry"`
 
@@ -71,12 +72,12 @@ func readPrivate(entries []Private) ([]Private, error) {
 		p.name, p.all = strings.CutSuffix(p.name, "*")
 		var err error
 		switch {
-		case eco == string(api.EcoNPM):
-			if p.Registry, err = registryAddress(p.Registry); err != nil {
+		case eco == string(api.EcoNPM), eco == string(api.EcoPyPI) && p.Registry != "":
+			if p.Registry, err = RegistryAddress(p.Registry); err != nil {
 				return nil, fmt.Errorf("private entry for %s: %w", p.Package, err)
 			}
 		case eco == string(api.EcoDocker) && p.Registry != "":
-			if p.Registry, err = registryAddress(p.Registry); err != nil {
+			if p.Registry, err = RegistryAddress(p.Registry); err != nil {
 				return nil, fmt.Errorf("private entry for %s: %w", p.Package, err)
 			}
 			host, _ := ImageHost(p.name)
@@ -84,16 +85,16 @@ func readPrivate(entries []Private) ([]Private, error) {
 				return nil, fmt.Errorf("private entry for %s: registry has to be https://%s, where its images come from", p.Package, host)
 			}
 		case p.Registry != "":
-			return nil, fmt.Errorf("private entry for %s: scg reads private registries of npm and of images only; leave registry out, then these packages are listed as not checked", p.Package)
+			return nil, fmt.Errorf("private entry for %s: scg reads private registries of npm, Python and images only; leave registry out, then these packages are listed as not checked", p.Package)
 		}
 		out = append(out, p)
 	}
 	return out, nil
 }
 
-// registryAddress returns the address in one form, so that it can be compared
+// RegistryAddress returns the address in one form, so that it can be compared
 // with the one a user has credentials for.
-func registryAddress(address string) (string, error) {
+func RegistryAddress(address string) (string, error) {
 	u, err := url.Parse(address)
 	switch {
 	case address == "":
@@ -113,13 +114,15 @@ func registryAddress(address string) (string, error) {
 // DockerHub is the registry of images that name none.
 const DockerHub = "docker.io"
 
+var hubNames = []string{DockerHub, "index.docker.io", "registry-1.docker.io", "registry.hub.docker.com"}
+
 // ImageHost splits the name of an image into its registry and the rest, as Docker does.
 func ImageHost(name string) (host, rest string) {
 	first, rest, found := strings.Cut(name, "/")
 	if !found || !strings.ContainsAny(first, ".:") && first != "localhost" {
 		return DockerHub, name
 	}
-	if host = strings.ToLower(first); host == "index.docker.io" || host == "registry-1.docker.io" {
+	if host = strings.TrimSuffix(strings.ToLower(first), ":443"); slices.Contains(hubNames, host) {
 		host = DockerHub
 	}
 	return host, rest
@@ -154,9 +157,9 @@ func PlainName(ecosystem, s string) string {
 			s = strings.ReplaceAll(s, "_", "-")
 		}
 	case string(api.EcoDocker):
-		s = strings.TrimPrefix(s, "docker://")
-		for _, hub := range []string{"docker.io/", "index.docker.io/", "registry-1.docker.io/", "library/"} {
-			s = strings.TrimPrefix(s, hub)
+		host, rest := ImageHost(strings.TrimPrefix(s, "docker://"))
+		if s = host + "/" + rest; host == DockerHub {
+			s = strings.TrimPrefix(rest, "library/")
 		}
 		s, _, _ = strings.Cut(s, "@")
 		if i := strings.LastIndex(s, ":"); i > strings.LastIndex(s, "/") && strings.Contains(s, "/") || i > 0 && !strings.Contains(s, "/") {
