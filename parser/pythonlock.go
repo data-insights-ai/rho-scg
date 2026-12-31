@@ -110,7 +110,7 @@ func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolR
 		switch {
 		case name == "":
 			return nil, fmt.Errorf("parse python lockfile %s: a package without a name", path)
-		case ownProject(source):
+		case !poetry && ownProject(source):
 			// uv lists the project being locked, and a workspace lists its
 			// members. They are not dependencies and reporting them as
 			// gaps would be noise about your own code.

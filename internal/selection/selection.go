@@ -4,6 +4,7 @@ package selection
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"sort"
@@ -157,6 +158,10 @@ func MoveUnprovable(files []*parser.WorkflowFile, published func(tool parser.Too
 				return false
 			}
 			raw := t.Reference + " " + cmp.Or(t.Integrity, "without a digest")
+			if slices.ContainsFunc(t.SHA256, func(s string) bool { return s != "" }) {
+				demanded := slices.Compact(slices.Sorted(slices.Values(t.SHA256))) // many, so in short
+				raw = fmt.Sprintf("%s with the files %.16x", t.Reference, sha256.Sum256([]byte(strings.Join(demanded, " "))))
+			}
 			if t.Address != "" {
 				raw = t.Reference + " " + t.Integrity + " from " + t.Address
 			}
