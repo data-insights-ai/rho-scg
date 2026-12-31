@@ -30,6 +30,19 @@ func TestParse(t *testing.T) {
 	} {
 		check(t, Parse(api.EcoPyPI, raw), want)
 	}
+	for raw, want := range map[string]string{
+		"serde": "serde@", "serde@1.0.230": "serde@1.0.230", "cargo:serde@=1.0.230": "serde@1.0.230", "serde@1.0.0-rc.1": "serde@1.0.0-rc.1",
+		"serde@1.0": "range", "serde@^1.0.0": "range", "serde@*": "range", "./x": "elsewhere", "https://x/y": "elsewhere",
+	} {
+		check(t, Parse(api.EcoCargo, raw), want)
+	}
+	for raw, want := range map[string]string{
+		"monolog/monolog": "monolog/monolog@", "composer:Monolog/Monolog@3.9.0": "monolog/monolog@3.9.0", "a/b:1.2.3": "a/b@1.2.3", "a/b=v1.2.3": "a/b@v1.2.3", "a/b 1.2.3": "a/b@1.2.3",
+		"a/b:2.0.0-RC1": "a/b@2.0.0-RC1", "a/b:1.0": "a/b@1.0", "a/b:^1.0": "range", "a/b:1.*": "range", "a/b:1.x": "range", "a/b:dev-main": "range", "a/b:1.x-dev": "range", "a/b:@dev": "range", "a/b:1.0|2.0": "range",
+		"php:^8.2": "elsewhere", "ext-json": "elsewhere", "monolog": "elsewhere",
+	} {
+		check(t, Parse(api.EcoComposer, raw), want)
+	}
 }
 
 func check(t *testing.T, p Package, want string) {
@@ -169,6 +182,40 @@ func TestCommands(t *testing.T) {
 		"make 2>'err log'; npm i foo":                         "foo@",
 		"cat > \"out dir/x\" <<EOF\nnpm i no\nEOF\nnpm i foo": "foo@",
 
+		// Rust. A version after cargo add is only the lowest.
+		"cargo add serde tokio --features full":   "serde@ tokio@",
+		"cargo add serde@=1.0.230 --dev":          "serde@1.0.230",
+		"cargo add serde@1.0.100":                 "?serde@1.0.100",
+		"cargo +nightly add serde -F derive":      "serde@",
+		"cargo add --path ../x mine":              "",
+		"cargo add --git https://x/y serde":       "?serde",
+		"cargo install --git https://x/y":         "?https://x/y",
+		"cargo install --path .":                  "",
+		"cargo install ripgrep@14.1.0 --locked":   "ripgrep@14.1.0",
+		"cargo install ripgrep --version 14.1.0":  "ripgrep@14.1.0",
+		"cargo install ripgrep --version ^14":     "?ripgrep",
+		"cargo binstall -y ripgrep":               "ripgrep@",
+		"cargo add x --registry acme":             "?x",
+		"CARGO_REGISTRY_DEFAULT=acme cargo add x": "?x",
+		"cargo build --release":                   "",
+		"cargo run --bin add serde":               "",
+
+		// PHP. The version may be the next word.
+		"composer require monolog/monolog":                     "monolog/monolog@",
+		"composer require a/b 1.2.3 c/d:2.0.0 --dev":           "a/b@1.2.3 c/d@2.0.0",
+		"composer req 'a/b:^1.0' -W":                           "?a/b:^1.0",
+		"composer require php:^8.2 ext-json a/b":               "a/b@",
+		"composer global require a/b":                          "a/b@",
+		"composer install":                                     "",
+		"composer update a/b":                                  "",
+		"composer create-project laravel/laravel app":          "laravel/laravel@",
+		"composer create-project laravel/laravel app 9.*":      "?laravel/laravel:9.*",
+		"composer create-project -s dev a/b":                   "?a/b",
+		"php composer.phar require a/b":                        "a/b@",
+		"php -d memory_limit=-1 /usr/bin/composer require a/b": "a/b@",
+		"ddev composer require a/b":                            "a/b@",
+		"php artisan migrate":                                  "",
+
 		// One's own files.
 		"pip install .":               "",
 		"pip install -e '.[dev]'":     "",
@@ -207,6 +254,9 @@ func TestDetect(t *testing.T) {
 		{[]string{"pyproject.toml", "poetry.lock"}, "", "poetry"},
 		{[]string{"pyproject.toml", "package.json"}, "", "error"},
 		{[]string{"pyproject.toml", "package.json"}, api.EcoPyPI, "uv"},
+		{[]string{"Cargo.toml"}, "", "cargo"},
+		{[]string{"composer.json", "package.json"}, "", "error"},
+		{[]string{"composer.json", "package.json"}, api.EcoComposer, "composer"},
 		{nil, "", "error"},
 	} {
 		dir := t.TempDir()
@@ -225,7 +275,32 @@ func TestDetect(t *testing.T) {
 	}
 }
 
+// Only PHP packages are called vendor/name.
+func TestDetect_ByTheForm(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"composer.json", "package.json"} {
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{"vite": "npm", "@types/node@20.0.0": "npm", "monolog/monolog@3.9.0": "composer"} {
+		if m, err := Detect(dir, "", name); err != nil || m.Name != want {
+			t.Errorf("%s: %s, %v", name, m.Name, err)
+		}
+	}
+	if _, err := Detect(dir, "", "vite", "monolog/monolog"); err == nil {
+		t.Error("one install for two package managers")
+	}
+}
+
 func TestArgsNameTheCheckedVersion(t *testing.T) {
+	cargo, composer := Manager{"cargo", api.EcoCargo, []string{"add"}}, Manager{"composer", api.EcoComposer, []string{"require"}}
+	if got := cargo.Args([]Package{Parse(api.EcoCargo, "serde@1.0.230")}); !slices.Equal(got, []string{"add", "serde@=1.0.230"}) {
+		t.Error(got)
+	}
+	if got := composer.Args([]Package{Parse(api.EcoComposer, "a/b@v1.2.3")}); !slices.Equal(got, []string{"require", "a/b:v1.2.3"}) {
+		t.Error(got)
+	}
 	uv, npm := Manager{"uv", api.EcoPyPI, []string{"add"}}, Manager{"npm", api.EcoNPM, []string{"install"}}
 	if got := uv.Args([]Package{Parse(api.EcoPyPI, "Uvicorn[standard]==0.30")}); !slices.Equal(got, []string{"add", "uvicorn[standard]==0.30"}) {
 		t.Error(got)
@@ -305,7 +380,7 @@ func TestPlan(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("edited"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := plan.replace(dir, plan.after, plan.before); err == nil {
+	if err := plan.replace(plan.after, plan.before); err == nil {
 		t.Error("an edit made during the install was not mentioned")
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, "package.json")); string(got) != "edited" {

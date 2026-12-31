@@ -25,6 +25,10 @@ type tool struct {
 	newer []string
 	// clusters: short flags may be written together, the last with a value.
 	clusters bool
+	// local are the flags that take a directory of one's own instead of a package.
+	local []string
+	// exact are the flags that name the version.
+	exact []string
 	// ranged: a package that package.json names already keeps to its range.
 	ranged bool
 }
@@ -107,6 +111,19 @@ var tools = map[string]tool{
 		eco: api.EcoPyPI, installs: []string{"install"}, runs: []string{"run"}, valued: []string{"--python", "--suffix", "--pip-args", "--preinstall"},
 		elsewhere: []string{"-i", "--index-url"}, packages: []string{"--spec"},
 	},
+	"cargo": {
+		eco: api.EcoCargo, installs: []string{"add", "install", "binstall"},
+		valued: []string{
+			"-F", "--features", "--rename", "--manifest-path", "-p", "--package", "--color", "--config", "-Z", "--target", "--target-dir", "--lockfile-path", "--version", "--vers",
+			"--root", "--profile", "-j", "--jobs", "--bin", "--example", "--branch", "--tag", "--rev", "--base", "-C", "--path", "--message-format",
+		},
+		elsewhere: []string{"--git", "--registry", "--index"}, chdir: []string{"-C", "--manifest-path"}, local: []string{"--path"}, exact: []string{"--version", "--vers"},
+	},
+	"composer": {
+		eco: api.EcoComposer, installs: []string{"require", "req", "r", "global require"}, creates: []string{"create-project"},
+		valued:    []string{"-d", "--working-dir", "--ignore-platform-req", "--prefer-install", "--apcu-autoloader-prefix", "--audit-format", "-s", "--stability"},
+		elsewhere: []string{"--repository", "--repository-url"}, newer: []string{"-s", "--stability"}, chdir: []string{"-d", "--working-dir"},
+	},
 }
 
 var versioned = regexp.MustCompile(`^(pip|py(?:thon)?)[0-9.]*$`)
@@ -114,7 +131,7 @@ var versioned = regexp.MustCompile(`^(pip|py(?:thon)?)[0-9.]*$`)
 // program is the name a path and a version stand for.
 func program(word string) string {
 	name := word[strings.LastIndexAny(word, `/\`)+1:]
-	name = strings.TrimSuffix(strings.TrimSuffix(name, ".exe"), ".cmd")
+	name = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(name, ".exe"), ".cmd"), ".phar")
 	if m := versioned.FindStringSubmatch(name); m != nil {
 		if m[1] == "py" { // of Windows
 			return "python"
@@ -138,6 +155,7 @@ var wrappers = map[string]wrapper{
 	"timeout": {valued: []string{"-s", "--signal", "-k", "--kill-after"}, skip: 1}, "gtimeout": {valued: []string{"-s", "--signal", "-k", "--kill-after"}, skip: 1},
 	"xargs": {valued: []string{"-n", "-I", "-P", "-L", "-d", "-a", "-s", "-E", "-J", "-R"}}, "stdbuf": {valued: []string{"-i", "-o", "-e"}},
 	"command": {}, "time": {}, "nohup": {}, "exec": {}, "corepack": {}, "setsid": {},
+	"php": {valued: []string{"-d", "-c"}}, "ddev": {}, "lando": {}, "sail": {}, "symfony": {}, // these run composer and others
 	"!": {}, "then": {block: true}, "do": {block: true}, "else": {block: true}, "elif": {block: true}, "if": {block: true}, "while": {block: true}, "until": {block: true}, "{": {block: true},
 }
 

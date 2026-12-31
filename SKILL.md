@@ -15,7 +15,7 @@ SCG provides two independent defense layers for CI/CD pipelines:
 ### Layer 1: Dependency Integrity
 - Resolves mutable references (tags, branches, version strings) to immutable content digests
 - Detects drift: when a tag points to a different commit than when it was locked
-- Supports: GitHub Actions, Docker, PyPI, npm, Go modules
+- Supports: GitHub Actions, Docker, PyPI, npm, Go modules, Rust crates, PHP packages
 
 ### Layer 2: Secret Scoping
 - Evaluates which secrets each CI step should have access to
@@ -48,9 +48,9 @@ scg update [--lockfile PATH]
   intentionally updating a dependency version.
   Exit: 0 = success, 2 = operational
 
-scg add [--dry-run] [--json] [npm:|pypi:]PACKAGE[@VERSION]...
+scg add [--dry-run] [--json] [npm:|pypi:|cargo:|composer:]PACKAGE[@VERSION]...
   Check packages before they are installed and install the checked versions.
-  Use it instead of npm install, pnpm add, uv add and the like.
+  Use it instead of npm install, pnpm add, uv add, cargo add, composer require and the like.
   Exit: 0 = allowed, 1 = refused or a person has to decide, 2 = not checked
 
 scg scope --step NAME [--job JOB]

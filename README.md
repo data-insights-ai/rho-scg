@@ -71,6 +71,7 @@ the actions in it, including those that other actions use.
 
 ```bash
 scg add express     # checks the newest version, then installs exactly that one
+scg add serde       # the same with cargo, composer, uv, poetry, pnpm, yarn or bun
 ```
 
 The answer is allow, ask or block, with the reason: a version only hours old, another

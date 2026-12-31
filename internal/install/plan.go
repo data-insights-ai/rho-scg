@@ -29,23 +29,50 @@ type Plan struct {
 	// Brought are the others the install would add or change.
 	Brought []Package
 
-	before, after map[string][]byte // package.json and the lock file
+	// before and after are the files the package manager writes, by their path in root.
+	root          string
+	before, after map[string][]byte
 }
 
 // ErrNoPlan: the package manager cannot say beforehand what it would do.
 var ErrNoPlan = errors.New("cannot say beforehand what it would install here")
 
-// planned are the managers that write a lock file without installing.
-var planned = map[string]struct {
-	lock  string
+// planner is how a manager writes a lock file without installing.
+type planner struct {
+	lock string
+	// root is the directory with the lock file of the project in dir, false if there
+	// is something a copy would lack.
+	root func(dir string) (string, bool)
+	// files are copied; copy does it where they are not known beforehand.
 	files []string
+	copy  func(root, work string) error
+	// manifest is written beside the lock file, in the project's own directory.
+	manifest string
+	// args follow those that name the packages; write does it where one command is
+	// not enough, in dir below root.
 	args  []string
+	write func(ctx context.Context, m Manager, dir, root string, packages []Package) error
 	// install does what the lock file says, and refuses files with other digests.
 	install []string
-}{
-	"npm": {"package-lock.json", []string{"package.json", "package-lock.json", ".npmrc"}, []string{"--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"}, []string{"install", "--package-lock"}}, // also where .npmrc turns the lock file off
+}
 
-	"pnpm": {"pnpm-lock.yaml", []string{"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"}, []string{"--lockfile-only", "--ignore-scripts"}, []string{"install", "--frozen-lockfile"}},
+var planned = map[string]planner{
+	"npm": {
+		lock: "package-lock.json", root: alone("package-lock.json"), files: []string{"package.json", "package-lock.json", ".npmrc"}, manifest: "package.json",
+		args:    []string{"--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"},
+		install: []string{"install", "--package-lock"}, // also where .npmrc turns the lock file off
+	},
+	"pnpm": {
+		lock: "pnpm-lock.yaml", root: alone("pnpm-lock.yaml"), files: []string{"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"}, manifest: "package.json",
+		args: []string{"--lockfile-only", "--ignore-scripts"}, install: []string{"install", "--frozen-lockfile"},
+	},
+	"cargo": {
+		lock: "Cargo.lock", root: cargoRoot, copy: cargoCopy, manifest: "Cargo.toml", write: cargoLock, install: []string{"fetch", "--locked"},
+	},
+	"composer": {
+		lock: "composer.lock", root: composerRoot, files: []string{"composer.json", "composer.lock", "auth.json"}, manifest: "composer.json",
+		args: []string{"--no-install", "--no-scripts", "--no-plugins", "--no-interaction"}, install: []string{"install"},
+	},
 }
 
 // waitDelay is how long the output of a package manager is read after it ended or
@@ -57,49 +84,119 @@ const waitDelay = 2 * time.Second
 // one from any address may call itself by a known name.
 func (m Manager) Plan(ctx context.Context, dir string, packages []Package) (Plan, error) {
 	how, ok := planned[m.Name]
-	if !ok || !standsAlone(dir, how.lock) {
+	root := dir
+	if ok {
+		root, ok = how.root(dir)
+	}
+	if !ok {
 		return Plan{}, fmt.Errorf("%s %w", m.Name, ErrNoPlan)
+	}
+	below, err := relative(root, dir)
+	if err != nil {
+		return Plan{}, err
 	}
 	work, err := os.MkdirTemp("", "scg-plan-")
 	if err != nil {
 		return Plan{}, err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
-	plan := Plan{before: map[string][]byte{}, after: map[string][]byte{}}
-	for _, name := range how.files {
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err == nil {
-			err = os.WriteFile(filepath.Join(work, name), data, 0o600) // .npmrc may hold a token
-		}
-		if err != nil {
-			return Plan{}, err
-		}
-		plan.before[name] = data
+	if how.copy != nil {
+		err = how.copy(root, work)
+	} else {
+		err = copyFiles(root, work, how.files)
+	}
+	if err != nil {
+		return Plan{}, err
+	}
+	written := []string{filepath.Join(below, how.manifest), how.lock}
+	plan := Plan{root: root}
+	if plan.before, err = readFiles(work, written); err != nil {
+		return Plan{}, err
 	}
 	before, err := readLock(work, how.lock)
 	if err != nil {
 		return Plan{}, err
 	}
-	cmd := exec.CommandContext(ctx, m.Name, append(m.Args(packages), how.args...)...)
-	cmd.Dir = work
-	cmd.WaitDelay = waitDelay
-	if out, err := cmd.CombinedOutput(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		return Plan{}, fmt.Errorf("%s could not say what it would install: %s", m.Name, reason(out))
+	if how.write != nil {
+		err = how.write(ctx, m, filepath.Join(work, below), work, packages)
+	} else {
+		err = m.output(ctx, work, append(m.Args(packages), how.args...))
+	}
+	if err != nil {
+		return Plan{}, err
 	}
 	after, err := readLock(work, how.lock)
 	if err != nil {
 		return Plan{}, err
 	}
-	for _, name := range []string{"package.json", how.lock} {
-		if plan.after[name], err = os.ReadFile(filepath.Join(work, name)); err != nil {
-			return Plan{}, fmt.Errorf("%s wrote no %s: %w", m.Name, name, err)
+	if plan.after, err = readFiles(work, written); err != nil {
+		return Plan{}, err
+	}
+	for _, name := range written {
+		if plan.after[name] == nil {
+			return Plan{}, fmt.Errorf("%s wrote no %s", m.Name, name)
 		}
 	}
 	plan.compare(before, after, packages)
 	return plan, nil
+}
+
+func relative(root, dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if root, err = filepath.Abs(root); err != nil {
+		return "", err
+	}
+	return filepath.Rel(root, abs)
+}
+
+func copyFiles(from, to string, names []string) error {
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(from, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			err = os.WriteFile(filepath.Join(to, name), data, 0o600) // .npmrc and auth.json may hold a token
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readFiles reads those of names that are there.
+func readFiles(dir string, names []string) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[name] = append([]byte{}, data...)
+	}
+	return out, nil
+}
+
+// output runs the manager and has its error say why it failed.
+func (m Manager) output(ctx context.Context, dir string, args []string) error {
+	cmd := exec.CommandContext(ctx, m.Name, args...)
+	cmd.Dir = dir
+	cmd.WaitDelay = waitDelay
+	out, err := cmd.CombinedOutput()
+	switch {
+	case err == nil || errors.Is(err, exec.ErrWaitDelay):
+		return nil
+	case len(out) == 0:
+		return fmt.Errorf("%s could not say what it would install: %w", m.Name, err)
+	}
+	return fmt.Errorf("%s could not say what it would install: %s", m.Name, reason(out))
 }
 
 // Install installs what was planned: it puts the lock file that was checked into
@@ -107,7 +204,7 @@ func (m Manager) Plan(ctx context.Context, dir string, packages []Package) (Plan
 // two files are as before, unless somebody else changed them meanwhile.
 func (m Manager) Install(ctx context.Context, dir string, plan Plan) error {
 	for name := range plan.after {
-		now, err := os.ReadFile(filepath.Join(dir, name))
+		now, err := os.ReadFile(filepath.Join(plan.root, name))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -115,12 +212,12 @@ func (m Manager) Install(ctx context.Context, dir string, plan Plan) error {
 			return fmt.Errorf("%s changed while it was checked; nothing was installed", name)
 		}
 	}
-	err := plan.replace(dir, plan.before, plan.after)
+	err := plan.replace(plan.before, plan.after)
 	if err == nil {
 		err = m.Run(ctx, dir, m.PlannedArgs())
 	}
 	if err != nil {
-		return errors.Join(err, plan.replace(dir, plan.after, plan.before))
+		return errors.Join(err, plan.replace(plan.after, plan.before))
 	}
 	return nil
 }
@@ -130,10 +227,10 @@ func (m Manager) PlannedArgs() []string { return planned[m.Name].install }
 
 // replace turns the files of from into those of to. One that is neither is left
 // alone: somebody wrote it in the meantime. A failure keeps no other file back.
-func (p Plan) replace(dir string, from, to map[string][]byte) error {
+func (p Plan) replace(from, to map[string][]byte) error {
 	var failed []error
 	for name := range p.after {
-		path := filepath.Join(dir, name)
+		path := filepath.Join(p.root, name)
 		now, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			failed = append(failed, err)
@@ -153,6 +250,10 @@ func (p Plan) replace(dir string, from, to map[string][]byte) error {
 		}
 	}
 	return errors.Join(failed...)
+}
+
+func alone(lock string) func(string) (string, bool) {
+	return func(dir string) (string, bool) { return dir, standsAlone(dir, lock) }
 }
 
 // standsAlone: a member of a workspace has its lock file further up, and its
@@ -219,17 +320,28 @@ func readLock(dir, name string) ([]Package, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
+	eco := api.EcoNPM
+	switch name {
+	case "Cargo.lock":
+		eco = api.EcoCargo
+	case "composer.lock":
+		eco = api.EcoComposer
+	}
 	out := make([]Package, 0, len(file.Tools))
 	for _, t := range file.Tools {
-		p := parseNPM(t.Reference)
-		p.Integrity, p.Address, p.Public = t.Integrity, t.Address, parser.PublicNPM(t.Host)
+		p := Package{Ecosystem: eco, Raw: t.Reference, Name: t.Name, Version: t.Version}
+		if eco == api.EcoNPM {
+			p = parseNPM(t.Reference)
+			p.Public = parser.PublicNPM(t.Host)
+		}
+		p.Integrity, p.Address = t.Integrity, t.Address
 		out = append(out, p)
 	}
 	for _, u := range file.Unsupported {
-		out = append(out, Package{Ecosystem: api.EcoNPM, Raw: u.Raw, Unclear: u.Reason})
+		out = append(out, Package{Ecosystem: eco, Raw: u.Raw, Unclear: u.Reason})
 	}
 	for _, e := range file.Unclear {
-		out = append(out, Package{Ecosystem: api.EcoNPM, Raw: e.Raw, Unclear: e.Reason, Entry: e})
+		out = append(out, Package{Ecosystem: eco, Raw: e.Raw, Unclear: e.Reason, Entry: e})
 	}
 	return out, nil
 }
@@ -271,6 +383,9 @@ func reason(out []byte) string {
 	if i := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(strings.ToUpper(l), "ERR") }); i >= 0 {
 		line = lines[i]
 	}
+	if i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "  Problem ") }); i >= 0 && i+1 < len(lines) { // of Composer
+		line = strings.TrimLeft(lines[i+1], " -")
+	}
 	line = strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {
 			return r
@@ -304,6 +419,12 @@ func Elsewhere(dir string, packages []Package) string {
 		return ""
 	}
 	eco := packages[0].Ecosystem
+	switch eco {
+	case api.EcoCargo:
+		return cargoElsewhere(dir)
+	case api.EcoComposer:
+		return composerElsewhere(dir)
+	}
 	files := []string{".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", "pnpm-workspace.yaml", "rc", "config.yaml"}
 	if eco == api.EcoPyPI {
 		files = []string{"pyproject.toml", "uv.toml", "pip.conf"}

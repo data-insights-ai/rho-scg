@@ -40,8 +40,13 @@ func (p Package) Reference() string { return p.Name + "@" + p.Version }
 
 // Exact reports whether the version is one, not a tag and not missing.
 func (p Package) Exact() bool {
-	if p.Ecosystem == api.EcoNPM {
+	switch p.Ecosystem {
+	case api.EcoNPM:
 		return npmExact.MatchString(p.Version)
+	case api.EcoCargo:
+		return cargoExact.MatchString(p.Version)
+	case api.EcoComposer:
+		return composerExact.MatchString(p.Version) && !composerBranch.MatchString(p.Version)
 	}
 	return pypiExact.MatchString(p.Version)
 }
@@ -61,10 +66,21 @@ const (
 	aRange      = "names no exact version, so nobody knows yet which one it will be"
 )
 
-// Parse reads one package as npm or pip are given it.
+// Ecosystems are those whose packages can be checked before they are installed.
+var Ecosystems = []api.Ecosystem{api.EcoNPM, api.EcoPyPI, api.EcoCargo, api.EcoComposer}
+
+// Names lists them for a sentence.
+const Names = "npm, pypi, cargo or composer"
+
+// Parse reads one package as the package managers are given it.
 func Parse(eco api.Ecosystem, raw string) Package {
-	if eco == api.EcoPyPI {
+	switch eco {
+	case api.EcoPyPI:
 		return parsePyPI(raw)
+	case api.EcoCargo:
+		return parseCargo(raw)
+	case api.EcoComposer:
+		return parseComposer(raw)
 	}
 	return parseNPM(raw)
 }

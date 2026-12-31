@@ -69,7 +69,8 @@ func (a Advisor) Advise(ctx context.Context, packages []install.Package) []Answe
 			out[i] = a.advisePrivate(ctx, p)
 			continue
 		}
-		if !p.Exact() {
+		// Packagist has v7.4.1 where Composer takes 7.4.1 too: it says how it is written.
+		if !p.Exact() || p.Ecosystem == api.EcoComposer && p.Integrity == "" {
 			name := p.Name
 			if p.Version != "" {
 				name = p.Reference()
@@ -224,6 +225,9 @@ func (a Advisor) resolve(ctx context.Context, out []Answer, indexes []int) (unkn
 func sameFile(p install.Package, published string) (same, comparable bool) {
 	if p.Integrity == "" {
 		return false, false
+	}
+	if p.Ecosystem == api.EcoCargo || p.Ecosystem == api.EcoComposer { // each has one kind of digest
+		return p.Integrity == published, published != ""
 	}
 	demanded, known := parser.SHA512Digests(p.Integrity), parser.SHA512Digests(published)
 	if len(demanded) == 0 || len(known) == 0 {

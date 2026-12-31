@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `scg add` checks crates and PHP packages before they are installed, and what they bring along,
+  and installs with cargo or composer exactly what was checked. `cargo add serde@1.0.100` by itself
+  locks the newest 1.x.
+- `scg hook` checks `cargo add`, `cargo install`, `cargo binstall`, `composer require` and
+  `composer create-project`, also through `php composer.phar`, `ddev`, `lando`, `sail` and
+  `symfony`; `scg mcp` takes the ecosystems `cargo` and `composer`.
+
+### Changed
+
+- In a project with a `Cargo.toml` or `composer.json` beside a `package.json` or `pyproject.toml`,
+  `scg add` asks for `--ecosystem` where the name does not tell which is meant.
+
 ## [0.16.1] - 2026-12-31
 
 ### Fixed
