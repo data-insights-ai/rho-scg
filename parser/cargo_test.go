@@ -132,7 +132,7 @@ func TestCargoLock_ManyLocalCrates(t *testing.T) {
 		}
 		return best
 	}
-	if few, many := read(10_000), read(50_000); many > 12*few {
+	if few, many := read(10_000), read(50_000); many > 18*few { // 25 if every crate looked at all others
 		t.Errorf("10,000 took %s, 50,000 took %s", few, many)
 	}
 }

@@ -13,7 +13,9 @@ private:
   - package: npm:acme-*                   # all names that begin so
     registry: https://npm.acme.example/repository/npm/
   - package: pypi:acme-*
+    registry: https://pypi.acme.example/simple/   # the index as in your lock file
   - package: docker:registry.acme.example/*
+    registry: https://registry.acme.example/   # the registry in the name of the image
   - package: go_module:github.com/acme    # and all below it, as in GOPRIVATE
   - package: cargo:acme-*
   - package: composer:acme/*
@@ -24,9 +26,10 @@ package to the platform and ends with exit code 2. What is declared here has two
 
 - **The platform is not asked about it, in no command.** Neither names nor credentials
   leave your machine, except to the registry you declared.
-- **npm:** `scg init`, `scg update`, `scg check`, `scg audit` and `scg add` read the digest
-  at the declared registry and compare it like that of a public package.
-  **PyPI, Docker, Go, Rust and PHP:** SCG does not read private registries of these yet. The packages are
+- **npm, Python and images:** `scg init`, `scg update`, `scg check`, `scg audit` and, for npm, `scg add`
+  read the digest at the declared registry and compare it like that of a public package. Python
+  packages and images without a `registry` are listed as not covered.
+  **Go, Rust and PHP:** SCG does not read private registries of these yet. The packages are
   listed as not covered, and are never counted as verified.
 
 GitHub Actions cannot be declared.
@@ -37,7 +40,8 @@ GitHub Actions cannot be declared.
 |---|---|
 | The lock file demands another file than your registry has, for example one from npmjs under the same name | exit code 1, in `check`, `audit`, `init` and `update`; `scg add` refuses it (rule `other_file`) |
 | The lock file takes a package declared private from the public npm registry, whatever its digest and also if your registry states none | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` refuses it. Not if you declare the public registry itself as `registry` |
-| `Cargo.lock` or `composer.lock` takes a package declared private from crates.io or Packagist | exit code 1 in `check`, `audit`, `init` and `update` |
+| `poetry.lock`, `uv.lock` or `Pipfile.lock` takes a package declared private from another index than the declared one, or demands a file (`sha256`) that index does not have. So too a `--hash` in `requirements.txt` | exit code 1 in `check`, `audit`, `init` and `update` |
+| A Python lock file, `Cargo.lock` or `composer.lock` takes a package declared private from PyPI, crates.io or Packagist, also without a `registry` | exit code 1 in `check`, `audit`, `init` and `update` |
 | The lock file has no `sha512` for a package declared private and takes it from another host than the declared registry, or does not say from where. Files and directories of the project are listed as not covered | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` does not install it |
 | An entry of `package-lock.json` or `pnpm-lock.yaml`, also of a public package, is in a form SCG does not know exactly (see below) | exit code 1 in `check`, `audit`, `init` and `update`; `scg add` does not install it |
 | The lock file has a version that your registry does not have | exit code 1: `check` reports it as not in the baseline, `update` does not record it, `scg add` asks (rule `not_found`) |
@@ -89,10 +93,28 @@ Without private npm packages nothing of this applies.
 
 ## Credentials
 
-SCG uses those npm has, and only from your own configuration: the file `~/.npmrc`, the
+**For npm** SCG uses those npm has, and only from your own configuration: the file `~/.npmrc`, the
 one that `NPM_CONFIG_USERCONFIG` names (`actions/setup-node` sets it), or variables such as
 `npm_config_//npm.acme.example/:_authToken`. It reads `_authToken`, `_auth`, and `username`
 with `_password`, and puts in `${VARIABLES}`.
+
+**For images** it uses those `docker login` wrote as name and password into `~/.docker/config.json`, or into
+the directory that `DOCKER_CONFIG` names. This is so on most CI runners (`docker/login-action`). Docker
+Desktop keeps passwords in another program (`credsStore`, `credHelpers`), which SCG does not start; the
+message then says so. As with Docker, the password goes to the address where the registry
+says its tokens are to be had. For private images on Docker Hub declare
+`docker:acme/*` with `registry: https://docker.io/`.
+
+**For Python** it uses the login your `~/.netrc` (or `NETRC`) has for exactly the host and port, or an
+address with name and password for exactly the declared index in `pip.conf`, `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`,
+`UV_DEFAULT_INDEX`, `UV_INDEX` and their older names. It does not read `UV_INDEX_…_PASSWORD` and `POETRY_HTTP_BASIC_…`,
+because only the repository says which address those are for, and no keyring.
+
+The index has to answer as PyPI's `/simple/` does and state the `sha256` of its files; GitLab, Artifactory,
+Nexus and devpi do. SCG records the digest of the source archive, or else of the first wheel. A private package
+in `requirements.txt` without `--hash` is listed as not covered: nothing says where pip takes it from. So is
+one a lock file takes from a direct address, a path or version control: `check` reports it (exit code 1) until
+`scg update` has recorded that it is not covered.
 
 The declared address comes from a file that everybody who opens a pull request can
 change. Therefore:
@@ -100,16 +122,17 @@ change. Therefore:
 - Credentials are sent only if your configuration has them for **exactly** the declared
   host and path. npm also uses those of `//gitlab.example/` for an address below it; SCG
   does not. If they are missing, the message says for which address.
-- An `.npmrc` inside the repository is never read, not even by a link from your home
+- An `.npmrc` or Docker configuration inside the repository is never read, not even by a link from your home
   directory.
 - The address must begin with `https://`. Redirects are not followed.
 - A host at a private address, on this machine or in the internal network is contacted
-  only if your configuration names it (credentials, `registry=` or `@scope:registry=`).
+  only if your configuration names it (credentials, `registry=`, `@scope:registry=`, or for images
+  a login).
   Other hosts are contacted directly, without a proxy.
 - The policy of an organization cannot declare private packages; one that does is refused.
 
 Not supported: client certificates, a `tokenHelper` of pnpm, the credentials of yarn and bun, and
-credential helpers of Docker. SCG starts no program to get a password.
+credential helpers and identity tokens of Docker. SCG starts no program to get a password.
 
 ## The record
 

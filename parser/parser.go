@@ -48,6 +48,12 @@ type ToolRef struct {
 
 	// Commit is what GitHub's workflow lock file fixes an action to.
 	Commit string
+
+	// Index is where a Python lock file takes a package from, empty if it does not say.
+	Index string
+	// SHA256 are the digests it accepts of the files of a Python package: one of a file
+	// for which it states none is empty. There are none if it does not list the files.
+	SHA256 []string
 }
 
 // SecretRef represents a secret reference found in a CI/CD config file.
@@ -97,6 +103,9 @@ type UnsupportedRef struct {
 	// Public is the name of a crate or PHP package the lock file takes from the public
 	// registry.
 	Public string `json:"-"`
+
+	// Tool is a Python package from another index than PyPI, for whoever reads that one.
+	Tool *ToolRef `json:"-"`
 }
 
 // UnclearEntry is an entry of an npm lock file in a form scg does not know exactly, so

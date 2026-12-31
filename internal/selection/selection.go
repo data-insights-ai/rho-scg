@@ -4,6 +4,7 @@ package selection
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"sort"
@@ -147,16 +148,20 @@ func Compare(declared []*parser.WorkflowFile, lf *manifest.Lockfile) []Change {
 	return changes
 }
 
-// MoveUnprovable moves npm packages without a published file to compare with to
+// MoveUnprovable moves npm and Python packages without a published file to compare with to
 // what is not covered: those published has a reason for, and those from another
 // address than the registry's that are so old that npm published no sha512.
 func MoveUnprovable(files []*parser.WorkflowFile, published func(tool parser.ToolRef, declaration string) (hash, reason string)) {
 	for _, wf := range files {
 		wf.Tools = slices.DeleteFunc(wf.Tools, func(t parser.ToolRef) bool {
-			if t.Ecosystem != "npm" {
+			if t.Ecosystem != "npm" && t.Ecosystem != "pypi" {
 				return false
 			}
 			raw := t.Reference + " " + cmp.Or(t.Integrity, "without a digest")
+			if slices.ContainsFunc(t.SHA256, func(s string) bool { return s != "" }) {
+				demanded := slices.Compact(slices.Sorted(slices.Values(t.SHA256))) // many, so in short
+				raw = fmt.Sprintf("%s with the files %.16x", t.Reference, sha256.Sum256([]byte(strings.Join(demanded, " "))))
+			}
 			if t.Address != "" {
 				raw = t.Reference + " " + t.Integrity + " from " + t.Address
 			}

@@ -114,7 +114,7 @@ func Recorded(w io.Writer, workflows []*parser.WorkflowFile, resolved map[lookup
 	Printf(w, "\n  Resolving digests:\n")
 	for _, u := range slices.SortedFunc(maps.Keys(resolved), lookup.Compare) {
 		res := resolved[u]
-		Success(w, "%-40s %s", u.Reference, Dim(res.Algorithm+":"+res.Hash[:min(len(res.Hash), 16)]))
+		Success(w, "%-40s %s", u.Reference, Dim(res.Algorithm+":"+shortDigest(res)))
 	}
 
 	Notices(w, drift.Notices(slices.SortedFunc(maps.Keys(resolved), lookup.Compare), func(u lookup.Ref) *resolver.Resolution { return resolved[u] }))
@@ -264,4 +264,10 @@ func Scope(w io.Writer, stepName string, tool *parser.ToolRef, profile *api.Prof
 		Printf(w, "    %s\n\n", Dim("The next command is a separate process and still sees them; stop the job on this exit status instead."))
 	}
 	Printf(w, "    %s\n\n", Dim("Restrict these credentials in the step that runs the tool; scg reports exposure, it does not isolate it."))
+}
+
+// shortDigest is the beginning of a digest; that of an image names its algorithm itself.
+func shortDigest(res *resolver.Resolution) string {
+	hash := strings.TrimPrefix(res.Hash, res.Algorithm+":")
+	return hash[:min(len(hash), 16)]
 }

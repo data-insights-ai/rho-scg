@@ -62,7 +62,7 @@ func doAuditDetailed(ctx context.Context, logger *slog.Logger, workflowDir, lock
 	}
 	for _, wf := range workflows {
 		for _, u := range wf.Unsupported {
-			if wf.Type == "github_actions" && u.Reason == private.NotRead {
+			if wf.Type == "github_actions" && (u.Reason == private.NotRead || u.Reason == private.NoRegistry) {
 				out.Skipped = append(out.Skipped, "secret scoping: "+u.Raw+" is declared private, so there is no profile for it")
 			}
 		}

@@ -24,7 +24,7 @@ SCG defends against supply chain attacks targeting CI/CD pipelines. The primary 
 ### T5: Credentials for a Private Registry
 **Attack:** A pull request changes the registry in `.scg.yaml`, so that a developer's or a CI job's credentials are sent to the attacker, or the CLI contacts a service in the internal network.
 **Defense:** The CLI is the only part that holds these credentials; the platform never gets them, nor the names of private packages. The CLI:
-- sends credentials only if the user's own npm configuration, outside of the repository, has them for exactly the declared host and path
+- sends credentials only if the user's own configuration of npm, pip, uv or Docker, outside of the repository, has them for exactly the declared host (and path, where the configuration states one)
 - uses https only, follows no redirect, and starts no credential helper
 - connects to an address that is not public only if the user's configuration names the host; the address is checked after the name was looked up
 - asks nobody about a recorded package whose declared registry changed, until `scg update` records it anew
