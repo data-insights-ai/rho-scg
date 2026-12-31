@@ -56,7 +56,7 @@ tag that was moved:
 
 ```yaml
 - uses: actions/checkout@v4        # pin this one too
-- uses: data-insights-ai/rho-scg@v0.16.1
+- uses: data-insights-ai/rho-scg@v0.17.0
   with:
     mode: check
 ```
