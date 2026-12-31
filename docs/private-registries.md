@@ -112,7 +112,9 @@ because only the repository says which address those are for, and no keyring.
 
 The index has to answer as PyPI's `/simple/` does and state the `sha256` of its files; GitLab, Artifactory,
 Nexus and devpi do. SCG records the digest of the source archive, or else of the first wheel. A private package
-in `requirements.txt` without `--hash` is listed as not covered: nothing says where pip takes it from.
+in `requirements.txt` without `--hash` is listed as not covered: nothing says where pip takes it from. So is
+one a lock file takes from a direct address, a path or version control: `check` reports it (exit code 1) until
+`scg update` has recorded that it is not covered.
 
 The declared address comes from a file that everybody who opens a pull request can
 change. Therefore:

@@ -423,9 +423,9 @@ func parsePipfileLock(path string, content []byte, wf *WorkflowFile) ([]ToolRef,
 				continue
 			}
 			ref := name + "@" + version
-			from, _ := entry["index"].(string)
+			from, isText := entry["index"].(string)
 			at, known := index[from]
-			if !known && (from != "" || entry["index"] != nil) {
+			if entry["index"] != nil && (!known || !isText) {
 				at = "a source the lock file does not name"
 			}
 			hashes := pipHashes(entry["hashes"])

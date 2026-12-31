@@ -143,31 +143,34 @@ func TestPython_LockFiles(t *testing.T) {
 		return `{"_meta":{"sources":[{"name":"pypi","url":"https://pypi.org/simple"},{"name":"acme","url":"` + srv.URL + `/simple"}]},"default":{"acme-lib":{"version":"==1.0","index":"` + index + `","hashes":["sha256:` + digest + `"]}}}`
 	}
 	for name, tt := range map[string]struct{ file, text, want string }{
-		"uv":                          {"uv.lock", uv(srv.URL+"/simple", good), ""},
-		"uv, another file":            {"uv.lock", uv(srv.URL+"/simple", bad), "demands a file"},
-		"uv, a file without a digest": {"uv.lock", uv(srv.URL+"/simple", strings.Replace(good, "sha256:"+sumA, "md5:0", 1)), "states no sha256"},
-		"uv, from PyPI":               {"uv.lock", uv("https://pypi.org/simple", good), "from PyPI"},
-		"uv, from elsewhere":          {"uv.lock", uv("https://evil.example/simple", good), "another index"},
-		"poetry":                      {"poetry.lock", poetry(legacy, sumA), ""},
-		"poetry, another file":        {"poetry.lock", poetry(legacy, sumC), "demands a file"},
-		"poetry, uv's own project":    {"poetry.lock", poetry("[package.source]\nvirtual = \".\"\n", sumA), "from PyPI"},
-		"poetry, uv's keys":           {"poetry.lock", poetry("[package.source]\nregistry = \""+srv.URL+"/simple\"\n", sumA), "from PyPI"},
-		"poetry, uv's list of files":  {"poetry.lock", strings.Replace(poetry(legacy, sumA), "files = [", "files = []\nwheels = [", 1), "states no sha256"},
-		"poetry, the older list":      {"poetry.lock", strings.Replace(poetry(legacy, sumA), "files = [", "files = []\nother = [", 1) + "[metadata.files]\nacme-lib = [{file = \"f\", hash = \"sha256:" + sumA + "\"}]\n", "states no sha256"},
-		"uv, poetry's keys":           {"uv.lock", uv(srv.URL+"/simple", "files = [{file = \"f\", hash = \"sha256:"+sumA+"\"}]\n"), "states no sha256"},
-		"poetry, from PyPI":           {"poetry.lock", poetry("", sumA), "from PyPI"},
-		"pipenv":                      {"Pipfile.lock", pipfile("acme", sumA), ""},
-		"pipenv, another file":        {"Pipfile.lock", pipfile("acme", sumC), "demands a file"},
-		"pipenv, from PyPI":           {"Pipfile.lock", pipfile("pypi", sumA), "from PyPI"},
-		"uv, twice, one from PyPI":    {"uv.lock", uv(srv.URL+"/simple", good) + "[[package]]\nname = \"acme-lib\"\nversion = \"1.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n" + good, "from PyPI"},
-		"uv, twice, one another file": {"uv.lock", uv(srv.URL+"/simple", good) + "[[package]]\nname = \"acme-lib\"\nversion = \"1.0\"\nsource = { registry = \"" + srv.URL + "/simple\" }\n" + bad, "demands a file"},
-		"pipenv, unknown source":      {"Pipfile.lock", pipfile("other", sumA), "another index"},
-		"pipenv, two of a name":       {"Pipfile.lock", strings.Replace(pipfile("acme", sumA), "\"pypi\"", "\"acme\"", 1), "another index"},
-		"pipenv, in two groups":       {"Pipfile.lock", strings.TrimSuffix(pipfile("acme", sumA), "}") + `,"develop":{"acme-lib":{"version":"==1.0","index":"acme","hashes":["sha256:` + sumC + `"]}}}`, "demands a file"},
-		"pipenv, without a digest":    {"Pipfile.lock", strings.Replace(pipfile("acme", sumA), "sha256:"+sumA, "", 1), "states no sha256"},
-		"pip":                         {"requirements.txt", "acme-lib==1.0 --hash=sha256:" + sumA, ""},
-		"pip, without a digest":       {"requirements.txt", "acme-lib==1.0", ""},
-		"pip, another file":           {"requirements.txt", "acme-lib==1.0 --hash sha256:" + sumC, "demands a file"},
+		"uv":                                       {"uv.lock", uv(srv.URL+"/simple", good), ""},
+		"uv, another file":                         {"uv.lock", uv(srv.URL+"/simple", bad), "demands a file"},
+		"uv, a file without a digest":              {"uv.lock", uv(srv.URL+"/simple", strings.Replace(good, "sha256:"+sumA, "md5:0", 1)), "states no sha256"},
+		"uv, from PyPI":                            {"uv.lock", uv("https://pypi.org/simple", good), "from PyPI"},
+		"uv, from elsewhere":                       {"uv.lock", uv("https://evil.example/simple", good), "another index"},
+		"poetry":                                   {"poetry.lock", poetry(legacy, sumA), ""},
+		"poetry, another file":                     {"poetry.lock", poetry(legacy, sumC), "demands a file"},
+		"poetry, uv's own project":                 {"poetry.lock", poetry("[package.source]\nvirtual = \".\"\n", sumA), "from PyPI"},
+		"poetry, uv's keys":                        {"poetry.lock", poetry("[package.source]\nregistry = \""+srv.URL+"/simple\"\n", sumA), "from PyPI"},
+		"poetry, uv's list of files":               {"poetry.lock", strings.Replace(poetry(legacy, sumA), "files = [", "files = []\nwheels = [", 1), "states no sha256"},
+		"poetry, the older list":                   {"poetry.lock", strings.Replace(poetry(legacy, sumA), "files = [", "files = []\nother = [", 1) + "[metadata.files]\nacme-lib = [{file = \"f\", hash = \"sha256:" + sumA + "\"}]\n", "states no sha256"},
+		"uv, poetry's keys":                        {"uv.lock", uv(srv.URL+"/simple", "files = [{file = \"f\", hash = \"sha256:"+sumA+"\"}]\n"), "states no sha256"},
+		"poetry, from PyPI":                        {"poetry.lock", poetry("", sumA), "from PyPI"},
+		"pipenv":                                   {"Pipfile.lock", pipfile("acme", sumA), ""},
+		"pipenv, another file":                     {"Pipfile.lock", pipfile("acme", sumC), "demands a file"},
+		"pipenv, from PyPI":                        {"Pipfile.lock", pipfile("pypi", sumA), "from PyPI"},
+		"uv, twice, one from PyPI":                 {"uv.lock", uv(srv.URL+"/simple", good) + "[[package]]\nname = \"acme-lib\"\nversion = \"1.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n" + good, "from PyPI"},
+		"uv, twice, one another file":              {"uv.lock", uv(srv.URL+"/simple", good) + "[[package]]\nname = \"acme-lib\"\nversion = \"1.0\"\nsource = { registry = \"" + srv.URL + "/simple\" }\n" + bad, "demands a file"},
+		"pipenv, unknown source":                   {"Pipfile.lock", pipfile("other", sumA), "another index"},
+		"pipenv, two of a name":                    {"Pipfile.lock", strings.Replace(pipfile("acme", sumA), "\"pypi\"", "\"acme\"", 1), "another index"},
+		"pipenv, in two groups":                    {"Pipfile.lock", strings.TrimSuffix(pipfile("acme", sumA), "}") + `,"develop":{"acme-lib":{"version":"==1.0","index":"acme","hashes":["sha256:` + sumC + `"]}}}`, "demands a file"},
+		"pipenv, without a digest":                 {"Pipfile.lock", strings.Replace(pipfile("acme", sumA), "sha256:"+sumA, "", 1), "states no sha256"},
+		"pip":                                      {"requirements.txt", "acme-lib==1.0 --hash=sha256:" + sumA, ""},
+		"pip, without a digest":                    {"requirements.txt", "acme-lib==1.0", ""},
+		"pip, without a digest on the second line": {"requirements.txt", "acme-lib==1.0; python_version<'3' --hash=sha256:" + sumA + "\nacme-lib==1.0", ""},
+		"pip, without a digest on the first line":  {"requirements.txt", "acme-lib==1.0\nacme-lib==1.0; python_version<'3' --hash=sha256:" + sumA, ""},
+		"pipenv, a source that is no name":         {"Pipfile.lock", strings.Replace(pipfile("acme", sumA), "\"index\":\"acme\"", "\"index\":7", 1), "another index"},
+		"pip, another file":                        {"requirements.txt", "acme-lib==1.0 --hash sha256:" + sumC, "demands a file"},
 	} {
 		parse := parser.NewPythonLockParser().Parse
 		if tt.file == "requirements.txt" {
@@ -185,7 +188,7 @@ func TestPython_LockFiles(t *testing.T) {
 		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 			t.Errorf("%s: %v, want %q", name, err, tt.want)
 		}
-		if name == "pip, without a digest" {
+		if strings.HasPrefix(name, "pip, without a digest") {
 			if len(wf.Tools) != 0 || len(wf.Unsupported) != 1 || wf.Unsupported[0].Reason != NoHash {
 				t.Errorf("%s: %+v, %+v", name, wf.Tools, wf.Unsupported)
 			}

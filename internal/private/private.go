@@ -350,7 +350,12 @@ func (r *Registries) Exclude(ctx context.Context, files []*parser.WorkflowFile) 
 			r.announce(u.Name, u.Version)
 		}
 		r.takeIn(wf)
-		listed, python := map[string]bool{}, map[string]bool{}
+		listed, python, unhashed := map[string]bool{}, map[string]bool{}, map[string]bool{}
+		for _, t := range wf.Tools {
+			if t.Ecosystem == pypi && t.Index == "" && len(t.SHA256) == 0 {
+				unhashed[t.Reference] = true // also if another line has a digest: either may count
+			}
+		}
 		wf.Tools = slices.DeleteFunc(wf.Tools, func(t parser.ToolRef) bool {
 			if t.Ecosystem == pypi {
 				if python[t.Reference] {
@@ -363,7 +368,7 @@ func (r *Registries) Exclude(ctx context.Context, files []*parser.WorkflowFile) 
 			switch {
 			case !private:
 				return false
-			case registry != "" && t.Ecosystem == pypi && t.Index == "" && len(t.SHA256) == 0:
+			case registry != "" && t.Ecosystem == pypi && unhashed[t.Reference]:
 				reason = NoHash
 			case registry != "":
 				return false
