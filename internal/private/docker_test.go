@@ -13,6 +13,7 @@ import (
 
 	"github.com/data-insights-ai/rho-scg/internal/fault"
 	"github.com/data-insights-ai/rho-scg/internal/selection"
+	"github.com/data-insights-ai/rho-scg/internal/testutil"
 	"github.com/data-insights-ai/rho-scg/policy"
 )
 
@@ -26,7 +27,7 @@ func images(t *testing.T, srv *httptest.Server, config string) (*Registries, str
 	t.Helper()
 	dir, home, at := t.TempDir(), t.TempDir(), strings.TrimPrefix(srv.URL, "http://")
 	text := "version: 1\nprivate: [{package: 'docker:" + at + "/*', registry: '" + srv.URL + "'}]"
-	t.Setenv("HOME", home)
+	testutil.Home(t, home)
 	t.Setenv("DOCKER_CONFIG", "")
 	for name, content := range map[string]string{filepath.Join(dir, policy.FileName): text, filepath.Join(home, ".docker", "config.json"): strings.ReplaceAll(config, "HOST", at)} {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {

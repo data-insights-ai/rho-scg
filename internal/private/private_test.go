@@ -36,7 +36,7 @@ func repository(t *testing.T, registry, npmrc string) *Registries {
 	if err := os.WriteFile(filepath.Join(dir, policy.FileName), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
+	testutil.Home(t, home)
 	t.Setenv("npm_config_userconfig", "")
 	if err := os.WriteFile(filepath.Join(home, ".npmrc"), []byte(npmrc), 0o600); err != nil {
 		t.Fatal(err)

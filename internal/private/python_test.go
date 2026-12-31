@@ -11,6 +11,7 @@ import (
 
 	"github.com/data-insights-ai/rho-scg/internal/fault"
 	"github.com/data-insights-ai/rho-scg/internal/selection"
+	"github.com/data-insights-ai/rho-scg/internal/testutil"
 	"github.com/data-insights-ai/rho-scg/manifest"
 	"github.com/data-insights-ai/rho-scg/parser"
 	"github.com/data-insights-ai/rho-scg/policy"
@@ -59,7 +60,7 @@ func python(t *testing.T, srv *httptest.Server, netrc string) *Registries {
 	for _, name := range []string{"NETRC", "PIP_CONFIG_FILE", "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX", "APPDATA"} {
 		t.Setenv(name, "")
 	}
-	t.Setenv("HOME", home)
+	testutil.Home(t, home)
 	text := "version: 1\nprivate: [{package: 'pypi:acme-*', registry: '" + srv.URL + "/simple'}]"
 	for name, content := range map[string]string{filepath.Join(dir, policy.FileName): text, filepath.Join(home, ".netrc"): strings.ReplaceAll(netrc, "HOST", strings.TrimPrefix(srv.URL, "http://"))} {
 		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {

@@ -152,7 +152,7 @@ func TestResolveProjectRoot(t *testing.T) {
 		{"/explicit", "/srv/app/.github/workflows", "/explicit"},
 	}
 	for _, c := range cases {
-		if got := Root(c.root, c.workflows); got != c.want {
+		if got := filepath.ToSlash(Root(c.root, c.workflows)); got != c.want {
 			t.Errorf("resolveProjectRoot(%q, %q) = %q, want %q", c.root, c.workflows, got, c.want)
 		}
 	}

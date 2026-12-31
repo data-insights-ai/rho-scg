@@ -100,7 +100,7 @@ func in(dir, path string) string {
 		return nowhere
 	case filepath.IsAbs(path):
 		return path
-	case dir == nowhere:
+	case dir == nowhere, path[0] == '/' || path[0] == '\\': // on Windows, where only the shell knows of which drive
 		return nowhere
 	}
 	return filepath.Join(dir, path)

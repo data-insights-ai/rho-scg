@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/data-insights-ai/rho-scg/internal/testutil"
 )
 
 // A workflow directory is untrusted repository content: anyone who can open a
@@ -14,6 +16,7 @@ import (
 // single named pipe called ci.yml made scg init hang until the CI job timed
 // out — and a security gate that hangs is one a team switches off.
 func TestReadSourceFile_RefusesNonRegularFile(t *testing.T) {
+	testutil.NeedsUnix(t, "there are no named pipes in directories")
 	if _, err := exec.LookPath("mkfifo"); err != nil {
 		t.Skip("mkfifo unavailable")
 	}
@@ -99,6 +102,7 @@ func TestReadSourceFile_ReadsRegularFileAndSymlink(t *testing.T) {
 // A workflow that is not a regular file is an error that names it: reading it
 // could hang, and leaving it out would pass a check that did not cover it.
 func TestDiscoverWorkflows_RefusesNonRegularFiles(t *testing.T) {
+	testutil.NeedsUnix(t, "there are no named pipes in directories")
 	if _, err := exec.LookPath("mkfifo"); err != nil {
 		t.Skip("mkfifo unavailable")
 	}

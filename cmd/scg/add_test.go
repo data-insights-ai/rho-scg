@@ -18,6 +18,7 @@ import (
 	"github.com/data-insights-ai/rho-scg/internal/install"
 	"github.com/data-insights-ai/rho-scg/internal/platform"
 	"github.com/data-insights-ai/rho-scg/internal/rules"
+	"github.com/data-insights-ai/rho-scg/internal/testutil"
 	"github.com/data-insights-ai/rho-scg/policy"
 )
 
@@ -182,6 +183,7 @@ func TestMCP(t *testing.T) {
 
 // A package manager of the test's own shows what would be run.
 func TestAdd(t *testing.T) {
+	testutil.NeedsUnix(t, "the package manager of this test is a shell script")
 	packagePlatform(t)
 	bin, dir := t.TempDir(), t.TempDir()
 	log := filepath.Join(bin, "log")
@@ -227,8 +229,9 @@ func TestAdd(t *testing.T) {
 
 // What is installed has to be the file that was checked, whatever it calls itself.
 func TestAdd_ComparesTheFile(t *testing.T) {
+	testutil.NeedsUnix(t, "the package manager of this test is a shell script")
 	packagePlatform(t)
-	t.Setenv("HOME", t.TempDir())
+	testutil.Home(t, t.TempDir())
 	bin, dir := t.TempDir(), t.TempDir()
 	log := filepath.Join(bin, "log")
 	script := "#!/bin/sh\ncase \"$*\" in *--package-lock-only*) cp \"$LOCK\" package-lock.json;; *) echo \"$@\" >> " + log + ";; esac\n"
@@ -300,7 +303,7 @@ func TestHook_InAnotherRepository(t *testing.T) {
 	for _, tt := range []struct{ dir, command, want string }{
 		{"lax", "npm i fresh", ""},
 		{"lax", "cd ../strict && npm i fresh", "deny"},
-		{"lax", "cd " + root + "/strict/web && npm i fresh", "deny"},
+		{"lax", "cd " + filepath.ToSlash(root) + "/strict/web && npm i fresh", "deny"},
 		{"lax", "npm --prefix ../strict i fresh", "deny"},
 		{"lax", "npm i fresh && npm i --prefix=../strict fresh", "deny"},
 		{"lax", "pnpm -C ../strict add fresh", "deny"},

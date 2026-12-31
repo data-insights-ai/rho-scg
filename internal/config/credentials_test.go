@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -22,7 +23,7 @@ func TestCredentialsRoundTripAndPrecedence(t *testing.T) {
 	if path != filepath.Join(dir, "credentials.json") {
 		t.Fatalf("path = %s", path)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("permissions = %v, %v", info.Mode(), err)
 	}
 	if Load().PlatformAPIKey != "scg_x_y" {

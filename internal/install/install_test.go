@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/data-insights-ai/rho-scg/api"
+	"github.com/data-insights-ai/rho-scg/internal/testutil"
 )
 
 func TestParse(t *testing.T) {
@@ -383,6 +385,7 @@ func TestArgsNameTheCheckedVersion(t *testing.T) {
 // planning has a program called npm write a lock file, as npm would.
 func planning(t *testing.T, lock string) (dir string) {
 	t.Helper()
+	testutil.NeedsUnix(t, "the package manager of this test is a shell script")
 	bin, dir := t.TempDir(), t.TempDir()
 	script := "#!/bin/sh\ncat > package-lock.json <<'EOF'\n" + lock + "\nEOF\n"
 	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(script), 0o755); err != nil { //nolint:gosec // it has to run
@@ -487,7 +490,7 @@ func TestPlan(t *testing.T) {
 }
 
 func TestElsewhere(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.Home(t, t.TempDir())
 	for _, tt := range []struct {
 		file, text, name string
 		want             bool
@@ -543,7 +546,8 @@ func TestReason(t *testing.T) {
 
 // Whose policy applies depends on where a command installs.
 func TestCommands_Dir(t *testing.T) {
-	t.Setenv("HOME", "/home/dana")
+	testutil.NeedsUnix(t, "its paths are those of Unix")
+	testutil.Home(t, "/home/dana")
 	for command, want := range map[string]string{
 		"npm i a":                                          "/w",
 		"cd web && npm i a":                                "/w/web",
@@ -643,6 +647,7 @@ func TestCommands_Dir(t *testing.T) {
 
 // What a package manager leaves running keeps its output open.
 func TestPlan_DoesNotWaitForWhatIsLeftRunning(t *testing.T) {
+	testutil.NeedsUnix(t, "the package manager of this test is a shell script")
 	bin, dir := t.TempDir(), t.TempDir()
 	script := "#!/bin/sh\nsleep 20 &\necho '{\"packages\":{}}' > package-lock.json\n"
 	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(script), 0o755); err != nil { //nolint:gosec // it has to run
@@ -658,5 +663,16 @@ func TestPlan_DoesNotWaitForWhatIsLeftRunning(t *testing.T) {
 	}
 	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("it took %s", took)
+	}
+}
+
+// On Windows a path from the root is of a drive that only the shell knows.
+func TestIn_FromTheRoot(t *testing.T) {
+	want := "/shop"
+	if runtime.GOOS == "windows" {
+		want = nowhere
+	}
+	if got := in(t.TempDir(), "/shop"); got != want {
+		t.Errorf("%q", got)
 	}
 }

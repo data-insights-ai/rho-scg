@@ -8,17 +8,19 @@ import (
 	"testing"
 
 	"github.com/data-insights-ai/rho-scg/api"
+	"github.com/data-insights-ai/rho-scg/internal/testutil"
 )
 
 // project writes files, and a program that does what script says.
 func project(t *testing.T, program, script string, files map[string]string) (dir string) {
 	t.Helper()
+	testutil.NeedsUnix(t, "the package manager of this test is a shell script")
 	bin, dir := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, program), []byte("#!/bin/sh\n"+script), 0o755); err != nil { //nolint:gosec // it has to run
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("HOME", t.TempDir())
+	testutil.Home(t, t.TempDir())
 	t.Setenv("CARGO_HOME", "")
 	for name, text := range files {
 		path := filepath.Join(dir, name)

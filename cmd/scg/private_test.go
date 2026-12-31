@@ -125,7 +125,7 @@ func newAcme(t *testing.T) *acme {
 	t.Cleanup(platform.Close)
 
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testutil.Home(t, home)
 	t.Setenv("npm_config_userconfig", "")
 	t.Setenv("SCG_PLATFORM_URL", platform.URL)
 	t.Setenv("SCG_API_KEY", "scg_test")
@@ -380,6 +380,7 @@ func TestPrivateRecord_IsCoveredByTheSignature(t *testing.T) {
 }
 
 func TestAdd_PrivatePackages(t *testing.T) {
+	testutil.NeedsUnix(t, "the package manager of this test is a shell script")
 	a := newAcme(t)
 	if err := os.Remove("package-lock.json"); err != nil {
 		t.Fatal(err)
