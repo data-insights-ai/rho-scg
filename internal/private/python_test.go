@@ -152,6 +152,12 @@ func TestPython_LockFiles(t *testing.T) {
 		"pipenv":                      {"Pipfile.lock", pipfile("acme", sumA), ""},
 		"pipenv, another file":        {"Pipfile.lock", pipfile("acme", sumC), "demands a file"},
 		"pipenv, from PyPI":           {"Pipfile.lock", pipfile("pypi", sumA), "from PyPI"},
+		"uv, twice, one from PyPI":    {"uv.lock", uv(srv.URL+"/simple", good) + "[[package]]\nname = \"acme-lib\"\nversion = \"1.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n" + good, "from PyPI"},
+		"uv, twice, one another file": {"uv.lock", uv(srv.URL+"/simple", good) + "[[package]]\nname = \"acme-lib\"\nversion = \"1.0\"\nsource = { registry = \"" + srv.URL + "/simple\" }\n" + bad, "demands a file"},
+		"pipenv, unknown source":      {"Pipfile.lock", pipfile("other", sumA), "another index"},
+		"pipenv, two of a name":       {"Pipfile.lock", strings.Replace(pipfile("acme", sumA), "\"pypi\"", "\"acme\"", 1), "another index"},
+		"pipenv, in two groups":       {"Pipfile.lock", strings.TrimSuffix(pipfile("acme", sumA), "}") + `,"develop":{"acme-lib":{"version":"==1.0","index":"acme","hashes":["sha256:` + sumC + `"]}}}`, "demands a file"},
+		"pipenv, without a digest":    {"Pipfile.lock", strings.Replace(pipfile("acme", sumA), "sha256:"+sumA, "", 1), "states no sha256"},
 		"pip":                         {"requirements.txt", "acme-lib==1.0 --hash=sha256:" + sumA, ""},
 		"pip, without a digest":       {"requirements.txt", "acme-lib==1.0", ""},
 		"pip, another file":           {"requirements.txt", "acme-lib==1.0 --hash sha256:" + sumC, "demands a file"},
@@ -171,6 +177,12 @@ func TestPython_LockFiles(t *testing.T) {
 		err = r.Foreign()
 		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 			t.Errorf("%s: %v, want %q", name, err, tt.want)
+		}
+		if name == "pip, without a digest" {
+			if len(wf.Tools) != 0 || len(wf.Unsupported) != 1 || wf.Unsupported[0].Reason != NoHash {
+				t.Errorf("%s: %+v, %+v", name, wf.Tools, wf.Unsupported)
+			}
+			continue
 		}
 		if tt.want == "" && (len(wf.Tools) != 1 || wf.Tools[0].Reference != "acme-lib@1.0" || len(wf.Steps) != 1) {
 			t.Errorf("%s: %+v, %+v", name, wf.Tools, wf.Steps)

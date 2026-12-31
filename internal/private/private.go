@@ -45,6 +45,9 @@ const NotRead = "declared private in " + policy.FileName + "; scg reads private 
 // NoRegistry is why one is not covered that scg could read.
 const NoRegistry = "declared private in " + policy.FileName + " without a registry, so there is nothing to compare with"
 
+// NoHash is why a private package in a requirements file is not covered.
+const NoHash = "declared private in " + policy.FileName + ", but there is no --hash: pip may take a package of this name from PyPI"
+
 // WhyNotRead is the reason for a private package without a registry.
 func WhyNotRead(ecosystem string) string {
 	if ecosystem == docker || ecosystem == pypi {
@@ -350,12 +353,18 @@ func (r *Registries) Exclude(ctx context.Context, files []*parser.WorkflowFile) 
 		listed := map[string]bool{}
 		wf.Tools = slices.DeleteFunc(wf.Tools, func(t parser.ToolRef) bool {
 			registry, private := r.rules.PrivateRegistry(t.Ecosystem, t.Reference)
-			if !private || registry != "" {
+			reason := WhyNotRead(t.Ecosystem)
+			switch {
+			case !private:
+				return false
+			case registry != "" && t.Ecosystem == pypi && t.Index == "" && len(t.SHA256) == 0:
+				reason = NoHash
+			case registry != "":
 				return false
 			}
 			if id := t.Ecosystem + ":" + t.Reference; !listed[id] {
 				listed[id] = true
-				wf.Unsupported = append(wf.Unsupported, parser.UnsupportedRef{Ecosystem: t.Ecosystem, Raw: t.Reference, Reason: WhyNotRead(t.Ecosystem)})
+				wf.Unsupported = append(wf.Unsupported, parser.UnsupportedRef{Ecosystem: t.Ecosystem, Raw: t.Reference, Reason: reason})
 			}
 			return true
 		})

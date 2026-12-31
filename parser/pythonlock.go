@@ -96,8 +96,7 @@ func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolR
 	if !ok {
 		return nil, fmt.Errorf("parse python lockfile %s: package is not a list of tables", path)
 	}
-	seen := make(map[string]bool, len(packages))
-	tools := make([]ToolRef, 0, len(packages))
+	tools := pythonTools{at: make(map[string]int, len(packages))}
 	for _, pkg := range packages {
 		written, _ := pkg["name"].(string)
 		version, _ := pkg["version"].(string)
@@ -130,13 +129,26 @@ func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolR
 			wf.Unsupported[len(wf.Unsupported)-1].Tool = &tool
 			continue
 		}
-		if seen[tool.Reference] {
-			continue
-		}
-		seen[tool.Reference] = true
-		tools = append(tools, tool)
+		tools.add(tool)
 	}
-	return tools, nil
+	return tools.list, nil
+}
+
+// pythonTools are the packages of a lock file. What stands there twice is one, which
+// accepts the files of both.
+type pythonTools struct {
+	list []ToolRef
+	at   map[string]int
+}
+
+func (p *pythonTools) add(t ToolRef) {
+	id := t.Reference + " " + t.Index
+	if i, ok := p.at[id]; ok {
+		p.list[i].SHA256 = append(p.list[i].SHA256, t.SHA256...)
+		return
+	}
+	p.at[id] = len(p.list)
+	p.list = append(p.list, t)
 }
 
 // indexOf is the index a package comes from: poetry writes none for PyPI. It is empty
@@ -352,15 +364,19 @@ func parsePipfileLock(path string, content []byte, wf *WorkflowFile) ([]ToolRef,
 	}
 	index := map[string]string{}
 	for i, source := range meta.Sources {
-		if index[source.Name] = withoutCredentials(source.URL); i == 0 {
+		if _, twice := index[source.Name]; twice {
+			index[source.Name] = "one of two sources of this name"
+		} else {
+			index[source.Name] = withoutCredentials(source.URL)
+		}
+		if i == 0 {
 			index[""] = index[source.Name] // where pipenv looks if an entry names none
 		}
 		if !IsPyPI(source.URL) {
 			wf.unsupported("pypi", "source "+source.URL, "packages may come from another index than PyPI, which they are compared with")
 		}
 	}
-	seen := make(map[string]bool)
-	var tools []ToolRef
+	tools := pythonTools{at: map[string]int{}}
 	for _, group := range slices.Sorted(maps.Keys(lock)) {
 		if group == "_meta" {
 			continue
@@ -386,15 +402,19 @@ func parsePipfileLock(path string, content []byte, wf *WorkflowFile) ([]ToolRef,
 				continue
 			}
 			ref := name + "@" + version
-			if seen[ref] {
-				continue
-			}
-			seen[ref] = true
 			from, _ := entry["index"].(string)
-			tools = append(tools, ToolRef{Ecosystem: "pypi", Reference: ref, Name: name, Version: version, Index: index[from], SHA256: pipHashes(entry["hashes"])})
+			at, known := index[from]
+			if !known && (from != "" || entry["index"] != nil) {
+				at = "a source the lock file does not name"
+			}
+			hashes := pipHashes(entry["hashes"])
+			if len(hashes) == 0 {
+				hashes = []string{""} // pipenv writes them
+			}
+			tools.add(ToolRef{Ecosystem: "pypi", Reference: ref, Name: name, Version: version, Index: at, SHA256: hashes})
 		}
 	}
-	return tools, nil
+	return tools.list, nil
 }
 
 // pipHashes are the sha256 among the digests of an entry: any of them is accepted.
