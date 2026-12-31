@@ -120,7 +120,7 @@ func TestHook_PrivateInAnotherRepository(t *testing.T) {
 	a := newAcme(t)
 	elsewhere := t.TempDir()
 	here, _ := os.Getwd()
-	for _, command := range []string{"cd " + here + " && npm i @acme/ui left-pad", "npm --prefix " + here + " i @acme/ui", "npm i left-pad && npm i --prefix=" + here + " @acme/ui"} {
+	for _, command := range []string{"cd " + filepath.ToSlash(here) + " && npm i @acme/ui left-pad", "npm --prefix " + filepath.ToSlash(here) + " i @acme/ui", "npm i left-pad && npm i --prefix=" + filepath.ToSlash(here) + " @acme/ui"} {
 		if got := a.hook(elsewhere, command); !strings.Contains(got, "declared private") {
 			t.Errorf("%s: %s", command, got)
 		}

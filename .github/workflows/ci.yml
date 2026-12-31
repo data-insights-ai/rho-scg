@@ -56,6 +56,9 @@ jobs:
         with:
           go-version-file: go.mod
       - name: test
+        env: # the usual one has a ~, which scg does not follow in a command
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
         run: go test ./...
 
   # Dogfood: run SCG against this repository's own lockfile.
