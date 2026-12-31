@@ -31,7 +31,7 @@ var (
 	sha256Hex  = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	anchor     = regexp.MustCompile(`(?is)<a\s([^>]*)>`)
 	hrefValue  = regexp.MustCompile(`(?is)(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-	loginInURL = regexp.MustCompile(`https?://[^\s"']+@[^\s"']+`)
+	addressIn  = regexp.MustCompile(`https?://[^\s"']+`)
 )
 
 // pythonFile is a file of a package, as its index lists it.
@@ -63,6 +63,9 @@ func pythonSettings(repository string) (pythonUser, error) {
 		netrc = []string{filepath.Join(home, ".netrc"), filepath.Join(home, "_netrc")}
 	}
 	for _, path := range netrc {
+		if path == os.DevNull {
+			continue
+		}
 		data, note, err := userFile(path, repository)
 		if err != nil {
 			return u, err
@@ -111,41 +114,56 @@ func (u pythonUser) readNetrc(text string) {
 			words = append(words, fields...)
 		}
 	}
-	machine, login := "", ""
-	for i := 0; i+1 < len(words); i++ {
-		switch words[i] {
-		case "default":
-			machine = ""
+	machine, login, password := "", "", ""
+	keep := func() {
+		if machine != "" && password != "" && u.hosts[machine] == "" {
+			u.hosts[machine] = base64.StdEncoding.EncodeToString([]byte(login + ":" + password))
+		}
+		machine, login, password = "", "", ""
+	}
+	for i := 0; i < len(words); i++ {
+		if words[i] == "default" {
+			keep()
 			continue
+		}
+		if i+1 == len(words) {
+			break
+		}
+		switch words[i] {
 		case "machine":
-			machine, login = strings.ToLower(words[i+1]), ""
-			u.named[machine] = machine != ""
+			keep()
+			machine = strings.ToLower(words[i+1])
+			u.named[machine] = true
 		case "login":
 			login = words[i+1]
 		case "password":
-			if machine != "" && u.hosts[machine] == "" {
-				u.hosts[machine] = base64.StdEncoding.EncodeToString([]byte(login + ":" + words[i+1]))
-			}
+			password = words[i+1]
 		case "account":
 		default:
 			continue
 		}
 		i++
 	}
+	keep()
 }
 
-// readAddresses takes the logins out of addresses with one.
+// readAddresses takes the hosts out of addresses, and the login of one that has it.
 func (u pythonUser) readAddresses(text string) {
-	for _, found := range loginInURL.FindAllString(text, -1) {
+	for _, found := range addressIn.FindAllString(text, -1) {
 		at, err := url.Parse(found)
-		if err != nil || at.User == nil {
+		if err != nil {
 			continue
 		}
-		password, _ := at.User.Password()
-		basic := base64.StdEncoding.EncodeToString([]byte(at.User.Username() + ":" + password))
+		user := at.User
 		at.User = nil
-		if exactly, err := policy.RegistryAddress(at.String()); err == nil {
-			u.addresses[exactly], u.named[parser.HostOf(exactly)] = basic, true
+		exactly, err := policy.RegistryAddress(at.String())
+		if err != nil {
+			continue
+		}
+		u.named[parser.HostOf(exactly)] = true
+		if user != nil {
+			password, _ := user.Password()
+			u.addresses[exactly] = base64.StdEncoding.EncodeToString([]byte(user.Username() + ":" + password))
 		}
 	}
 }

@@ -350,8 +350,14 @@ func (r *Registries) Exclude(ctx context.Context, files []*parser.WorkflowFile) 
 			r.announce(u.Name, u.Version)
 		}
 		r.takeIn(wf)
-		listed := map[string]bool{}
+		listed, python := map[string]bool{}, map[string]bool{}
 		wf.Tools = slices.DeleteFunc(wf.Tools, func(t parser.ToolRef) bool {
+			if t.Ecosystem == pypi {
+				if python[t.Reference] {
+					return true // from two sources, which findForeign has compared
+				}
+				python[t.Reference] = true
+			}
 			registry, private := r.rules.PrivateRegistry(t.Ecosystem, t.Reference)
 			reason := WhyNotRead(t.Ecosystem)
 			switch {

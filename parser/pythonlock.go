@@ -96,6 +96,7 @@ func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolR
 	if !ok {
 		return nil, fmt.Errorf("parse python lockfile %s: package is not a list of tables", path)
 	}
+	poetry := filepath.Base(path) == "poetry.lock"
 	tools := pythonTools{at: make(map[string]int, len(packages))}
 	for _, pkg := range packages {
 		written, _ := pkg["name"].(string)
@@ -104,7 +105,7 @@ func parsePythonTOMLLock(path string, content []byte, wf *WorkflowFile) ([]ToolR
 		name := normalizePyPIName(written)
 		tool := ToolRef{
 			Ecosystem: "pypi", Reference: name + "@" + version, Name: name, Version: version,
-			StepName: pythonStep, JobName: pythonJob, Index: indexOf(source), SHA256: pythonDigests(lock, written, pkg),
+			StepName: pythonStep, JobName: pythonJob, Index: indexOf(poetry, source), SHA256: pythonDigests(poetry, lock, written, pkg),
 		}
 		switch {
 		case name == "":
@@ -151,44 +152,64 @@ func (p *pythonTools) add(t ToolRef) {
 	p.list = append(p.list, t)
 }
 
-// indexOf is the index a package comes from: poetry writes none for PyPI. It is empty
-// for any other source.
-func indexOf(source map[string]any) string {
+// indexOf is the index uv.lock or poetry.lock takes a package from, as that tool reads
+// it: the other one's keys mean nothing to it. It is empty for any other source.
+func indexOf(poetry bool, source map[string]any) string {
 	address, _ := source["registry"].(string)
-	switch kind, _ := source["type"].(string); {
-	case len(source) == 0:
+	kind, typed := source["type"]
+	switch {
+	case len(source) == 0, poetry && !typed:
 		return "https://pypi.org/simple"
-	case kind == "legacy":
+	case poetry && kind == "legacy":
 		address, _ = source["url"].(string)
-	case len(source) != 1:
+	case poetry, len(source) != 1:
 		return ""
 	}
 	return withoutCredentials(address)
 }
 
-// pythonDigests are the sha256 of all files a lock file names of a package.
-func pythonDigests(lock map[string]any, name string, pkg map[string]any) []string {
+// pythonDigests are the sha256 of all files the tool accepts of a package. Each list it
+// may read counts, and one without files as a file without a digest: it checks none then.
+func pythonDigests(poetry bool, lock map[string]any, name string, pkg map[string]any) []string {
+	lists := []any{pkg["wheels"]}
+	if sdist := pkg["sdist"]; sdist != nil {
+		lists = append(lists, []any{sdist})
+	}
+	if poetry {
+		lists = nil
+		if files, ok := pkg["files"]; ok {
+			lists = append(lists, files)
+		}
+		metadata, _ := lock["metadata"].(map[string]any) // where older versions list them
+		older, _ := metadata["files"].(map[string]any)
+		if files, ok := older[name]; ok {
+			lists = append(lists, files)
+		}
+	}
 	var out []string
-	metadata, _ := lock["metadata"].(map[string]any) // where older versions of poetry list them
-	older, _ := metadata["files"].(map[string]any)
-	for _, list := range []any{pkg["wheels"], pkg["files"], older[name], []any{pkg["sdist"]}} {
+	for _, list := range lists {
 		tables, ok := tomlTables(list)
-		if !ok && pkg["sdist"] != nil {
-			tables = []map[string]any{{}} // unread, so without a digest
+		if !ok || poetry && len(tables) == 0 {
+			tables = []map[string]any{{}}
 		}
 		for _, file := range tables {
-			stated, _ := file["hash"].(string)
-			digest, _ := strings.CutPrefix(stated, "sha256:")
-			if len(digest) != 64 || digest == stated {
-				digest = ""
-			}
-			out = append(out, strings.ToLower(digest))
+			out = append(out, sha256Of(file["hash"]))
 		}
 	}
 	if len(out) == 0 {
 		return []string{""}
 	}
 	return out
+}
+
+// sha256Of is the digest in "sha256:…", empty if the value is anything else.
+func sha256Of(stated any) string {
+	text, _ := stated.(string)
+	digest, ok := strings.CutPrefix(text, "sha256:")
+	if digest = strings.ToLower(digest); !ok || !sha256Pattern.MatchString(digest) {
+		return ""
+	}
+	return digest
 }
 
 // ownProject reports whether a uv source is the locked project itself or
@@ -422,12 +443,7 @@ func pipHashes(value any) []string {
 	list, _ := value.([]any)
 	var out []string
 	for _, v := range list {
-		stated, _ := v.(string)
-		digest, ok := strings.CutPrefix(stated, "sha256:")
-		if !ok || len(digest) != 64 {
-			digest = ""
-		}
-		out = append(out, strings.ToLower(digest))
+		out = append(out, sha256Of(v))
 	}
 	return out
 }

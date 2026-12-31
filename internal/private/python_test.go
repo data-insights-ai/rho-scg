@@ -111,6 +111,8 @@ func TestPython_Credentials(t *testing.T) {
 	at := strings.TrimPrefix(srv.URL, "http://")
 	for name, tt := range map[string]struct{ netrc, variable, want string }{
 		"on several lines":   {"# x\nmachine other.example login a password b\nmachine HOST\n  login me\n  password s3cret\n", "", ""},
+		"password first":     {"machine HOST password s3cret login me", "", ""},
+		"named, no login":    {"", "http://" + at + "/simple/", "without credentials"},
 		"in the address":     {"", "http://me:s3cret@" + at + "/simple/", ""},
 		"of another path":    {"", "http://me:s3cret@" + at + "/other/", "without credentials"},
 		"of another host":    {"machine other.example login me password s3cret\n", "", "not a public address"},
@@ -148,6 +150,10 @@ func TestPython_LockFiles(t *testing.T) {
 		"uv, from elsewhere":          {"uv.lock", uv("https://evil.example/simple", good), "another index"},
 		"poetry":                      {"poetry.lock", poetry(legacy, sumA), ""},
 		"poetry, another file":        {"poetry.lock", poetry(legacy, sumC), "demands a file"},
+		"poetry, uv's keys":           {"poetry.lock", poetry("[package.source]\nregistry = \""+srv.URL+"/simple\"\n", sumA), "from PyPI"},
+		"poetry, uv's list of files":  {"poetry.lock", strings.Replace(poetry(legacy, sumA), "files = [", "files = []\nwheels = [", 1), "states no sha256"},
+		"poetry, the older list":      {"poetry.lock", strings.Replace(poetry(legacy, sumA), "files = [", "files = []\nother = [", 1) + "[metadata.files]\nacme-lib = [{file = \"f\", hash = \"sha256:" + sumA + "\"}]\n", "states no sha256"},
+		"uv, poetry's keys":           {"uv.lock", uv(srv.URL+"/simple", "files = [{file = \"f\", hash = \"sha256:"+sumA+"\"}]\n"), "states no sha256"},
 		"poetry, from PyPI":           {"poetry.lock", poetry("", sumA), "from PyPI"},
 		"pipenv":                      {"Pipfile.lock", pipfile("acme", sumA), ""},
 		"pipenv, another file":        {"Pipfile.lock", pipfile("acme", sumC), "demands a file"},
@@ -187,5 +193,30 @@ func TestPython_LockFiles(t *testing.T) {
 		if tt.want == "" && (len(wf.Tools) != 1 || wf.Tools[0].Reference != "acme-lib@1.0" || len(wf.Steps) != 1) {
 			t.Errorf("%s: %+v, %+v", name, wf.Tools, wf.Steps)
 		}
+	}
+}
+
+// A package whose index states no digest is listed as not covered, and stays so.
+func TestPython_NoDigestInTheIndex(t *testing.T) {
+	srv := index(t)
+	files := func() []*parser.WorkflowFile {
+		wf, err := parser.NewPythonLockParser().Parse("uv.lock", []byte("version = 1\n[[package]]\nname = \"acme-lib\"\nversion = \"2.0\"\nsource = { registry = \""+srv.URL+"/simple\" }\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := python(t, srv, login).Exclude(t.Context(), []*parser.WorkflowFile{wf}); err != nil {
+			t.Fatal(err)
+		}
+		return []*parser.WorkflowFile{wf}
+	}
+	first := files()
+	selection.MoveUnprovable(first, func(parser.ToolRef, string) (hash, reason string) { return "", NoDigest })
+	if len(first[0].Tools) != 0 || len(first[0].Unsupported) != 1 {
+		t.Fatalf("%+v", first[0])
+	}
+	u := first[0].Unsupported[0]
+	lf := &manifest.Lockfile{Version: manifest.CurrentVersion, Pipelines: []manifest.PipelineEntry{{NotCovered: []manifest.NotCoveredEntry{{Ecosystem: u.Ecosystem, Declaration: u.Raw, Reason: u.Reason}}}}}
+	if changes := selection.Compare(files(), lf); len(changes) != 0 {
+		t.Errorf("%+v", changes)
 	}
 }
