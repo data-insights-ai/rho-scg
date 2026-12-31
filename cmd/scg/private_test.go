@@ -249,7 +249,7 @@ func TestPrivatePackages_ThePlatformNeverHearsOfThem(t *testing.T) {
 		t.Errorf("mcp: %s, %v", out.String(), err)
 	}
 	a.wants(ExitOperational, "is not known", "add", "--dry-run", "npm:@acme/ui")
-	a.wants(ExitOperational, "npm only", "add", "--dry-run", "pypi:acme-lib")
+	a.wants(ExitOperational, "npm and of images only", "add", "--dry-run", "pypi:acme-lib")
 	a.platformHeardNothing()
 
 	// Also not once they are no longer declared.

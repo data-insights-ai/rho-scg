@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Private images: with a `registry` in `.scg.yaml`, their digests are read at the registry in their
+  name with the login Docker has, recorded and compared. The platform is not asked about them.
+
 ## [0.17.0] - 2026-12-31
 
 ### Added

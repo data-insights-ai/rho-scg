@@ -17,7 +17,8 @@ type Private struct {
 	// Package is ecosystem:name. A name that ends in * stands for all that begin so,
 	// one of a Go module for all below it.
 	Package string `yaml:"package"`
-	// Registry is where scg reads it. Without one it is not checked.
+	// Registry is where scg reads it: any for npm, for an image that of its name. Without
+	// one it is not checked.
 	Registry string `yaml:"registry"`
 
 	ecosystem, name string
@@ -74,8 +75,16 @@ func readPrivate(entries []Private) ([]Private, error) {
 			if p.Registry, err = registryAddress(p.Registry); err != nil {
 				return nil, fmt.Errorf("private entry for %s: %w", p.Package, err)
 			}
+		case eco == string(api.EcoDocker) && p.Registry != "":
+			if p.Registry, err = registryAddress(p.Registry); err != nil {
+				return nil, fmt.Errorf("private entry for %s: %w", p.Package, err)
+			}
+			host, _ := ImageHost(p.name)
+			if _, at, _ := strings.Cut(p.Registry, "://"); at != host+"/" {
+				return nil, fmt.Errorf("private entry for %s: registry has to be https://%s, where its images come from", p.Package, host)
+			}
 		case p.Registry != "":
-			return nil, fmt.Errorf("private entry for %s: scg reads private registries of npm only; leave registry out, then these packages are listed as not checked", p.Package)
+			return nil, fmt.Errorf("private entry for %s: scg reads private registries of npm and of images only; leave registry out, then these packages are listed as not checked", p.Package)
 		}
 		out = append(out, p)
 	}
@@ -99,6 +108,21 @@ func registryAddress(address string) (string, error) {
 		host = strings.TrimSuffix(host, ":443")
 	}
 	return u.Scheme + "://" + host + strings.TrimSuffix(u.Path, "/") + "/", nil
+}
+
+// DockerHub is the registry of images that name none.
+const DockerHub = "docker.io"
+
+// ImageHost splits the name of an image into its registry and the rest, as Docker does.
+func ImageHost(name string) (host, rest string) {
+	first, rest, found := strings.Cut(name, "/")
+	if !found || !strings.ContainsAny(first, ".:") && first != "localhost" {
+		return DockerHub, name
+	}
+	if host = strings.ToLower(first); host == "index.docker.io" || host == "registry-1.docker.io" {
+		host = DockerHub
+	}
+	return host, rest
 }
 
 // PlainName brings a name, or the beginning of a declaration, into the form in

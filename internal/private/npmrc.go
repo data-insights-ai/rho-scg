@@ -57,38 +57,11 @@ func userSettings(repository string) (settings, error) {
 }
 
 func (s *settings) read(repository string) error {
-	path, err := filepath.Abs(s.path)
-	if err == nil {
-		path, err = filepath.EvalSymlinks(path)
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+	data, note, err := userFile(s.path, repository)
 	if err != nil {
 		return err
 	}
-	if real, err := filepath.EvalSymlinks(repository); err != nil {
-		return err
-	} else if rel, err := filepath.Rel(real, path); err == nil && filepath.IsLocal(rel) {
-		s.note = "; your .npmrc was not read because it lies in the repository"
-		return nil
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxSettings {
-		return fmt.Errorf("%s is no file of settings", s.path)
-	}
-	f, err := os.Open(path) // #nosec G304 -- the user's own file
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxSettings))
-	if err != nil {
-		return err
-	}
+	s.note = note
 	for line := range strings.Lines(string(data)) {
 		line = strings.TrimSpace(line)
 		if key, value, ok := strings.Cut(line, "="); ok && line[0] != '#' && line[0] != ';' {
@@ -96,6 +69,40 @@ func (s *settings) read(repository string) error {
 		}
 	}
 	return nil
+}
+
+// userFile reads settings of the user, nil if there are none. note says why a file was
+// not read: one in the repository is not the user's own, not even by a link.
+func userFile(name, repository string) (data []byte, note string, err error) {
+	path, err := filepath.Abs(name)
+	if err == nil {
+		path, err = filepath.EvalSymlinks(path)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if real, err := filepath.EvalSymlinks(repository); err != nil {
+		return nil, "", err
+	} else if rel, err := filepath.Rel(real, path); err == nil && filepath.IsLocal(rel) {
+		return nil, "; your " + filepath.Base(name) + " was not read because it lies in the repository", nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, "", err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxSettings {
+		return nil, "", fmt.Errorf("%s is no file of settings", name)
+	}
+	f, err := os.Open(path) // #nosec G304 -- the user's own file
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = f.Close() }()
+	data, err = io.ReadAll(io.LimitReader(f, maxSettings))
+	return data, "", err
 }
 
 func unquoted(s string) string {

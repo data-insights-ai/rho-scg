@@ -130,8 +130,8 @@ An agent or automation should invoke SCG when:
 
 `GITHUB_TOKEN` is **not** used and not needed. For public
 packages the CLI never calls GitHub, Docker Hub, npm or PyPI: the SCG platform
-resolves them. npm packages that `.scg.yaml` declares `private` are read at the
-declared registry with the credentials of the user's own npm configuration; commit
+resolves them. npm packages and images that `.scg.yaml` declares `private` are read at the
+declared registry with the credentials of the user's own npm or Docker configuration; commit
 `scg.private.lock` together with `scg.lock` (docs/private-registries.md).
 
 ### Exit codes

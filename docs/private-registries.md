@@ -14,6 +14,7 @@ private:
     registry: https://npm.acme.example/repository/npm/
   - package: pypi:acme-*
   - package: docker:registry.acme.example/*
+    registry: https://registry.acme.example/   # the registry in the name of the image
   - package: go_module:github.com/acme    # and all below it, as in GOPRIVATE
   - package: cargo:acme-*
   - package: composer:acme/*
@@ -24,9 +25,10 @@ package to the platform and ends with exit code 2. What is declared here has two
 
 - **The platform is not asked about it, in no command.** Neither names nor credentials
   leave your machine, except to the registry you declared.
-- **npm:** `scg init`, `scg update`, `scg check`, `scg audit` and `scg add` read the digest
-  at the declared registry and compare it like that of a public package.
-  **PyPI, Docker, Go, Rust and PHP:** SCG does not read private registries of these yet. The packages are
+- **npm and images:** `scg init`, `scg update`, `scg check`, `scg audit` and, for npm, `scg add`
+  read the digest at the declared registry and compare it like that of a public package. Images
+  without a `registry` are listed as not covered.
+  **PyPI, Go, Rust and PHP:** SCG does not read private registries of these yet. The packages are
   listed as not covered, and are never counted as verified.
 
 GitHub Actions cannot be declared.
@@ -89,10 +91,17 @@ Without private npm packages nothing of this applies.
 
 ## Credentials
 
-SCG uses those npm has, and only from your own configuration: the file `~/.npmrc`, the
+**For npm** SCG uses those npm has, and only from your own configuration: the file `~/.npmrc`, the
 one that `NPM_CONFIG_USERCONFIG` names (`actions/setup-node` sets it), or variables such as
 `npm_config_//npm.acme.example/:_authToken`. It reads `_authToken`, `_auth`, and `username`
 with `_password`, and puts in `${VARIABLES}`.
+
+**For images** it uses those `docker login` wrote as name and password into `~/.docker/config.json`, or into
+the directory that `DOCKER_CONFIG` names. This is so on most CI runners (`docker/login-action`). Docker
+Desktop keeps passwords in another program (`credsStore`, `credHelpers`), which SCG does not start; the
+message then says so. As with Docker, the password goes to the address where the registry
+says its tokens are to be had. For private images on Docker Hub declare
+`docker:acme/*` with `registry: https://docker.io/`.
 
 The declared address comes from a file that everybody who opens a pull request can
 change. Therefore:
@@ -100,16 +109,17 @@ change. Therefore:
 - Credentials are sent only if your configuration has them for **exactly** the declared
   host and path. npm also uses those of `//gitlab.example/` for an address below it; SCG
   does not. If they are missing, the message says for which address.
-- An `.npmrc` inside the repository is never read, not even by a link from your home
+- An `.npmrc` or Docker configuration inside the repository is never read, not even by a link from your home
   directory.
 - The address must begin with `https://`. Redirects are not followed.
 - A host at a private address, on this machine or in the internal network is contacted
-  only if your configuration names it (credentials, `registry=` or `@scope:registry=`).
+  only if your configuration names it (credentials, `registry=`, `@scope:registry=`, or for images
+  a login).
   Other hosts are contacted directly, without a proxy.
 - The policy of an organization cannot declare private packages; one that does is refused.
 
 Not supported: client certificates, a `tokenHelper` of pnpm, the credentials of yarn and bun, and
-credential helpers of Docker. SCG starts no program to get a password.
+credential helpers and identity tokens of Docker. SCG starts no program to get a password.
 
 ## The record
 

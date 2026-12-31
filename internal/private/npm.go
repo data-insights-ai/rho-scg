@@ -315,7 +315,7 @@ func onlyPublic(_, address string, _ syscall.RawConn) error {
 		refused = refused || p.Contains(ip)
 	}
 	if refused {
-		return fmt.Errorf("%s is not a public address; scg connects to it only if your own npm configuration, outside of the repository, names the host", ip)
+		return fmt.Errorf("%s is not a public address; scg connects to it only if your own configuration of npm or Docker, outside of the repository, names the host", ip)
 	}
 	return nil
 }

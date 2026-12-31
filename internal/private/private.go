@@ -39,8 +39,8 @@ type failure struct {
 func (f *failure) Error() string        { return f.text }
 func (f *failure) Is(target error) bool { return target == f.kind }
 
-// NotRead is why a package of an ecosystem other than npm is not covered.
-const NotRead = "declared private in " + policy.FileName + "; scg reads private registries of npm only"
+// NotRead is why a package is not covered whose registry is not read.
+const NotRead = "declared private in " + policy.FileName + "; scg reads private registries of npm and of images only"
 
 // NoDigest is why a package is not covered whose registry has it without a sha512.
 const NoDigest = "its private registry states no sha512, so there is nothing to compare with"
@@ -61,6 +61,8 @@ type key struct{ ecosystem, reference string }
 type Registries struct {
 	rules policy.Policy
 	user  func() (settings, error)
+	// dockerUser is the same of Docker.
+	dockerUser func() (dockerUser, error)
 
 	// npm: the policy declares private packages of npm.
 	npm bool
@@ -80,15 +82,17 @@ type Registries struct {
 
 	mu       sync.Mutex
 	packages map[string]*reading
-	read     atomic.Int64 // bytes of all answers
+	images   map[string]*image // by reference
+	read     atomic.Int64      // bytes of all answers
 }
 
 // New takes the declarations from rules; dir lies in the repository.
 func New(rules policy.Policy, dir string) *Registries {
 	dirs := repo.Upwards(dir)
 	return &Registries{
-		rules: rules, npm: slices.ContainsFunc(rules.Private, func(p policy.Private) bool { return strings.HasPrefix(p.Package, npm+":") }), recorded: map[key]string{}, names: map[key]bool{}, ecosystems: map[string]bool{}, packages: map[string]*reading{},
-		user: sync.OnceValues(func() (settings, error) { return userSettings(dirs[len(dirs)-1]) }),
+		rules: rules, npm: slices.ContainsFunc(rules.Private, func(p policy.Private) bool { return strings.HasPrefix(p.Package, npm+":") }), recorded: map[key]string{}, names: map[key]bool{}, ecosystems: map[string]bool{}, packages: map[string]*reading{}, images: map[string]*image{},
+		user:       sync.OnceValues(func() (settings, error) { return userSettings(dirs[len(dirs)-1]) }),
+		dockerUser: sync.OnceValues(func() (dockerUser, error) { return dockerSettings(dirs[len(dirs)-1]) }),
 	}
 }
 
@@ -359,7 +363,7 @@ func (s *split) Prefetch(ctx context.Context, references []string) error {
 		if !s.registries.Has(string(s.ecosystem), ref) {
 			return false
 		}
-		if name, version, ok := strings.CutLast(ref, "@"); ok {
+		if name, version, ok := strings.CutLast(ref, "@"); ok && s.ecosystem == api.EcoNPM {
 			s.registries.announce(name, version)
 		}
 		return true
@@ -398,6 +402,16 @@ func (r *Registries) Resolve(ctx context.Context, ecosystem, reference string) (
 		return nil, fault.Operationalf("%s; nobody was asked about it", NotRead)
 	case known && was != registry:
 		return nil, fault.Operationalf("%s names another registry for it than the one it was recorded from; nobody was asked about it", policy.FileName)
+	}
+	if ecosystem == docker {
+		digest, err := r.imageDigestAt(ctx, registry, reference)
+		if err != nil {
+			return nil, err
+		}
+		return &resolver.Resolution{
+			Original: reference, Hash: digest, Algorithm: "sha256", Canonical: reference + "@" + digest,
+			Source: selection.PrivateSource + registry, ResolvedAt: time.Now(),
+		}, nil
 	}
 	name, version, ok := strings.CutLast(reference, "@")
 	if !ok || name == "" {
