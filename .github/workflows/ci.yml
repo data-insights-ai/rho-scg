@@ -44,6 +44,18 @@ jobs:
       - name: coverage gate
         run: make cover-gate
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: test
+        run: go test ./...
+
   # Dogfood: run SCG against this repository's own lockfile.
   #
   # The committed scg.lock was signed by a discarded ephemeral key and would
