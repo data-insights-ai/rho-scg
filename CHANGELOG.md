@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, `scg hook` took a path from the root, as in `cd /shop`, for a directory in the project and
+  could apply the wrong policy. It now asks.
+
 ## [0.18.0] - 2026-12-31
 
 ### Added
