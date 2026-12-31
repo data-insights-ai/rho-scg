@@ -236,3 +236,42 @@ func (wf *WorkflowFile) finish(job string) {
 	slices.SortStableFunc(wf.Tools, func(a, b ToolRef) int { return strings.Compare(a.Reference, b.Reference) })
 	wf.Steps = []StepDef{{Name: "dependencies", Job: job}}
 }
+
+// CargoManifest is what a Cargo.toml says about the versions Cargo takes.
+type CargoManifest struct {
+	// Replaces: it takes crates from elsewhere than their registry, or nobody can tell.
+	Replaces bool
+	// RustVersion: it names the Rust it is for, so Cargo may take older crates.
+	RustVersion bool
+	// Dependencies are the names under which it has some already.
+	Dependencies map[string]bool
+}
+
+// ReadCargoManifest reads a Cargo.toml.
+func ReadCargoManifest(content []byte) CargoManifest {
+	out := CargoManifest{Dependencies: map[string]bool{}}
+	var file map[string]any
+	if decodeTOML(content, &file) != nil {
+		out.Replaces = true
+		return out
+	}
+	out.Replaces = file["patch"] != nil || file["replace"] != nil
+	var read func(table map[string]any, depth int)
+	read = func(table map[string]any, depth int) {
+		out.RustVersion = out.RustVersion || table["rust-version"] != nil
+		for key, value := range table {
+			inner, ok := value.(map[string]any)
+			switch {
+			case !ok:
+			case strings.HasSuffix(key, "dependencies"):
+				for name := range inner {
+					out.Dependencies[name] = true
+				}
+			case depth < 3 && slices.Contains([]string{"package", "workspace", "target"}, key), depth == 1:
+				read(inner, depth+1)
+			}
+		}
+	}
+	read(file, 0)
+	return out
+}

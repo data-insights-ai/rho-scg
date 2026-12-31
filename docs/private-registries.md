@@ -48,7 +48,7 @@ GitHub Actions cannot be declared.
 The rules about how a version was published (`recent`, `new_publisher` and so on) do not
 apply: nobody knows this of private packages.
 
-`scg add` compares files with npm and pnpm. With other package managers it cannot know
+`scg add` compares private files with npm and pnpm. With other package managers it cannot know
 where the file would come from, and asks. So do `scg hook` and `scg mcp`, for every private
 package and without contacting your registry.
 

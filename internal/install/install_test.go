@@ -30,6 +30,19 @@ func TestParse(t *testing.T) {
 	} {
 		check(t, Parse(api.EcoPyPI, raw), want)
 	}
+	for raw, want := range map[string]string{
+		"serde": "serde@", "serde@1.0.230": "serde@1.0.230", "cargo:serde@=1.0.230": "serde@1.0.230", "serde@1.0.0-rc.1": "serde@1.0.0-rc.1",
+		"serde@1.0": "range", "serde@^1.0.0": "range", "serde@*": "range", "./x": "elsewhere", "https://x/y": "elsewhere",
+	} {
+		check(t, Parse(api.EcoCargo, raw), want)
+	}
+	for raw, want := range map[string]string{
+		"monolog/monolog": "monolog/monolog@", "composer:Monolog/Monolog@3.9.0": "monolog/monolog@3.9.0", "a/b:1.2.3": "a/b@1.2.3", "a/b=v1.2.3": "a/b@v1.2.3", "a/b 1.2.3": "a/b@1.2.3",
+		"a/b:2.0.0-RC1": "a/b@2.0.0-RC1", "a/b:1.0": "a/b@1.0", "a/b:^1.0": "range", "a/b:1.*": "range", "a/b:1.x": "range", "a/b:dev-main": "range", "a/b:1.x-dev": "range", "a/b:@dev": "range", "a/b:1.0|2.0": "range",
+		"php:^8.2": "elsewhere", "ext-json": "elsewhere", "monolog": "elsewhere",
+	} {
+		check(t, Parse(api.EcoComposer, raw), want)
+	}
 }
 
 func check(t *testing.T, p Package, want string) {
@@ -117,6 +130,7 @@ func TestCommands(t *testing.T) {
 		"npm install foo --tag next":     "foo@next",
 		"npm install --tag=beta foo":     "foo@beta",
 		"npm install ranged":             "?ranged",
+		"npm install ranged --tag next":  "?ranged",
 		"npm install ranged@1.2.3":       "ranged@1.2.3",
 		"cd web && npm install ranged":   "ranged@",
 		"pip install --pre flask":        "?flask",
@@ -169,6 +183,67 @@ func TestCommands(t *testing.T) {
 		"make 2>'err log'; npm i foo":                         "foo@",
 		"cat > \"out dir/x\" <<EOF\nnpm i no\nEOF\nnpm i foo": "foo@",
 
+		// Rust. A version after cargo add is only the lowest.
+		"cargo add serde tokio --features full":   "serde@ tokio@",
+		"cargo add serde@=1.0.230 --dev":          "serde@1.0.230",
+		"cargo add serde@1.0.100":                 "?serde@1.0.100",
+		"cargo +nightly add serde -F derive":      "serde@",
+		"cargo add --path ../x mine":              "",
+		"cargo add --git https://x/y serde":       "?serde",
+		"cargo install --git https://x/y":         "?https://x/y",
+		"cargo install --path .":                  "",
+		"cargo install ripgrep@14.1.0 --locked":   "ripgrep@14.1.0",
+		"cargo install ripgrep --version 14.1.0":  "ripgrep@14.1.0",
+		"cargo install ripgrep --version ^14":     "?ripgrep",
+		"cargo binstall -y ripgrep":               "ripgrep@",
+		"cargo add x --registry acme":             "?x",
+		"CARGO_REGISTRY_DEFAULT=acme cargo add x": "?x",
+		"cargo build --release":                   "",
+		"cargo run --bin add serde":               "",
+
+		"cargo --config evil.toml add serde@=1.0.0": "?serde@=1.0.0",
+		"cargo update":                               "",
+		"cargo update -p serde":                      "",
+		"cargo update -p serde --precise 1.0.0":      "serde@1.0.0",
+		"cargo update serde@1.0.230 --precise=1.0.0": "serde@1.0.0",
+		"cargo update --precise 0123abc serde":       "?serde@=0123abc",
+		"cargo-binstall -y ripgrep":                  "ripgrep@",
+		"rustup run stable cargo install ripgrep":    "ripgrep@",
+		"rustup run --install 1.80 cargo add serde":  "serde@",
+		"rustup -v run stable cargo install ripgrep": "ripgrep@",
+		"cargo update -pserde --precise 1.0.0":       "serde@1.0.0",
+		"cargo add -p app serde":                     "?serde",
+		"cargo add -p app serde@=1.0.0":              "serde@1.0.0",
+		"cargo binstall ripgrep --pkg-url https://x": "?ripgrep",
+		"cargo-binstall --pkg-url=https://x ripgrep": "?ripgrep",
+		"rustup target add npm":                      "",
+
+		// PHP. The version may be the next word, a command any clear beginning.
+		"composer requ a/b": "a/b@",
+		"composer g r a/b":  "a/b@",
+		"composer -d web glob --no-interaction req a/b":        "a/b@",
+		"composer remove a/b":                                  "",
+		"composer create-proj a/b":                             "a/b@",
+		"composer2 require a/b":                                "a/b@",
+		"php composer-2.9.phar require a/b":                    "a/b@",
+		"composer require a/b --prefer-lowest":                 "?a/b",
+		"composer update a/b:1.2.3 c/d":                        "a/b@1.2.3",
+		"composer up --with a/b:1.2.3 c/d":                     "a/b@1.2.3",
+		"composer require monolog/monolog":                     "monolog/monolog@",
+		"composer require a/b 1.2.3 c/d:2.0.0 --dev":           "a/b@1.2.3 c/d@2.0.0",
+		"composer req 'a/b:^1.0' -W":                           "?a/b:^1.0",
+		"composer require php:^8.2 ext-json a/b":               "a/b@",
+		"composer global require a/b":                          "a/b@",
+		"composer install":                                     "",
+		"composer update a/b":                                  "",
+		"composer create-project laravel/laravel app":          "laravel/laravel@",
+		"composer create-project laravel/laravel app 9.*":      "?laravel/laravel:9.*",
+		"composer create-project -s dev a/b":                   "?a/b",
+		"php composer.phar require a/b":                        "a/b@",
+		"php -d memory_limit=-1 /usr/bin/composer require a/b": "a/b@",
+		"ddev composer require a/b":                            "a/b@",
+		"php artisan migrate":                                  "",
+
 		// One's own files.
 		"pip install .":               "",
 		"pip install -e '.[dev]'":     "",
@@ -190,6 +265,35 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+// What the project says can have an older version installed than the newest.
+func TestCommands_MayBeOlder(t *testing.T) {
+	for _, tt := range []struct{ file, text, command, want string }{
+		{"Cargo.toml", "[dependencies]\nserde = \"=1.0.100\"\n", "cargo add serde", "?"},
+		{"Cargo.toml", "[target.'cfg(unix)'.dev-dependencies]\nserde_json = \"1\"\n", "cargo add serde-json", "?"},
+		{"Cargo.toml", "[workspace.dependencies]\nserde = \"1\"\n", "cargo add serde", "?"},
+		{"Cargo.toml", "[package]\nrust-version = \"1.60\"\n", "cargo add clap", "?"},
+		{"Cargo.toml", "[package]\nrust-version = \"1.60\"\n", "cargo add clap@=4.0.0", ""},
+		{"Cargo.toml", "[package]\nrust-version = \"1.60\"\n", "cargo install clap", ""},
+		{"Cargo.toml", "[dependencies]\nserde = \"1\"\n", "cargo add clap", ""},
+		{"Cargo.toml", "[patch.crates-io]\nserde = { path = \"x\" }\n", "cargo add serde@=1.0.0", "?"},
+		{"Cargo.toml", "[patch.crates-io]\nserde = { path = \"x\" }\n", "cargo update -p serde --precise 1.0.0", "?"},
+		{"Cargo.toml", "not TOML", "cargo add serde", "?"},
+		{"Cargo.toml", "[patch.crates-io]\nserde = { path = \"x\" }\n", "cargo install ripgrep", ""},
+		{"composer.json", `{"minimum-stability":"dev"}`, "composer require a/b", "?"},
+		{"composer.json", `{"config":{"platform":{"php":"8.0"}}}`, "composer require a/b", "?"},
+		{"composer.json", `{"config":{"platform":{"php":"8.0"}}}`, "composer require a/b:1.0.0", ""},
+		{"composer.json", `{"minimum-stability":"stable","config":{}}`, "composer require a/b", ""},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, tt.file), []byte(tt.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := Commands(tt.command, dir); len(got) != 1 || (got[0].Unclear != "") != (tt.want != "") {
+			t.Errorf("%s with %s: %+v", tt.command, tt.text, got)
+		}
+	}
+}
+
 func FuzzCommands(f *testing.F) {
 	f.Add("npm i \"$(x)\" <<EOF\na\nEOF\n")
 	f.Add("a 2>&1 & bash -c 'pip install $'")
@@ -207,6 +311,9 @@ func TestDetect(t *testing.T) {
 		{[]string{"pyproject.toml", "poetry.lock"}, "", "poetry"},
 		{[]string{"pyproject.toml", "package.json"}, "", "error"},
 		{[]string{"pyproject.toml", "package.json"}, api.EcoPyPI, "uv"},
+		{[]string{"Cargo.toml"}, "", "cargo"},
+		{[]string{"composer.json", "package.json"}, "", "error"},
+		{[]string{"composer.json", "package.json"}, api.EcoComposer, "composer"},
 		{nil, "", "error"},
 	} {
 		dir := t.TempDir()
@@ -225,7 +332,45 @@ func TestDetect(t *testing.T) {
 	}
 }
 
+// Only PHP packages are called vendor/name.
+func TestDetect_ByTheForm(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"composer.json", "package.json"} {
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{"vite": "npm", "@types/node@20.0.0": "npm", "monolog/monolog@3.9.0": "composer"} {
+		if m, err := Detect(dir, "", name); err != nil || m.Name != want {
+			t.Errorf("%s: %s, %v", name, m.Name, err)
+		}
+	}
+	if _, err := Detect(dir, "", "vite", "monolog/monolog"); err == nil {
+		t.Error("one install for two package managers")
+	}
+	// The nearest project is meant.
+	web := filepath.Join(dir, "web")
+	for name, text := range map[string]string{".git": "", "Cargo.toml": "", "web/pyproject.toml": ""} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m, err := Detect(web, "", "flask"); err != nil || m.Name != "uv" {
+		t.Errorf("in web: %s, %v", m.Name, err)
+	}
+}
+
 func TestArgsNameTheCheckedVersion(t *testing.T) {
+	cargo, composer := Manager{"cargo", api.EcoCargo, []string{"add"}}, Manager{"composer", api.EcoComposer, []string{"require"}}
+	if got := cargo.Args([]Package{Parse(api.EcoCargo, "serde@1.0.230")}); !slices.Equal(got, []string{"add", "serde@=1.0.230"}) {
+		t.Error(got)
+	}
+	if got := composer.Args([]Package{Parse(api.EcoComposer, "a/b@v1.2.3")}); !slices.Equal(got, []string{"require", "a/b:v1.2.3"}) {
+		t.Error(got)
+	}
 	uv, npm := Manager{"uv", api.EcoPyPI, []string{"add"}}, Manager{"npm", api.EcoNPM, []string{"install"}}
 	if got := uv.Args([]Package{Parse(api.EcoPyPI, "Uvicorn[standard]==0.30")}); !slices.Equal(got, []string{"add", "uvicorn[standard]==0.30"}) {
 		t.Error(got)
@@ -305,7 +450,7 @@ func TestPlan(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("edited"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := plan.replace(dir, plan.after, plan.before); err == nil {
+	if err := plan.replace(plan.after, plan.before); err == nil {
 		t.Error("an edit made during the install was not mentioned")
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, "package.json")); string(got) != "edited" {

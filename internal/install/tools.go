@@ -25,8 +25,12 @@ type tool struct {
 	newer []string
 	// clusters: short flags may be written together, the last with a value.
 	clusters bool
-	// ranged: a package that package.json names already keeps to its range.
-	ranged bool
+	// local are the flags that take a directory of one's own instead of a package.
+	local []string
+	// exact are the flags that name the version.
+	exact []string
+	// ranged are the subcommands that take an older version where the project says so.
+	ranged []string
 }
 
 var pipFlags = tool{
@@ -54,16 +58,18 @@ var uvFlags = tool{
 	chdir:     []string{"--directory", "--project"},
 }
 
+var npmInstalls = []string{"install", "i", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "add", "install-test", "it"}
+
 var tools = map[string]tool{
 	"npm": {
 		eco:      api.EcoNPM,
-		installs: []string{"install", "i", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "add", "install-test", "it"},
+		installs: npmInstalls,
 		runs:     []string{"exec", "x"}, creates: []string{"create", "init", "innit"},
 		valued: []string{
 			"--prefix", "-C", "-w", "--workspace", "--tag", "--omit", "--include", "--cache", "--userconfig", "--globalconfig", "--loglevel", "--install-strategy", "--before",
 			"--otp", "--script-shell", "--location", "--depth", "--cpu", "--os", "--libc", "--fetch-timeout", "--maxsockets", "-c", "--call",
 		},
-		elsewhere: []string{"--registry"}, packages: []string{"--package", "-p"}, newer: []string{"--before"}, chdir: []string{"--prefix", "-C"}, ranged: true,
+		elsewhere: []string{"--registry"}, packages: []string{"--package", "-p"}, newer: []string{"--before"}, chdir: []string{"--prefix", "-C"}, ranged: npmInstalls,
 	},
 	"npx": {
 		eco: api.EcoNPM, runs: []string{""}, valued: []string{"-c", "--call", "-w", "--workspace", "--cache", "--prefix", "-C"},
@@ -107,19 +113,34 @@ var tools = map[string]tool{
 		eco: api.EcoPyPI, installs: []string{"install"}, runs: []string{"run"}, valued: []string{"--python", "--suffix", "--pip-args", "--preinstall"},
 		elsewhere: []string{"-i", "--index-url"}, packages: []string{"--spec"},
 	},
+	"cargo": {
+		eco: api.EcoCargo, installs: []string{"add", "install", "binstall", "update"}, ranged: []string{"add"},
+		valued: []string{
+			"-F", "--features", "--rename", "--manifest-path", "-p", "--package", "--color", "-Z", "--target", "--target-dir", "--lockfile-path", "--version", "--vers",
+			"--root", "--profile", "-j", "--jobs", "--bin", "--example", "--branch", "--tag", "--rev", "--base", "-C", "--path", "--message-format",
+			"--targets", "--install-path", "--pkg-fmt", "--bin-dir", "--strategies", "--disable-strategies", "--log-level", "--github-token", "--min-tls-version", // of binstall
+		},
+		elsewhere: []string{"--git", "--registry", "--index", "--config", "--pkg-url"}, chdir: []string{"-C", "--manifest-path"}, local: []string{"--path"}, exact: []string{"--version", "--vers"},
+	},
+	"cargo-binstall": {eco: api.EcoCargo, installs: []string{""}, valued: []string{"--version", "--targets", "--root", "--install-path", "-j", "--jobs", "--pkg-fmt", "--bin-dir", "--strategies", "--disable-strategies", "--log-level", "--github-token", "--min-tls-version"}, elsewhere: []string{"--git", "--registry", "--index", "--manifest-path", "--pkg-url"}, exact: []string{"--version"}},
+	"composer": {
+		eco: api.EcoComposer, installs: []string{"require", "global require", "update", "global update"}, ranged: []string{"require"}, creates: []string{"create-project"},
+		valued:    []string{"-d", "--working-dir", "--ignore-platform-req", "--prefer-install", "--apcu-autoloader-prefix", "--audit-format", "-s", "--stability"},
+		elsewhere: []string{"--repository", "--repository-url"}, newer: []string{"-s", "--stability", "--prefer-lowest"}, packages: []string{"--with"}, chdir: []string{"-d", "--working-dir"},
+	},
 }
 
-var versioned = regexp.MustCompile(`^(pip|py(?:thon)?)[0-9.]*$`)
+var versioned = regexp.MustCompile(`^(pip|py(?:thon)?|composer-?)[0-9.]*$`)
 
 // program is the name a path and a version stand for.
 func program(word string) string {
 	name := word[strings.LastIndexAny(word, `/\`)+1:]
-	name = strings.TrimSuffix(strings.TrimSuffix(name, ".exe"), ".cmd")
+	name = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(name, ".exe"), ".cmd"), ".phar")
 	if m := versioned.FindStringSubmatch(name); m != nil {
 		if m[1] == "py" { // of Windows
 			return "python"
 		}
-		return m[1]
+		return strings.TrimSuffix(m[1], "-")
 	}
 	return name
 }
@@ -138,6 +159,7 @@ var wrappers = map[string]wrapper{
 	"timeout": {valued: []string{"-s", "--signal", "-k", "--kill-after"}, skip: 1}, "gtimeout": {valued: []string{"-s", "--signal", "-k", "--kill-after"}, skip: 1},
 	"xargs": {valued: []string{"-n", "-I", "-P", "-L", "-d", "-a", "-s", "-E", "-J", "-R"}}, "stdbuf": {valued: []string{"-i", "-o", "-e"}},
 	"command": {}, "time": {}, "nohup": {}, "exec": {}, "corepack": {}, "setsid": {},
+	"php": {valued: []string{"-d", "-c"}}, "ddev": {}, "lando": {}, "sail": {}, "symfony": {}, // these run composer and others
 	"!": {}, "then": {block: true}, "do": {block: true}, "else": {block: true}, "elif": {block: true}, "if": {block: true}, "while": {block: true}, "until": {block: true}, "{": {block: true},
 }
 

@@ -111,6 +111,9 @@ func in(dir, path string) string {
 func (t tool) follow(from, dir, flag, value string, joined bool) string {
 	switch {
 	case hasFlag(t.chdir, flag):
+		if flag == "--manifest-path" {
+			value = filepath.Dir(value)
+		}
 		if dir != from || joined && strings.HasPrefix(value, "~") { // two of them, or a ~ the shell leaves
 			return nowhere
 		}
@@ -129,11 +132,11 @@ func holds(flags []string, word string) bool {
 	})
 }
 
-// dirVariable are the variables that lead cd, npm or uv to another directory.
-var dirVariable = regexp.MustCompile(`(?i)^(home|cdpath|npm_config_(local_)?prefix|uv_project|uv_working_dir(ectory)?)$`)
+// dirVariable are the variables that lead cd or a package manager to another directory.
+var dirVariable = regexp.MustCompile(`(?i)^(home|cdpath|npm_config_(local_)?prefix|uv_project|uv_working_dir(ectory)?|composer(_home)?|cargo_home)$`)
 
-// indexVariable are the variables that name a registry for npm, pip or uv.
-var indexVariable = regexp.MustCompile(`(?i)^(p?npm_config_.*registry|bun_config_.*registry|yarn_.*registry.*|(pip|uv)_.*(index|find_links).*)$`)
+// indexVariable are the variables that name a registry for npm, pip, uv or cargo.
+var indexVariable = regexp.MustCompile(`(?i)^(p?npm_config_.*registry|bun_config_.*registry|yarn_.*registry.*|cargo_registry_default|(pip|uv)_.*(index|find_links).*)$`)
 
 func (r *reader) command(words []string, foreign bool, depth int) {
 	piped := false                // the arguments come from standard input
@@ -212,6 +215,15 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 			r.dir = dir
 		}
 		return
+	case "rustup":
+		for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+			rest = rest[1:]
+		}
+		if len(rest) > 1 && rest[0] == "run" {
+			rest = slices.DeleteFunc(slices.Clone(rest[1:]), func(w string) bool { return w == "--install" })
+			r.started(rest[min(1, len(rest)):], r.dir, foreign, depth+1)
+		}
+		return
 	case "volta", "conda", "mamba", "micromamba":
 		if len(rest) > 0 && rest[0] == "run" && depth < maxNested {
 			r.inside(tool{valued: []string{"-n", "--name", "-p", "--prefix", "--cwd", "--node", "--npm", "--yarn", "--pnpm"}, chdir: []string{"--cwd"}}, rest[1:], foreign, depth)
@@ -225,6 +237,14 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 	t, ok := tools[name]
 	if !ok {
 		return
+	}
+	switch name {
+	case "cargo":
+		if len(rest) > 0 && strings.HasPrefix(rest[0], "+") { // a toolchain
+			rest = rest[1:]
+		}
+	case "composer":
+		rest = composerCommand(rest)
 	}
 	if name == "yarn" && len(rest) > 2 && rest[0] == "workspace" {
 		rest = rest[2:]
@@ -255,7 +275,7 @@ func (r *reader) tool(name string, t tool, rest []string, foreign bool, depth in
 	}{{t.installs, false, false}, {t.runs, true, false}, {t.creates, true, true}} {
 		for _, sub := range kind.subs {
 			if after, ok := subcommand(strings.Fields(sub), rest, t); ok {
-				r.arguments(t, after, kind.runs, kind.create)
+				r.arguments(t, after, sub, kind.runs, kind.create)
 				return true
 			}
 		}
@@ -338,18 +358,24 @@ func parseWord(eco api.Ecosystem, raw string) Package {
 	return p
 }
 
-func (r *reader) arguments(t tool, args []string, runs, create bool) {
+func (r *reader) arguments(t tool, args []string, sub string, runs, create bool) {
 	var (
-		out                     []Package
-		foreign, another, named bool
-		tag                     string
-		dir                     = r.dir
+		out                                  []Package
+		foreign, another, named, own, member bool
+		tag, from                            string
+		words                                []string // of Composer, where the version may be the next one
+		dir                                  = r.dir
 	)
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		flag, value, joined := strings.Cut(arg, "=")
 		if !strings.HasPrefix(arg, "-") {
 			switch {
+			case t.eco == api.EcoComposer:
+				words = append(words, arg)
+				continue
+			case sub == "update":
+				continue
 			case runs && named: // the program's own argument
 			case create:
 				out = append(out, parseWord(t.eco, creator(arg)))
@@ -369,13 +395,21 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 		if len(arg) == 3 && t.clusters && hasFlag(t.valued, "-"+arg[2:]) { // -dG test
 			flag = "-" + arg[2:]
 		}
-		names := hasFlag(t.packages, flag) && (runs || t.eco == api.EcoPyPI)
+		names := hasFlag(t.packages, flag) && (runs || t.eco != api.EcoNPM)
 		takes := hasFlag(t.valued, flag) || hasFlag(t.elsewhere, flag) || names
 		if takes && !joined && i+1 < len(args) {
 			i++
 			value = args[i]
 		}
 		foreign = foreign || hasFlag(t.elsewhere, flag)
+		own = own || hasFlag(t.local, flag)
+		member = member || flag == "--package" || strings.HasPrefix(flag, "-p") // of a workspace
+		if flag == "--git" && t.eco == api.EcoCargo {
+			from = value
+		}
+		if hasFlag(t.exact, flag) {
+			tag = strings.TrimPrefix(value, "=")
+		}
 		another = another || hasFlag(t.newer, flag)
 		dir = t.follow(r.dir, dir, flag, value, joined)
 		if flag == "--tag" && t.eco == api.EcoNPM {
@@ -388,9 +422,15 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 			named = named || flag != "--with" && flag != "-w" // what runs is a program of that package
 		}
 	}
-	ranges := map[string]bool{}
-	if t.ranged && !runs {
-		ranges = declared(dir)
+	switch {
+	case t.eco == api.EcoComposer:
+		out = append(out, composerArguments(words, sub)...)
+	case t.eco == api.EcoCargo && sub == "update":
+		out = cargoPrecise(args)
+	case own:
+		return
+	case from != "" && len(out) == 0:
+		out = []Package{{Ecosystem: t.eco, Raw: from}}
 	}
 	for i, p := range out {
 		out[i].Dir = dir
@@ -398,13 +438,21 @@ func (r *reader) arguments(t tool, args []string, runs, create bool) {
 		case p.Local:
 		case foreign:
 			out[i].Unclear = otherIndex
+		case t.eco == api.EcoCargo && (sub == "add" || sub == "update") && cargoReplaces(dir) != "":
+			out[i].Unclear = "may be another crate of that name: " + cargoReplaces(dir) + " replaces some, or cannot be read"
+		case t.eco == api.EcoCargo && sub == "add" && p.Version == "" && member:
+			out[i].Unclear = cargoKeeps
+		case t.eco == api.EcoCargo && sub == "add" && p.Exact() && !strings.Contains(p.Raw, "@="):
+			out[i].Unclear = cargoAdds
 		case p.Unclear != "" || p.Exact():
 		case another:
 			out[i].Unclear = preRelease
-		case p.Version == "" && ranges[p.Name]:
-			out[i].Unclear = keepsRange
+		case p.Version == "" && !runs && slices.Contains(t.ranged, sub) && mayBeOlder(t.eco, dir, p.Name) != "":
+			out[i].Unclear = mayBeOlder(t.eco, dir, p.Name)
 		case p.Version == "":
-			out[i].Version = tag
+			if out[i].Version = tag; tag != "" && t.eco == api.EcoCargo && !out[i].Exact() {
+				out[i].Unclear = aRange
+			}
 		}
 	}
 	r.found = append(r.found, out...)

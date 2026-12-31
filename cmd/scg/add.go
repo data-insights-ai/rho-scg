@@ -41,7 +41,7 @@ func newAdvisor(ctx context.Context, client *platform.Client, dir string) (advis
 
 func runAdd(ctx context.Context, args []string) error {
 	fs := newFlags("add")
-	eco := fs.String("ecosystem", "", "npm or pypi (default: from the project's files, or from a prefix as in pypi:flask)")
+	eco := fs.String("ecosystem", "", install.Names+" (default: from the project's files, or from a prefix as in pypi:flask)")
 	dryRun := fs.Bool("dry-run", false, "only check, install nothing")
 	jsonOut := fs.Bool("json", false, "output the answer as JSON; installs nothing")
 	timeout := fs.String("timeout", "", "time limit for the check, e.g. 90s or 5m (0 disables)")
@@ -125,11 +125,11 @@ func parseMixed(fs *flag.FlagSet, args []string) (others []string, err error) {
 // toInstall says which packages are meant, and what installs them. The manager
 // is only needed for that.
 func toInstall(names []string, eco api.Ecosystem, needManager bool) (m install.Manager, packages []install.Package, err error) {
-	if eco != "" && eco != api.EcoNPM && eco != api.EcoPyPI {
-		return m, nil, fault.Usagef("--ecosystem is npm or pypi, not %q", eco)
+	if eco != "" && !slices.Contains(install.Ecosystems, eco) {
+		return m, nil, fault.Usagef("--ecosystem is %s, not %q", install.Names, eco)
 	}
 	of := func(name string) api.Ecosystem {
-		for _, e := range []api.Ecosystem{api.EcoNPM, api.EcoPyPI} {
+		for _, e := range install.Ecosystems {
 			if strings.HasPrefix(name, string(e)+":") {
 				return e
 			}
@@ -145,7 +145,7 @@ func toInstall(names []string, eco api.Ecosystem, needManager bool) (m install.M
 	}
 	unnamed := slices.ContainsFunc(names, func(n string) bool { return of(n) == "" })
 	if needManager || unnamed {
-		if m, err = install.Detect(".", eco); err != nil {
+		if m, err = install.Detect(".", eco, names...); err != nil {
 			return m, nil, &fault.Usage{Err: err}
 		}
 		eco = m.Ecosystem
@@ -230,9 +230,9 @@ func compareWithPlan(ctx context.Context, client *platform.Client, advisor advis
 		return depsChecked, advisor.Advise(ctx, plan.Brought), &plan, nil
 	}
 	// Where they come from costs no question to the platform. A lock file of pnpm
-	// does not name another registry; the settings do.
+	// does not name another registry; the settings do. One of Cargo names every source.
 	for i, p := range plan.Brought {
-		if p.Unclear == "" && p.Address == "" && !isPrivate(p) {
+		if p.Ecosystem != api.EcoCargo && p.Unclear == "" && p.Address == "" && !isPrivate(p) {
 			if where := install.Elsewhere(".", []install.Package{p}); where != "" {
 				plan.Brought[i].Unclear = "may come from another registry than the public one (" + where + ")"
 			}

@@ -164,7 +164,7 @@ func TestMCP(t *testing.T) {
 	t.Chdir(t.TempDir())
 	var out bytes.Buffer
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_packages","arguments":{"packages":[{"ecosystem":"npm","name":"good"},{"ecosystem":"pypi","name":"Fresh","version":"1.0"}]}}}
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"check_packages","arguments":{"packages":[{"ecosystem":"cargo","name":"x"}]}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"check_packages","arguments":{"packages":[{"ecosystem":"docker","name":"x"}]}}}
 `
 	if err := mcpServer(client).Serve(t.Context(), strings.NewReader(in), &out); err != nil {
 		t.Fatal(err)

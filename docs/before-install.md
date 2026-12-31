@@ -17,22 +17,32 @@ nothing about the way the version was published is unusual.
 ```bash
 scg add express                  # checks the newest version, then installs exactly that one
 scg add pypi:flask==3.1.2        # a Python package in a project that also has npm
+scg add serde                    # a crate, in a project with a Cargo.toml
+scg add monolog/monolog          # a PHP package, in one with a composer.json
 scg add --dry-run express        # only checks
 ```
 
 It uses the package manager the project's lock file belongs to (npm, pnpm, yarn, bun,
-uv, poetry).
+uv, poetry, cargo, composer). Of several it takes the one the name belongs to, if that is
+clear: only PHP packages are called `vendor/name`. Otherwise it asks for `--ecosystem`.
 
 A name proves nothing about the file: a dependency from any address may call itself
-`lodash@4.17.21`. With npm and pnpm, SCG therefore has the package manager write its lock
+`lodash@4.17.21`. With npm, pnpm, cargo and composer, SCG therefore has the package manager write its lock
 file in a temporary copy of the project first, and compares the digests in it with
-those the public registry published. It then installs from that lock file, so the
+those the public registry published (of a PHP package the commit: Packagist has no digest of
+the files). It then installs from that lock file, so the
 package manager refuses a file that changed in the meantime. As with every `npm install`
 without a name, the scripts of your own project run (`prepare` for example). The packages the install brings along are checked
 the same way with a key; without one, SCG only names those that do not come from the
 public registry.
 
-The others, and workspaces, cannot say beforehand what they would install. There SCG
+To Cargo a version is the lowest that will do: `cargo add serde@1.0.100` locks the newest 1.x.
+`scg add` locks the one that was checked. The copy of a Rust project has its sources only as
+empty files, and nothing is built. A PHP package is written into `composer.json` with its exact
+version.
+
+The others, workspaces of npm and pnpm, and Rust or PHP projects with parts outside their own
+directory or crates from another source cannot say beforehand what they would install. There SCG
 asks if a setting names another registry, and says that the dependencies were not
 checked. `scg check` compares them with your record afterwards.
 
@@ -54,8 +64,8 @@ In `.claude/settings.json` of the repository:
 }
 ```
 
-Before a command such as `npm install`, `pnpm add`, `npx`, `pip install`, `uv add` or
-`uvx` runs, the packages it names are checked. If there is nothing to say, Claude Code
+Before a command such as `npm install`, `pnpm add`, `npx`, `pip install`, `uv add`, `uvx`,
+`cargo add`, `cargo install` or `composer require` runs, the packages it names are checked. If there is nothing to say, Claude Code
 goes on as it would have; otherwise it asks you, or refuses, with the reason. If SCG
 cannot be reached, it asks.
 
@@ -64,11 +74,13 @@ The policy is that of the directory the command installs into. `scg hook` follow
 that installs (`npm --prefix ../shop`); after anything else that may change the directory, such
 as `cd "$DIR"`, `eval`, `sudo -D` or a loop with `cd`, it asks you and looks nothing up.
 
-It also asks where it cannot tell which file or version would be installed: a name from a variable, another registry in the command, `--pre`, or a package
-that `package.json` already holds to a range. It checks the named packages by name and version,
+It also asks where it cannot tell which file or version would be installed: a name from a variable, another registry in the command, `--pre`, a package
+that `package.json` already holds to a range, or `cargo add serde@1.0.100` (write `serde@=1.0.100`). So too where `Cargo.toml` has the crate or a
+`rust-version` already, or `composer.json` a `minimum-stability` or a platform. It checks the named packages by name and version,
 not their dependencies or the project's registry settings; `scg add` does.
-Updates (`npm update`) and installs from the lock file name nothing and pass; `scg check`
-is for those.
+Updates (`npm update`) and installs from the lock file name no version and pass; `scg check`
+is for those. The hook does not know which PHP or Rust is installed: with an old one, Composer
+or Cargo may take an older version than the newest, which is the one that was checked.
 
 It reads commands as people and agents usually write them. An agent that wants to
 get around it can, and it can edit the policy as well: protect `.scg.yaml` with a
@@ -118,8 +130,8 @@ exceptions:
 Packages from your own registry are declared in the same file, under `private`:
 [private-registries.md](private-registries.md).
 
-An exception names `npm`, `pypi`, `github_action` or `docker` and an exact version or
-none; ranges are refused. The file is looked for from the current directory up to the
+An exception names an ecosystem (`npm`, `pypi`, `cargo`, `composer`, `go_module`, `github_action`
+or `docker`) and an exact version or none; ranges are refused. The file is looked for from the current directory up to the
 root of the repository; without a repository, in the current directory only.
 
 The answers show an exception with its reason and with `by`. `by` is text like the
