@@ -50,16 +50,20 @@ var ErrNoManager = errors.New("no package.json, pyproject.toml, Cargo.toml, comp
 func Detect(dir string, eco api.Ecosystem, names ...string) (Manager, error) {
 	dirs := repo.Upwards(dir)
 	var found []Manager
+	away := map[api.Ecosystem]int{} // how many directories up the nearest file lies
 	for _, m := range managers {
-		if eco != "" && m.Ecosystem != eco || slices.ContainsFunc(found, func(f Manager) bool { return f.Ecosystem == m.Ecosystem }) {
-			continue
-		}
-		if slices.ContainsFunc(dirs, func(d string) bool {
+		at := slices.IndexFunc(dirs, func(d string) bool {
 			info, err := os.Stat(filepath.Join(d, m.file))
 			return err == nil && info.Mode().IsRegular()
-		}) {
-			found = append(found, m.Manager)
+		})
+		if at < 0 || eco != "" && m.Ecosystem != eco {
+			continue
 		}
+		nearest, seen := away[m.Ecosystem]
+		if !seen {
+			found, nearest = append(found, m.Manager), at
+		}
+		away[m.Ecosystem] = min(nearest, at)
 	}
 	if fits := slices.DeleteFunc(slices.Clone(found), func(m Manager) bool {
 		return slices.ContainsFunc(names, func(n string) bool {
@@ -68,6 +72,11 @@ func Detect(dir string, eco api.Ecosystem, names ...string) (Manager, error) {
 	}); len(fits) > 0 {
 		found = fits
 	}
+	nearest := len(dirs)
+	for _, m := range found {
+		nearest = min(nearest, away[m.Ecosystem])
+	}
+	found = slices.DeleteFunc(found, func(m Manager) bool { return away[m.Ecosystem] > nearest })
 	switch len(found) {
 	case 0:
 		return Manager{}, ErrNoManager

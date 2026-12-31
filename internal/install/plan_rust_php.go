@@ -28,13 +28,15 @@ var (
 // of the project would not say what is installed.
 func cargoRoot(dir string) (root string, ok bool) {
 	dirs := above(dir)
-	if _, err := os.Stat(filepath.Join(dirs[0], "Cargo.toml")); err != nil || cargoElsewhere(dir) != "" {
+	if _, err := os.Stat(filepath.Join(dirs[0], "Cargo.toml")); err != nil || cargoSettings(dir) != "" {
 		return "", false
 	}
 	root = dirs[0]
 	for _, d := range dirs {
 		if data, err := os.ReadFile(filepath.Join(d, "Cargo.toml")); err == nil && workspaceTable.Match(data) {
-			root = d
+			if root = d; d != dirs[0] && strings.Contains(string(data), "exclude") {
+				return "", false // it may be one the workspace leaves out
+			}
 			break
 		}
 	}
@@ -72,6 +74,10 @@ func cargoCopy(root, work string) error {
 			if data, err = os.ReadFile(path); err != nil {
 				return err
 			}
+		}
+		// Rustup would start the cargo in a directory that such a file names.
+		if strings.HasPrefix(name, "rust-toolchain") && (strings.ContainsAny(string(data), "\\/") || strings.Contains(string(data), "path")) {
+			return fmt.Errorf("cargo %w: the project names a toolchain of its own", ErrNoPlan)
 		}
 		if name == "Cargo.toml" {
 			for _, m := range cratePath.FindAllSubmatch(data, -1) {
@@ -137,9 +143,22 @@ func compatible(a, b string) bool {
 	return line(a) == line(b)
 }
 
-// cargoElsewhere is the setting that may have crates come from another place than
-// crates.io.
+// cargoElsewhere is what may have crates come from another place than crates.io. A
+// lock file shows what the project replaces; without one its manifests have to tell.
 func cargoElsewhere(dir string) string {
+	if where := cargoSettings(dir); where != "" {
+		return where
+	}
+	for _, d := range above(dir) {
+		name := filepath.Join(d, "Cargo.toml")
+		if data, err := os.ReadFile(name); err == nil && parser.ReadCargoManifest(data).Replaces {
+			return name
+		}
+	}
+	return ""
+}
+
+func cargoSettings(dir string) string {
 	if v := os.Getenv("CARGO_REGISTRY_DEFAULT"); v != "" && v != "crates-io" {
 		return "the variable CARGO_REGISTRY_DEFAULT"
 	}
@@ -179,6 +198,17 @@ var composerDirectory = regexp.MustCompile(`"type"\s*:\s*"(path|artifact)"`)
 
 // composerElsewhere is the file that names another repository than Packagist.
 func composerElsewhere(dir string) string {
+	if os.Getenv("COMPOSER") != "" {
+		return "the variable COMPOSER"
+	}
+	if _, err := os.Stat(filepath.Join(dir, "composer.json")); err != nil {
+		for _, d := range above(dir)[1:] {
+			name := filepath.Join(d, "composer.json")
+			if _, err := os.Stat(name); err == nil {
+				return name // Composer may take that project instead
+			}
+		}
+	}
 	files := []string{filepath.Join(dir, "composer.json")}
 	if home := os.Getenv("COMPOSER_HOME"); home != "" {
 		files = append(files, filepath.Join(home, "config.json"), filepath.Join(home, "composer.json"))

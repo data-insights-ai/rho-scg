@@ -200,7 +200,28 @@ func TestCommands(t *testing.T) {
 		"cargo build --release":                   "",
 		"cargo run --bin add serde":               "",
 
-		// PHP. The version may be the next word.
+		"cargo --config evil.toml add serde@=1.0.0": "?serde@=1.0.0",
+		"cargo update":                               "",
+		"cargo update -p serde":                      "",
+		"cargo update -p serde --precise 1.0.0":      "serde@1.0.0",
+		"cargo update serde@1.0.230 --precise=1.0.0": "serde@1.0.0",
+		"cargo update --precise 0123abc serde":       "?serde@=0123abc",
+		"cargo-binstall -y ripgrep":                  "ripgrep@",
+		"rustup run stable cargo install ripgrep":    "ripgrep@",
+		"rustup run --install 1.80 cargo add serde":  "serde@",
+		"rustup target add npm":                      "",
+
+		// PHP. The version may be the next word, a command any clear beginning.
+		"composer requ a/b": "a/b@",
+		"composer g r a/b":  "a/b@",
+		"composer -d web glob --no-interaction req a/b":        "a/b@",
+		"composer remove a/b":                                  "",
+		"composer create-proj a/b":                             "a/b@",
+		"composer2 require a/b":                                "a/b@",
+		"php composer-2.9.phar require a/b":                    "a/b@",
+		"composer require a/b --prefer-lowest":                 "?a/b",
+		"composer update a/b:1.2.3 c/d":                        "a/b@1.2.3",
+		"composer up --with a/b:1.2.3 c/d":                     "a/b@1.2.3",
 		"composer require monolog/monolog":                     "monolog/monolog@",
 		"composer require a/b 1.2.3 c/d:2.0.0 --dev":           "a/b@1.2.3 c/d@2.0.0",
 		"composer req 'a/b:^1.0' -W":                           "?a/b:^1.0",
@@ -233,6 +254,31 @@ func TestCommands(t *testing.T) {
 		}
 		if g := strings.Join(got, " "); g != want {
 			t.Errorf("%q: %q; want %q", command, g, want)
+		}
+	}
+}
+
+// What the project says can have an older version installed than the newest.
+func TestCommands_MayBeOlder(t *testing.T) {
+	for _, tt := range []struct{ file, text, command, want string }{
+		{"Cargo.toml", "[dependencies]\nserde = \"=1.0.100\"\n", "cargo add serde", "?"},
+		{"Cargo.toml", "[target.'cfg(unix)'.dev-dependencies]\nserde_json = \"1\"\n", "cargo add serde-json", "?"},
+		{"Cargo.toml", "[workspace.dependencies]\nserde = \"1\"\n", "cargo add serde", "?"},
+		{"Cargo.toml", "[package]\nrust-version = \"1.60\"\n", "cargo add clap", "?"},
+		{"Cargo.toml", "[package]\nrust-version = \"1.60\"\n", "cargo add clap@=4.0.0", ""},
+		{"Cargo.toml", "[package]\nrust-version = \"1.60\"\n", "cargo install clap", ""},
+		{"Cargo.toml", "[dependencies]\nserde = \"1\"\n", "cargo add clap", ""},
+		{"composer.json", `{"minimum-stability":"dev"}`, "composer require a/b", "?"},
+		{"composer.json", `{"config":{"platform":{"php":"8.0"}}}`, "composer require a/b", "?"},
+		{"composer.json", `{"config":{"platform":{"php":"8.0"}}}`, "composer require a/b:1.0.0", ""},
+		{"composer.json", `{"minimum-stability":"stable","config":{}}`, "composer require a/b", ""},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, tt.file), []byte(tt.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := Commands(tt.command, dir); len(got) != 1 || (got[0].Unclear != "") != (tt.want != "") {
+			t.Errorf("%s with %s: %+v", tt.command, tt.text, got)
 		}
 	}
 }
@@ -290,6 +336,19 @@ func TestDetect_ByTheForm(t *testing.T) {
 	}
 	if _, err := Detect(dir, "", "vite", "monolog/monolog"); err == nil {
 		t.Error("one install for two package managers")
+	}
+	// The nearest project is meant.
+	web := filepath.Join(dir, "web")
+	for name, text := range map[string]string{".git": "", "Cargo.toml": "", "web/pyproject.toml": ""} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m, err := Detect(web, "", "flask"); err != nil || m.Name != "uv" {
+		t.Errorf("in web: %s, %v", m.Name, err)
 	}
 }
 

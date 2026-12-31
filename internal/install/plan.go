@@ -84,6 +84,9 @@ const waitDelay = 2 * time.Second
 // one from any address may call itself by a known name.
 func (m Manager) Plan(ctx context.Context, dir string, packages []Package) (Plan, error) {
 	how, ok := planned[m.Name]
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
 	root := dir
 	if ok {
 		root, ok = how.root(dir)

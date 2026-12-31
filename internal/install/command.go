@@ -215,6 +215,12 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 			r.dir = dir
 		}
 		return
+	case "rustup":
+		if len(rest) > 1 && rest[0] == "run" {
+			rest = slices.DeleteFunc(slices.Clone(rest[1:]), func(w string) bool { return w == "--install" })
+			r.started(rest[min(1, len(rest)):], r.dir, foreign, depth+1)
+		}
+		return
 	case "volta", "conda", "mamba", "micromamba":
 		if len(rest) > 0 && rest[0] == "run" && depth < maxNested {
 			r.inside(tool{valued: []string{"-n", "--name", "-p", "--prefix", "--cwd", "--node", "--npm", "--yarn", "--pnpm"}, chdir: []string{"--cwd"}}, rest[1:], foreign, depth)
@@ -229,8 +235,13 @@ func (r *reader) command(words []string, foreign bool, depth int) {
 	if !ok {
 		return
 	}
-	if name == "cargo" && len(rest) > 0 && strings.HasPrefix(rest[0], "+") { // a toolchain
-		rest = rest[1:]
+	switch name {
+	case "cargo":
+		if len(rest) > 0 && strings.HasPrefix(rest[0], "+") { // a toolchain
+			rest = rest[1:]
+		}
+	case "composer":
+		rest = composerCommand(rest)
 	}
 	if name == "yarn" && len(rest) > 2 && rest[0] == "workspace" {
 		rest = rest[2:]
@@ -360,6 +371,8 @@ func (r *reader) arguments(t tool, args []string, sub string, runs, create bool)
 			case t.eco == api.EcoComposer:
 				words = append(words, arg)
 				continue
+			case sub == "update":
+				continue
 			case runs && named: // the program's own argument
 			case create:
 				out = append(out, parseWord(t.eco, creator(arg)))
@@ -379,7 +392,7 @@ func (r *reader) arguments(t tool, args []string, sub string, runs, create bool)
 		if len(arg) == 3 && t.clusters && hasFlag(t.valued, "-"+arg[2:]) { // -dG test
 			flag = "-" + arg[2:]
 		}
-		names := hasFlag(t.packages, flag) && (runs || t.eco == api.EcoPyPI)
+		names := hasFlag(t.packages, flag) && (runs || t.eco != api.EcoNPM)
 		takes := hasFlag(t.valued, flag) || hasFlag(t.elsewhere, flag) || names
 		if takes && !joined && i+1 < len(args) {
 			i++
@@ -407,15 +420,13 @@ func (r *reader) arguments(t tool, args []string, sub string, runs, create bool)
 	}
 	switch {
 	case t.eco == api.EcoComposer:
-		out = append(out, composerArguments(words, create)...)
+		out = append(out, composerArguments(words, sub)...)
+	case t.eco == api.EcoCargo && sub == "update":
+		out = cargoPrecise(args)
 	case own:
 		return
 	case from != "" && len(out) == 0:
 		out = []Package{{Ecosystem: t.eco, Raw: from}}
-	}
-	ranges := map[string]bool{}
-	if t.ranged && !runs {
-		ranges = declared(dir)
 	}
 	for i, p := range out {
 		out[i].Dir = dir
@@ -428,8 +439,8 @@ func (r *reader) arguments(t tool, args []string, sub string, runs, create bool)
 		case p.Unclear != "" || p.Exact():
 		case another:
 			out[i].Unclear = preRelease
-		case p.Version == "" && ranges[p.Name]:
-			out[i].Unclear = keepsRange
+		case p.Version == "" && tag == "" && !runs && slices.Contains(t.ranged, sub) && mayBeOlder(t.eco, dir, p.Name) != "":
+			out[i].Unclear = mayBeOlder(t.eco, dir, p.Name)
 		case p.Version == "":
 			if out[i].Version = tag; tag != "" && t.eco == api.EcoCargo && !out[i].Exact() {
 				out[i].Unclear = aRange

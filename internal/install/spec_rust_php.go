@@ -1,10 +1,15 @@
 package install
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/data-insights-ai/rho-scg/api"
+	"github.com/data-insights-ai/rho-scg/parser"
 )
 
 var (
@@ -59,8 +64,11 @@ func parseComposer(raw string) Package {
 
 // composerArguments are the packages among the words after composer require, which
 // may have their version as the next word, or after create-project.
-func composerArguments(words []string, creates bool) []Package {
-	if creates { // package, directory, version
+func composerArguments(words []string, sub string) []Package {
+	switch sub {
+	case "update", "global update": // only one with a version is anything new
+		words = slices.DeleteFunc(words, func(w string) bool { return !strings.ContainsAny(w, ":= ") })
+	case "create-project": // package, directory, version
 		if len(words) > 2 {
 			words = []string{words[0] + ":" + words[2]}
 		}
@@ -77,3 +85,106 @@ func composerArguments(words []string, creates bool) []Package {
 	}
 	return out
 }
+
+// composerCommand writes the command among rest in full: Composer takes any beginning
+// that is clear, also after global.
+func composerCommand(rest []string) []string {
+	rest = slices.Clone(rest)
+	for i := 0; i < len(rest); i++ {
+		word := strings.ToLower(rest[i])
+		switch {
+		case strings.HasPrefix(word, "-"):
+			if hasFlag(tools["composer"].valued, rest[i]) {
+				i++
+			}
+			continue
+		case word == "":
+			return rest
+		case strings.HasPrefix("global", word):
+			rest[i] = "global"
+			continue
+		case word == "r" || len(word) > 2 && strings.HasPrefix("require", word):
+			rest[i] = "require"
+		case word == "u" || strings.HasPrefix("update", word) || strings.HasPrefix("upgrade", word):
+			rest[i] = "update"
+		case len(word) > 1 && strings.HasPrefix("create-project", word):
+			rest[i] = "create-project"
+		}
+		return rest
+	}
+	return rest
+}
+
+// cargoPrecise reads cargo update NAME --precise VERSION, which locks that version.
+func cargoPrecise(args []string) []Package {
+	var names []string
+	precise := ""
+	for i := 0; i < len(args); i++ {
+		flag, value, joined := strings.Cut(args[i], "=")
+		if !strings.HasPrefix(flag, "-") {
+			names = append(names, args[i])
+			continue
+		}
+		if !joined && i+1 < len(args) && (flag == "--precise" || hasFlag(tools["cargo"].valued, flag)) {
+			i++
+			value = args[i]
+		}
+		switch flag {
+		case "--precise":
+			precise = value
+		case "-p", "--package":
+			names = append(names, value)
+		}
+	}
+	if precise == "" {
+		return nil
+	}
+	out := make([]Package, 0, len(names))
+	for _, n := range names {
+		name, _, _ := strings.Cut(n, "@")
+		out = append(out, parseWord(api.EcoCargo, name+"@="+precise))
+	}
+	return out
+}
+
+// mayBeOlder says why a program may take an older version of a package than the
+// newest, from what the project in dir says; empty if nothing does.
+func mayBeOlder(eco api.Ecosystem, dir, name string) string {
+	switch eco {
+	case api.EcoNPM:
+		if declared(dir)[name] {
+			return keepsRange
+		}
+	case api.EcoCargo:
+		for _, d := range above(dir) {
+			data, err := os.ReadFile(filepath.Join(d, "Cargo.toml"))
+			if err != nil {
+				continue
+			}
+			m := parser.ReadCargoManifest(data)
+			if m.RustVersion || m.Dependencies[name] || m.Dependencies[strings.ReplaceAll(name, "-", "_")] || m.Dependencies[strings.ReplaceAll(name, "_", "-")] {
+				return cargoKeeps
+			}
+		}
+	case api.EcoComposer:
+		data, err := os.ReadFile(filepath.Join(dir, "composer.json"))
+		if err != nil {
+			return ""
+		}
+		var file struct {
+			Stability string `json:"minimum-stability"`
+			Config    struct {
+				Platform any `json:"platform"`
+			} `json:"config"`
+		}
+		if json.Unmarshal(data, &file) != nil || file.Stability != "" && !strings.EqualFold(file.Stability, "stable") || file.Config.Platform != nil {
+			return composerKeeps
+		}
+	}
+	return ""
+}
+
+const (
+	cargoKeeps    = "may be an older version than the newest: Cargo.toml has the crate already, or names the Rust it is for; name an exact one with @="
+	composerKeeps = "may be another version than the newest, because composer.json sets minimum-stability or a platform; name an exact one"
+)

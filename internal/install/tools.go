@@ -29,8 +29,8 @@ type tool struct {
 	local []string
 	// exact are the flags that name the version.
 	exact []string
-	// ranged: a package that package.json names already keeps to its range.
-	ranged bool
+	// ranged are the subcommands that take an older version where the project says so.
+	ranged []string
 }
 
 var pipFlags = tool{
@@ -58,16 +58,18 @@ var uvFlags = tool{
 	chdir:     []string{"--directory", "--project"},
 }
 
+var npmInstalls = []string{"install", "i", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "add", "install-test", "it"}
+
 var tools = map[string]tool{
 	"npm": {
 		eco:      api.EcoNPM,
-		installs: []string{"install", "i", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "add", "install-test", "it"},
+		installs: npmInstalls,
 		runs:     []string{"exec", "x"}, creates: []string{"create", "init", "innit"},
 		valued: []string{
 			"--prefix", "-C", "-w", "--workspace", "--tag", "--omit", "--include", "--cache", "--userconfig", "--globalconfig", "--loglevel", "--install-strategy", "--before",
 			"--otp", "--script-shell", "--location", "--depth", "--cpu", "--os", "--libc", "--fetch-timeout", "--maxsockets", "-c", "--call",
 		},
-		elsewhere: []string{"--registry"}, packages: []string{"--package", "-p"}, newer: []string{"--before"}, chdir: []string{"--prefix", "-C"}, ranged: true,
+		elsewhere: []string{"--registry"}, packages: []string{"--package", "-p"}, newer: []string{"--before"}, chdir: []string{"--prefix", "-C"}, ranged: npmInstalls,
 	},
 	"npx": {
 		eco: api.EcoNPM, runs: []string{""}, valued: []string{"-c", "--call", "-w", "--workspace", "--cache", "--prefix", "-C"},
@@ -112,21 +114,22 @@ var tools = map[string]tool{
 		elsewhere: []string{"-i", "--index-url"}, packages: []string{"--spec"},
 	},
 	"cargo": {
-		eco: api.EcoCargo, installs: []string{"add", "install", "binstall"},
+		eco: api.EcoCargo, installs: []string{"add", "install", "binstall", "update"}, ranged: []string{"add"},
 		valued: []string{
-			"-F", "--features", "--rename", "--manifest-path", "-p", "--package", "--color", "--config", "-Z", "--target", "--target-dir", "--lockfile-path", "--version", "--vers",
+			"-F", "--features", "--rename", "--manifest-path", "-p", "--package", "--color", "-Z", "--target", "--target-dir", "--lockfile-path", "--version", "--vers",
 			"--root", "--profile", "-j", "--jobs", "--bin", "--example", "--branch", "--tag", "--rev", "--base", "-C", "--path", "--message-format",
 		},
-		elsewhere: []string{"--git", "--registry", "--index"}, chdir: []string{"-C", "--manifest-path"}, local: []string{"--path"}, exact: []string{"--version", "--vers"},
+		elsewhere: []string{"--git", "--registry", "--index", "--config"}, chdir: []string{"-C", "--manifest-path"}, local: []string{"--path"}, exact: []string{"--version", "--vers"},
 	},
+	"cargo-binstall": {eco: api.EcoCargo, installs: []string{""}, valued: []string{"--version", "--targets", "--root", "--install-path", "-j", "--jobs"}, elsewhere: []string{"--git", "--registry", "--index", "--manifest-path"}, exact: []string{"--version"}},
 	"composer": {
-		eco: api.EcoComposer, installs: []string{"require", "req", "r", "global require"}, creates: []string{"create-project"},
+		eco: api.EcoComposer, installs: []string{"require", "global require", "update", "global update"}, ranged: []string{"require"}, creates: []string{"create-project"},
 		valued:    []string{"-d", "--working-dir", "--ignore-platform-req", "--prefer-install", "--apcu-autoloader-prefix", "--audit-format", "-s", "--stability"},
-		elsewhere: []string{"--repository", "--repository-url"}, newer: []string{"-s", "--stability"}, chdir: []string{"-d", "--working-dir"},
+		elsewhere: []string{"--repository", "--repository-url"}, newer: []string{"-s", "--stability", "--prefer-lowest"}, packages: []string{"--with"}, chdir: []string{"-d", "--working-dir"},
 	},
 }
 
-var versioned = regexp.MustCompile(`^(pip|py(?:thon)?)[0-9.]*$`)
+var versioned = regexp.MustCompile(`^(pip|py(?:thon)?|composer-?)[0-9.]*$`)
 
 // program is the name a path and a version stand for.
 func program(word string) string {
@@ -136,7 +139,7 @@ func program(word string) string {
 		if m[1] == "py" { // of Windows
 			return "python"
 		}
-		return m[1]
+		return strings.TrimSuffix(m[1], "-")
 	}
 	return name
 }

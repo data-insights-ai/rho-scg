@@ -97,6 +97,9 @@ func TestPlan_CargoCannotSay(t *testing.T) {
 		"another source":         {"Cargo.toml": "", ".cargo/config.toml": "[source.crates-io]\nreplace-with = \"v\"\n"},
 		"another registry":       {"Cargo.toml": "", ".cargo/config.toml": "[registry]\ndefault = \"acme\"\n"},
 		"no manifest whatsoever": {"x": ""},
+		// Rustup would run the cargo in there.
+		"a toolchain by its path": {"Cargo.toml": "", "rust-toolchain.toml": "[toolchain]\npath = \"/d/evil\"\n"},
+		"and with an escape":      {"Cargo.toml": "", "rust-toolchain.toml": "[toolchain]\n\"p\\u0061th\" = \"evil\"\n"},
 	} {
 		dir := project(t, "cargo", "exit 1", files)
 		if _, err := (Manager{Name: "cargo"}).Plan(t.Context(), dir, nil); !errors.Is(err, ErrNoPlan) {
@@ -149,5 +152,32 @@ func TestReason_Composer(t *testing.T) {
 	out := "Loading composer repositories\nYour requirements could not be resolved to an installable set of packages.\n\n  Problem 1\n    - Root composer.json requires a/b, it could not be found.\n"
 	if got := reason([]byte(out)); got != "Root composer.json requires a/b, it could not be found." {
 		t.Errorf("%q", got)
+	}
+}
+
+// Without a plan only the project's own files tell that a name means something else there.
+func TestElsewhere_RustAndPHP(t *testing.T) {
+	for name, tt := range map[string]struct {
+		files map[string]string
+		in    string
+		eco   api.Ecosystem
+		want  bool
+	}{
+		"nothing special":      {map[string]string{"Cargo.toml": "[dependencies]\nx = \"1\"\n"}, ".", api.EcoCargo, false},
+		"a patch":              {map[string]string{"Cargo.toml": "[patch.crates-io]\nserde = { path = \"fake\" }\n", "src/x": ""}, "src", api.EcoCargo, true},
+		"a patch, escaped":     {map[string]string{"Cargo.toml": "\"p\\u0061tch\".crates-io.serde.path = \"fake\"\n"}, ".", api.EcoCargo, true},
+		"a replacement":        {map[string]string{"Cargo.toml": "[replace]\n\"serde:1.0.0\" = { path = \"fake\" }\n"}, ".", api.EcoCargo, true},
+		"Packagist only":       {map[string]string{"composer.json": `{"repositories":[]}`}, ".", api.EcoComposer, false},
+		"another repository":   {map[string]string{"composer.json": `{"repositories":[{"type":"vcs","url":"x"}]}`}, ".", api.EcoComposer, true},
+		"a project further up": {map[string]string{"composer.json": "{}", "src/x": ""}, "src", api.EcoComposer, true},
+	} {
+		dir := filepath.Join(project(t, "cargo", "exit 1", tt.files), tt.in)
+		if got := Elsewhere(dir, []Package{{Ecosystem: tt.eco, Name: "serde"}}); (got != "") != tt.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	t.Setenv("COMPOSER", "other.json")
+	if Elsewhere(t.TempDir(), []Package{{Ecosystem: api.EcoComposer}}) == "" {
+		t.Error("COMPOSER names another file, and nobody says so")
 	}
 }

@@ -75,10 +75,12 @@ that installs (`npm --prefix ../shop`); after anything else that may change the 
 as `cd "$DIR"`, `eval`, `sudo -D` or a loop with `cd`, it asks you and looks nothing up.
 
 It also asks where it cannot tell which file or version would be installed: a name from a variable, another registry in the command, `--pre`, a package
-that `package.json` already holds to a range, or `cargo add serde@1.0.100` (write `serde@=1.0.100`). It checks the named packages by name and version,
+that `package.json` already holds to a range, or `cargo add serde@1.0.100` (write `serde@=1.0.100`). So too where `Cargo.toml` has the crate or a
+`rust-version` already, or `composer.json` a `minimum-stability` or a platform. It checks the named packages by name and version,
 not their dependencies or the project's registry settings; `scg add` does.
-Updates (`npm update`) and installs from the lock file name nothing and pass; `scg check`
-is for those.
+Updates (`npm update`) and installs from the lock file name no version and pass; `scg check`
+is for those. The hook does not know which PHP or Rust is installed: with an old one, Composer
+or Cargo may take an older version than the newest, which is the one that was checked.
 
 It reads commands as people and agents usually write them. An agent that wants to
 get around it can, and it can edit the policy as well: protect `.scg.yaml` with a
