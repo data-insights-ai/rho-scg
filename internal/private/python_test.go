@@ -203,8 +203,8 @@ func TestPython_LockFiles(t *testing.T) {
 // A package whose index states no digest is listed as not covered, and stays so.
 func TestPython_NoDigestInTheIndex(t *testing.T) {
 	srv := index(t)
-	files := func(digest string) []*parser.WorkflowFile {
-		wf, err := parser.NewPythonLockParser().Parse("uv.lock", []byte("version = 1\n[[package]]\nname = \"acme-lib\"\nversion = \"2.0\"\nsource = { registry = \""+srv.URL+"/simple\" }\nsdist = { url = \"u\", hash = \"sha256:"+digest+"\" }\n"))
+	files := func(digest, more string) []*parser.WorkflowFile {
+		wf, err := parser.NewPythonLockParser().Parse("uv.lock", []byte("version = 1\n[[package]]\nname = \"acme-lib\"\nversion = \"2.0\"\nsource = { registry = \""+srv.URL+"/simple\" }\nsdist = { url = \"u\", hash = \"sha256:"+digest+"\" }\n"+strings.ReplaceAll(more, "INDEX", srv.URL+"/simple/")))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -213,17 +213,21 @@ func TestPython_NoDigestInTheIndex(t *testing.T) {
 		}
 		return []*parser.WorkflowFile{wf}
 	}
-	first := files(sumA)
+	first := files(sumA, "")
 	selection.MoveUnprovable(first, func(parser.ToolRef, string) (hash, reason string) { return "", NoDigest })
 	if len(first[0].Tools) != 0 || len(first[0].Unsupported) != 1 {
 		t.Fatalf("%+v", first[0])
 	}
 	u := first[0].Unsupported[0]
 	lf := &manifest.Lockfile{Version: manifest.CurrentVersion, Pipelines: []manifest.PipelineEntry{{NotCovered: []manifest.NotCoveredEntry{{Ecosystem: u.Ecosystem, Declaration: u.Raw, Reason: u.Reason}}}}}
-	if changes := selection.Compare(files(sumA), lf); len(changes) != 0 {
+	if changes := selection.Compare(files(sumA, ""), lf); len(changes) != 0 {
 		t.Errorf("%+v", changes)
 	}
-	if changes := selection.Compare(files(sumB), lf); len(changes) == 0 {
+	if changes := selection.Compare(files(sumB, ""), lf); len(changes) == 0 {
 		t.Error("another file goes unnoticed")
+	}
+	twin := "[[package]]\nname = \"acme-lib\"\nversion = \"2.0\"\nsource = { registry = \"INDEX\" }\nsdist = { url = \"u\", hash = \"sha256:" + sumB + "\" }\n"
+	if changes := selection.Compare(files(sumA, twin), lf); len(changes) == 0 {
+		t.Error("another file goes unnoticed beside the recorded one")
 	}
 }

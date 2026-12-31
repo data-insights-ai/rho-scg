@@ -351,7 +351,11 @@ func (r *Registries) Exclude(ctx context.Context, files []*parser.WorkflowFile) 
 		}
 		r.takeIn(wf)
 		listed, python, unhashed := map[string]bool{}, map[string]bool{}, map[string]bool{}
+		digests := map[string][]string{} // of all that stand there for a Python package
 		for _, t := range wf.Tools {
+			if t.Ecosystem == pypi {
+				digests[t.Reference] = append(digests[t.Reference], t.SHA256...)
+			}
 			if t.Ecosystem == pypi && t.Index == "" && len(t.SHA256) == 0 {
 				unhashed[t.Reference] = true // also if another line has a digest: either may count
 			}
@@ -379,6 +383,11 @@ func (r *Registries) Exclude(ctx context.Context, files []*parser.WorkflowFile) 
 			}
 			return true
 		})
+		for i, t := range wf.Tools {
+			if t.Ecosystem == pypi {
+				wf.Tools[i].SHA256 = digests[t.Reference]
+			}
+		}
 	}
 	return nil
 }
